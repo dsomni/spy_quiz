@@ -22,6 +22,10 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         settings = get_settings()
+        if not settings.host_key:  # случайный ключ при первом старте, хранится в data/host_key
+            from dataclasses import replace
+
+            settings = replace(settings, host_key=settings.resolve_host_key())
         app.state.settings = settings
         app.state.db = Database(settings.data_dir / "game.db")
         print(f"Админка: {settings.public_url}/admin/{settings.host_key}", flush=True)

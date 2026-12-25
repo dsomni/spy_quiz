@@ -1,14 +1,18 @@
 #!/usr/bin/env python
-"""Создаёт моковое мероприятие (по умолчанию: 4 игрока, у каждого 2 вопроса) и импортирует его."""
+"""Создаёт моковое мероприятие (по умолчанию 4 игрока по 2 вопроса) и резервный комплект."""
 
 import argparse
 import os
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # запуск из папки scripts
 
 from app.config import Settings
 from app.db import Database
+from app.fallback import ensure_fallback
 from app.mock import MOCK_AUTHORS, MOCK_PER_AUTHOR, MOCK_PLAYERS
-from app.service import create_mock_event
+from app.service import announce_host_link, create_mock_event
 
 
 def main(argv=None) -> int:
@@ -22,27 +26,23 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     settings = Settings(
         port=int(os.environ.get("PORT", "8000")),
-        host_key=None,
+        host_key=os.environ.get("HOST_KEY") or "local",
         data_dir=Path(args.data_dir),
         events_dir=Path(args.events_dir),
         public_url=os.environ.get("PUBLIC_URL", "http://localhost:8000"),
     )
-    db = Database(settings.data_dir / "chgk.sqlite")
-    report = create_mock_event(
+    db = Database(settings.data_dir / "game.db")
+    ev = create_mock_event(
         db, settings.events_dir, args.id, args.players, args.authors, args.per_author
     )
-    folder = settings.events_dir / args.id
-    if not report.ok:
-        print(f"Ошибки импорта ({len(report.errors)}):")
-        for e in report.errors:
-            print(f"  {e['id']}: {e['problem']}")
-        return 1
+    kit = ensure_fallback(settings, ev, db, force=True)
+    announce_host_link(settings.public_url, args.id, ev["host_slug"])
     print(
-        f"Моковое мероприятие «{args.id}» создано: {folder} "
-        f"(раундов: {report.rounds}, вопросов: {report.questions}, игроков: {args.players})"
+        f"Моковое мероприятие «{args.id}» создано: {settings.events_dir / args.id} "
+        f"(игроков: {args.players}, вопросов: {args.authors * args.per_author})"
     )
-    for w in report.warnings:
-        print(f"  предупреждение: {w.get('id')}: {w.get('problem')}")
+    for kind, path in kit.items():
+        print(f"  {kind}: {path}")
     return 0
 
 

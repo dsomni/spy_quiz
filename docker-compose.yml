@@ -1,0 +1,16 @@
+services:
+  app:
+    build: .
+    container_name: chgk-moles
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8000}:8000"
+    environment:
+      PORT: "8000"
+      PUBLIC_URL: "${PUBLIC_URL:-http://localhost:8000}"
+      HOST_KEY: "${HOST_KEY:-}"
+      DATA_DIR: /app/data
+      EVENTS_DIR: /app/events
+    volumes:
+      - ./data:/app/data
+      - ./events:/app/events
