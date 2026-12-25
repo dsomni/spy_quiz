@@ -43,3 +43,13 @@ def test_accusations():
     s = compute_scores(PLAYERS, qs, marks, acc, TEAMS)
     assert s.accusation[2] == 3 - 1 and s.accusation[1] == -2
     assert s.total[1] == -2 and s.total[2] == 2
+
+
+def test_accusation_points_v21():
+    """Верное обвинение: +3 обвинителю и −2 автору; неверное: −1; пропуск (нет записи) — 0."""
+    qs = [Question("q1", 1, 1), Question("q2", 2, 1)]
+    marks = {("q1", 1): False, ("q1", 2): False, ("q2", 1): False, ("q2", 2): False}
+    acc = [Accusation(1, "q1", 3, 1), Accusation(1, "q1", 4, 1)]  # u3 прав, u4 ошибся
+    s = compute_scores(PLAYERS, qs, marks, acc, TEAMS)
+    assert s.accusation == {1: -2, 2: 0, 3: 3, 4: -1, 5: 0}
+    assert s.total[3] == 3 and s.total[1] == -2 and s.total[5] == 0
