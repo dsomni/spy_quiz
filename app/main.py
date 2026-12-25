@@ -139,6 +139,9 @@ def create_app() -> FastAPI:
                 return RedirectResponse(f"/admin/{key}?error={e}", status_code=303)
             ev = db().get_event(id.strip().lower())
             service.announce_host_link(settings().public_url, ev["id"], ev["host_slug"])
+            from .fallback import ensure_fallback
+
+            ensure_fallback(settings(), ev, db())
         return RedirectResponse(f"/admin/{key}", status_code=303)
 
     @app.post("/admin/{key}/mock")
@@ -155,7 +158,7 @@ def create_app() -> FastAPI:
             service.announce_host_link(settings().public_url, ev["id"], ev["host_slug"])
             from .fallback import ensure_fallback
 
-            ensure_fallback(settings(), ev)
+            ensure_fallback(settings(), ev, db())
         return RedirectResponse(f"/admin/{key}", status_code=303)
 
     @app.post("/admin/{key}/{event_id}/reset")
@@ -182,7 +185,7 @@ def create_app() -> FastAPI:
         with G.LOCK:
             from .fallback import ensure_fallback
 
-            ensure_fallback(settings(), event(event_id))
+            ensure_fallback(settings(), event(event_id), db(), force=True)
         return RedirectResponse(f"/admin/{key}", status_code=303)
 
     def fallback_file(event_id: str, kind: str) -> FileResponse:
@@ -194,7 +197,7 @@ def create_app() -> FastAPI:
             with G.LOCK:
                 from .fallback import ensure_fallback
 
-                ensure_fallback(settings(), event(event_id))
+                ensure_fallback(settings(), event(event_id), db())
         return FileResponse(path, filename=names[kind])
 
     @app.get("/admin/{key}/{event_id}/fallback/{kind}")
@@ -251,7 +254,7 @@ def create_app() -> FastAPI:
         with G.LOCK:
             from .fallback import ensure_fallback
 
-            ensure_fallback(settings(), event(event_id))
+            ensure_fallback(settings(), event(event_id), db(), force=True)
         return RedirectResponse(f"/e/{event_id}/h/{slug}", status_code=303)
 
     @app.get("/e/{event_id}/join", response_class=HTMLResponse)

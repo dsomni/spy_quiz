@@ -202,3 +202,87 @@ def test_xlsx_recalculated_matches_compute_scores(mock):
     )
     # разбор показывает автора только при включённом переключателе
     assert wb["Разбор"]["B5"].value in ("u1", "u2", "u3", "u4")
+
+
+def test_pptx_mock_slides_and_no_authors(mock):
+    from pptx import Presentation
+
+    from app.fallback_pptx import build as build_pptx
+    from app.fallback_pptx import slide_texts
+
+    ev, data, rules, tmp = mock
+    gif_dir = tmp / "timer_gifs"
+    path = build_pptx(tmp / "fb" / "mock_game.pptx", ev, data, rules, tmp / "events", gif_dir)
+    prs = Presentation(str(path))
+    assert len(prs.slides) == 36  # 3 вводных + 2 раунда по 15 + 3 финальных
+    titles = [
+        s.shapes[0].text_frame.text for s in prs.slides if s.shapes and s.shapes[0].has_text_frame
+    ]
+    assert titles[:3] == [ev["name"], "Правила", "Команды"]
+    assert "Раунд 1" in titles and "Выбор крота" in titles and "Победитель" in titles
+    texts = slide_texts(path)
+    joined = "\n".join(texts)
+    for login in ("u1", "u2", "u3", "u4"):
+        assert login not in joined, f"автор {login} найден в презентации"
+        assert login not in (prs.core_properties.author or "")
+    assert prs.core_properties.last_modified_by in (None, "")
+    for q in data.questions:
+        assert f"Вопрос №{q.num}" in joined and f"Ответ на №{q.num}" in joined
+    # автопереходы: у слайда вопроса time_sec, у записи ответов — 10 с
+    ns = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
+    adv = []
+    for slide in prs.slides:
+        tr = slide._element.find("p:transition", ns)  # noqa: SLF001
+        adv.append(int(tr.get("advTm")) / 1000 if tr is not None else None)
+    question_slides = [a for a in adv if a is not None]
+    assert len(question_slides) == 16  # 8 вопросов × 2 слайда
+    assert adv.count(10.0) == 8
+    assert sorted(set(a for a in question_slides if a != 10.0)) == sorted(
+        {q.time_sec for q in data.questions}
+    )
+    # GIF-таймеры кэшируются по длительности
+    gifs = sorted(p.name for p in gif_dir.glob("timer_*.gif"))
+    assert "timer_10.gif" in gifs and "timer_30.gif" in gifs and "timer_60.gif" in gifs
+    from PIL import Image
+
+    with Image.open(gif_dir / "timer_10.gif") as im:
+        assert im.n_frames == 11  # 10, 9, …, 0 — один кадр в секунду
+
+
+def test_kit_via_app_and_downloads(mock, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import config
+    from app.config import Settings
+    from app.main import app
+
+    ev, data, rules, tmp = mock
+    settings = Settings(
+        port=8000,
+        host_key="K",
+        data_dir=tmp / "data2",
+        events_dir=tmp / "events",
+        public_url="http://t",
+    )
+    monkeypatch.setattr(config, "settings", settings)
+    # копируем мероприятие в новую базу (у TestClient своя data_dir)
+    from app.db import Database as Db
+    from app.service import create_mock_event
+
+    db = Db(settings.data_dir / "game.db")
+    create_mock_event(db, settings.events_dir, "mock2")
+    with TestClient(app) as client:
+        assert client.get("/admin/K").status_code == 200
+        page = client.get("/admin/K").text
+        assert "mock2" in page
+        r = client.get("/admin/K/mock2/fallback/game.pptx")
+        assert r.status_code == 200 and r.content[:2] == b"PK"
+        r = client.get("/admin/K/mock2/fallback/scores.xlsx")
+        assert r.status_code == 200 and r.content[:2] == b"PK"
+        slug = db.get_event("mock2")["host_slug"]
+        assert client.get(f"/e/mock2/h/{slug}/fallback/game.pptx").status_code == 200
+        assert client.get("/e/mock2/h/wrong/fallback/game.pptx").status_code == 403
+        assert client.post(f"/e/mock2/h/{slug}/fallback", follow_redirects=False).status_code == 303
+        assert client.post("/admin/K/mock2/fallback", follow_redirects=False).status_code == 303
+        host = client.get(f"/e/mock2/h/{slug}").text
+        assert "Резервный комплект" in host
