@@ -1,65 +1,45 @@
-"""Доступ к SQLite (стандартный sqlite3). Одна запись = одно изменение состояния."""
+"""SQLite (стандартный sqlite3): только изменяемые данные игры — схема раздела 4.2 дизайна v2.1."""
 
 import secrets
 import sqlite3
 from pathlib import Path
 
-from .models import Accusation, Answer, Claim, Event, Player, Question, Team
-
 SCHEMA = """
-CREATE TABLE IF NOT EXISTS events(
-    id TEXT PRIMARY KEY, name TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'draft',          -- draft | ready | live | finished
-    is_mock INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL,
-    settings TEXT NOT NULL DEFAULT '{}',           -- seed, rounds, warnings (JSON)
-    host_token TEXT, host_qr_hidden INTEGER NOT NULL DEFAULT 0);  -- QR ведущего
-CREATE TABLE IF NOT EXISTS teams(
-    id INTEGER PRIMARY KEY, event_id TEXT NOT NULL, name TEXT NOT NULL, captain_id INTEGER);
-CREATE TABLE IF NOT EXISTS players(
-    id INTEGER PRIMARY KEY, event_id TEXT NOT NULL, login TEXT NOT NULL,
-    team_id INTEGER, has_questions INTEGER NOT NULL DEFAULT 1,
-    status TEXT NOT NULL DEFAULT 'pending',        -- pending | active
-    session_token TEXT, UNIQUE(event_id, login));
-CREATE TABLE IF NOT EXISTS questions(
-    id TEXT NOT NULL, event_id TEXT NOT NULL, author_id INTEGER NOT NULL,
-    round INTEGER NOT NULL, pos INTEGER NOT NULL, idx INTEGER NOT NULL,
-    question_html TEXT, question_image TEXT, answer_html TEXT, accepted_html TEXT,
-    comment_html TEXT, answer_image TEXT, time_sec INTEGER NOT NULL DEFAULT 60,
-    PRIMARY KEY(event_id, id));
-CREATE TABLE IF NOT EXISTS game_state(
-    event_id TEXT PRIMARY KEY, phase TEXT NOT NULL, round INTEGER, pos INTEGER,
-    review_pos INTEGER, final_step INTEGER, final_auto INTEGER NOT NULL DEFAULT 0,
-    deadline_ts REAL, version INTEGER NOT NULL DEFAULT 0,
-    paused_left REAL, scores_locked_upto INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS answers(
-    event_id TEXT, question_id TEXT, team_id INTEGER, text TEXT, submitted_at REAL,
-    PRIMARY KEY(event_id, question_id, team_id));   -- submitted_at NULL = черновик
-CREATE TABLE IF NOT EXISTS marks(
-    event_id TEXT, question_id TEXT, team_id INTEGER, correct INTEGER NOT NULL,
-    PRIMARY KEY(event_id, question_id, team_id));
-CREATE TABLE IF NOT EXISTS accusations(
-    id INTEGER PRIMARY KEY, event_id TEXT, round INTEGER, question_id TEXT,
-    accuser_id INTEGER, suspect_id INTEGER,
-    UNIQUE(event_id, accuser_id, round));              -- один жетон на раунд
-CREATE TABLE IF NOT EXISTS mole_done(event_id TEXT, round INTEGER, player_id INTEGER,
-    PRIMARY KEY(event_id, round, player_id));
-CREATE TABLE IF NOT EXISTS claims(                  -- вход со второго устройства
-    id INTEGER PRIMARY KEY, event_id TEXT, player_id INTEGER, token TEXT,
-    status TEXT NOT NULL DEFAULT 'pending', created_at REAL);
+CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, name TEXT NOT NULL,
+  host_slug TEXT NOT NULL, seed INTEGER NOT NULL, min_per_author INTEGER NOT NULL DEFAULT 5,
+  is_mock INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS players(event_id TEXT, login TEXT, team INTEGER,
+  is_captain INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',  -- active | pending
+  PRIMARY KEY(event_id, login));
+CREATE TABLE IF NOT EXISTS teams(event_id TEXT, idx INTEGER, name TEXT, PRIMARY KEY(event_id, idx));
+CREATE TABLE IF NOT EXISTS game(event_id TEXT PRIMARY KEY, phase TEXT NOT NULL, round INTEGER,
+  pos INTEGER, step INTEGER, deadline_ts REAL, paused_left REAL, auto_step_ts REAL,
+  host_qr_visible INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS answers(event_id TEXT, question_id TEXT, team INTEGER, text TEXT,
+  PRIMARY KEY(event_id, question_id, team));
+CREATE TABLE IF NOT EXISTS marks(event_id TEXT, question_id TEXT, team INTEGER,
+  correct INTEGER NOT NULL, PRIMARY KEY(event_id, question_id, team));
+CREATE TABLE IF NOT EXISTS accusations(event_id TEXT, round INTEGER, accuser TEXT, question_id TEXT,
+  suspect TEXT, PRIMARY KEY(event_id, round, accuser));   -- один жетон на раунд
+CREATE TABLE IF NOT EXISTS skips(event_id TEXT, round INTEGER, player TEXT,
+  PRIMARY KEY(event_id, round, player));
 """
 
-STATE_FIELDS = (
+GAME_FIELDS = (
     "phase",
     "round",
     "pos",
-    "review_pos",
-    "final_step",
-    "final_auto",
+    "step",
     "deadline_ts",
-    "version",
     "paused_left",
-    "scores_locked_upto",
+    "auto_step_ts",
+    "host_qr_visible",
+    "version",
 )
+
+
+def new_slug() -> str:
+    return secrets.token_urlsafe(24)
 
 
 class Database:
@@ -83,335 +63,161 @@ class Database:
         return rows[0] if rows else None
 
     # ---- events ----
-    def list_events(self) -> list[Event]:
-        return [_event(r) for r in self._rows("SELECT * FROM events ORDER BY created_at, id")]
+    def list_events(self) -> list[dict]:
+        return self._rows("SELECT * FROM events ORDER BY rowid")
 
-    def get_event(self, event_id: str) -> Event | None:
-        row = self._one("SELECT * FROM events WHERE id=?", (event_id,))
-        return _event(row) if row else None
+    def get_event(self, event_id: str) -> dict | None:
+        return self._one("SELECT * FROM events WHERE id=?", (event_id,))
 
     def create_event(
-        self, event_id: str, name: str, is_mock: bool = False, host_token: str | None = None
-    ) -> Event:
-        if host_token is None:
-            host_token = secrets.token_urlsafe(32)
+        self,
+        event_id: str,
+        name: str,
+        host_slug: str,
+        seed: int,
+        min_per_author: int = 5,
+        is_mock: bool = False,
+    ) -> dict:
         self.conn.execute(
-            "INSERT INTO events(id, name, status, is_mock, created_at, host_token)"
-            " VALUES(?,?, 'draft', ?, ?, ?)",
-            (event_id, name, int(is_mock), _now(), host_token),
+            "INSERT INTO events(id, name, host_slug, seed, min_per_author, is_mock)"
+            " VALUES(?,?,?,?,?,?)",
+            (event_id, name, host_slug, int(seed), int(min_per_author), int(is_mock)),
         )
         self.conn.commit()
-        return self.get_event(event_id)
+        return self.get_event(event_id)  # type: ignore[return-value]
 
     def update_event(self, event_id: str, **fields) -> None:
-        allowed = {"name", "status", "is_mock", "settings", "host_token", "host_qr_hidden"}
+        allowed = {"name", "host_slug", "seed", "min_per_author", "is_mock"}
         if not fields or set(fields) - allowed:
             raise ValueError("bad event fields")
-        if "settings" in fields:
-            fields["settings"] = _json(fields["settings"])
-        if "host_qr_hidden" in fields:
-            fields["host_qr_hidden"] = int(bool(fields["host_qr_hidden"]))
         sets = ", ".join(f"{k}=?" for k in fields)
         self.conn.execute(f"UPDATE events SET {sets} WHERE id=?", (*fields.values(), event_id))
         self.conn.commit()
 
     def delete_event(self, event_id: str) -> None:
-        for table in (
-            "claims",
-            "mole_done",
-            "accusations",
-            "marks",
-            "answers",
-            "game_state",
-            "questions",
-            "players",
-            "teams",
-        ):
+        for table in ("skips", "accusations", "marks", "answers", "game", "teams", "players"):
             self.conn.execute(f"DELETE FROM {table} WHERE event_id=?", (event_id,))
         self.conn.execute("DELETE FROM events WHERE id=?", (event_id,))
         self.conn.commit()
 
-    # ---- teams ----
-    def list_teams(self, event_id: str) -> list[Team]:
-        rows = self._rows("SELECT * FROM teams WHERE event_id=? ORDER BY id", (event_id,))
-        return [
-            Team(id=r["id"], event_id=r["event_id"], name=r["name"], captain_id=r["captain_id"])
-            for r in rows
-        ]
-
-    def add_team(self, event_id: str, name: str = "", captain_id: int | None = None) -> int:
-        cur = self.conn.execute(
-            "INSERT INTO teams(event_id, name, captain_id) VALUES(?,?,?)",
-            (event_id, name, captain_id),
-        )
-        self.conn.commit()
-        return int(cur.lastrowid)
-
-    def update_team(
-        self, team_id: int, name: str | None = None, captain_id: int | None = None
-    ) -> None:
-        if name is not None:
-            self.conn.execute("UPDATE teams SET name=? WHERE id=?", (name, team_id))
-        if captain_id is not None:
-            self.conn.execute("UPDATE teams SET captain_id=? WHERE id=?", (captain_id, team_id))
-        self.conn.commit()
-
     # ---- players ----
-    def list_players(self, event_id: str) -> list[Player]:
-        rows = self._rows("SELECT * FROM players WHERE event_id=? ORDER BY id", (event_id,))
-        return [
-            Player(
-                id=r["id"],
-                event_id=r["event_id"],
-                login=r["login"],
-                team_id=r["team_id"],
-                has_questions=bool(r["has_questions"]),
-                status=r["status"],
-                session_token=r["session_token"],
-            )
-            for r in rows
-        ]
+    def list_players(self, event_id: str) -> list[dict]:
+        return self._rows("SELECT * FROM players WHERE event_id=? ORDER BY rowid", (event_id,))
 
-    def add_player(
-        self, event_id: str, login: str, has_questions: bool = True, status: str = "active"
-    ) -> int:
-        cur = self.conn.execute(
-            "INSERT INTO players(event_id, login, has_questions, status) VALUES(?,?,?,?)",
-            (event_id, login, int(has_questions), status),
-        )
-        self.conn.commit()
-        return int(cur.lastrowid)
+    def get_player(self, event_id: str, login: str) -> dict | None:
+        return self._one("SELECT * FROM players WHERE event_id=? AND login=?", (event_id, login))
 
-    def update_player(self, player_id: int, **fields) -> None:
-        allowed = {"team_id", "status", "session_token", "has_questions"}
-        if not fields or set(fields) - allowed:
-            raise ValueError("bad player fields")
-        sets = ", ".join(f"{k}=?" for k in fields)
-        self.conn.execute(f"UPDATE players SET {sets} WHERE id=?", (*fields.values(), player_id))
-        self.conn.commit()
-
-    def player_by_token(self, event_id: str, token: str) -> Player | None:
-        row = self._one(
-            "SELECT * FROM players WHERE event_id=? AND session_token=?", (event_id, token)
-        )
-        if not row:
-            return None
-        return Player(
-            id=row["id"],
-            event_id=row["event_id"],
-            login=row["login"],
-            team_id=row["team_id"],
-            has_questions=bool(row["has_questions"]),
-            status=row["status"],
-            session_token=row["session_token"],
-        )
-
-    def delete_player(self, player_id: int) -> None:
-        self.conn.execute("DELETE FROM players WHERE id=?", (player_id,))
-        self.conn.commit()
-
-    def clear_teams(self, event_id: str) -> None:
-        """Удаляет команды мероприятия и отвязывает от них игроков."""
-        self.conn.execute("UPDATE players SET team_id=NULL WHERE event_id=?", (event_id,))
-        self.conn.execute("DELETE FROM teams WHERE event_id=?", (event_id,))
-        self.conn.commit()
-
-    # ---- questions ----
-    def replace_questions(self, event_id: str, questions: list[Question]) -> None:
-        self.conn.execute("DELETE FROM questions WHERE event_id=?", (event_id,))
-        self.conn.executemany(
-            "INSERT INTO questions(id, event_id, author_id, round, pos, idx, question_html,"
-            " question_image, answer_html, accepted_html, comment_html, answer_image, time_sec)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            [
-                (
-                    q.id,
-                    event_id,
-                    q.author_id,
-                    q.round,
-                    q.pos,
-                    q.idx,
-                    q.question_html,
-                    q.question_image,
-                    q.answer_html,
-                    q.accepted_html,
-                    q.comment_html,
-                    q.answer_image,
-                    q.time_sec,
-                )
-                for q in questions
-            ],
-        )
-        self.conn.commit()
-
-    def list_questions(self, event_id: str) -> list[Question]:
-        rows = self._rows(
-            "SELECT * FROM questions WHERE event_id=? ORDER BY round, pos", (event_id,)
-        )
-        return [
-            Question(
-                id=r["id"],
-                author_id=r["author_id"],
-                round=r["round"],
-                pos=r["pos"],
-                idx=r["idx"],
-                question_html=r["question_html"] or "",
-                answer_html=r["answer_html"] or "",
-                accepted_html=r["accepted_html"] or "",
-                comment_html=r["comment_html"] or "",
-                question_image=r["question_image"],
-                answer_image=r["answer_image"],
-                time_sec=r["time_sec"],
-            )
-            for r in rows
-        ]
-
-    # ---- game_state ----
-    def load_state(self, event_id: str) -> dict | None:
-        return self._one("SELECT * FROM game_state WHERE event_id=?", (event_id,))
-
-    def save_state(self, event_id: str, **state) -> None:
-        cols = ["event_id", *STATE_FIELDS]
-        vals = [state.get(f) for f in STATE_FIELDS]
-        marks = ",".join("?" * len(cols))
+    def upsert_player(
+        self,
+        event_id: str,
+        login: str,
+        team: int | None = None,
+        is_captain: bool = False,
+        status: str = "active",
+    ) -> None:
         self.conn.execute(
-            f"INSERT OR REPLACE INTO game_state({','.join(cols)}) VALUES({marks})",
-            (event_id, *vals),
+            "INSERT OR REPLACE INTO players(event_id, login, team, is_captain, status)"
+            " VALUES(?,?,?,?,?)",
+            (event_id, login, team, int(is_captain), status),
         )
         self.conn.commit()
 
-    def delete_state(self, event_id: str) -> None:
-        self.conn.execute("DELETE FROM game_state WHERE event_id=?", (event_id,))
+    def delete_player(self, event_id: str, login: str) -> None:
+        self.conn.execute("DELETE FROM players WHERE event_id=? AND login=?", (event_id, login))
+        self.conn.commit()
+
+    # ---- teams ----
+    def list_teams(self, event_id: str) -> dict[int, str]:
+        rows = self._rows("SELECT idx, name FROM teams WHERE event_id=? ORDER BY idx", (event_id,))
+        return {int(r["idx"]): r["name"] or "" for r in rows}
+
+    def set_team(self, event_id: str, idx: int, name: str) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO teams(event_id, idx, name) VALUES(?,?,?)", (event_id, idx, name)
+        )
+        self.conn.commit()
+
+    # ---- game ----
+    def load_game(self, event_id: str) -> dict | None:
+        return self._one("SELECT * FROM game WHERE event_id=?", (event_id,))
+
+    def save_game(self, event_id: str, **fields) -> None:
+        """INSERT OR REPLACE по event_id: поля, не переданные явно, берутся из текущей строки."""
+        row = self.load_game(event_id) or {}
+        values = {f: fields.get(f, row.get(f)) for f in GAME_FIELDS}
+        values.setdefault("phase", None)
+        cols = ",".join(["event_id", *GAME_FIELDS])
+        marks = ",".join("?" * (len(GAME_FIELDS) + 1))
+        self.conn.execute(
+            f"INSERT OR REPLACE INTO game({cols}) VALUES({marks})",
+            (event_id, *(values[f] for f in GAME_FIELDS)),
+        )
+        self.conn.commit()
+
+    def clear_game(self, event_id: str) -> None:
+        """Сброс игры: ответы, отметки, обвинения, пропуски и состояние автомата."""
+        for table in ("answers", "marks", "accusations", "skips", "game"):
+            self.conn.execute(f"DELETE FROM {table} WHERE event_id=?", (event_id,))
         self.conn.commit()
 
     # ---- answers / marks ----
-    def list_answers(self, event_id: str) -> list[Answer]:
-        rows = self._rows("SELECT * FROM answers WHERE event_id=?", (event_id,))
-        return [
-            Answer(r["question_id"], r["team_id"], r["text"] or "", r["submitted_at"]) for r in rows
-        ]
+    def list_answers(self, event_id: str) -> dict[tuple[str, int], str]:
+        return {
+            (r["question_id"], int(r["team"])): r["text"] or ""
+            for r in self._rows("SELECT * FROM answers WHERE event_id=?", (event_id,))
+        }
 
-    def upsert_answer(
-        self, event_id: str, question_id: str, team_id: int, text: str, submitted_at: float | None
-    ) -> None:
+    def set_answer(self, event_id: str, question_id: str, team: int, text: str) -> None:
         self.conn.execute(
-            "INSERT OR REPLACE INTO answers(event_id, question_id, team_id, text, submitted_at)"
-            " VALUES(?,?,?,?,?)",
-            (event_id, question_id, team_id, text, submitted_at),
+            "INSERT OR REPLACE INTO answers(event_id, question_id, team, text) VALUES(?,?,?,?)",
+            (event_id, question_id, team, text),
         )
         self.conn.commit()
 
     def list_marks(self, event_id: str) -> dict[tuple[str, int], bool]:
         return {
-            (r["question_id"], r["team_id"]): bool(r["correct"])
+            (r["question_id"], int(r["team"])): bool(r["correct"])
             for r in self._rows("SELECT * FROM marks WHERE event_id=?", (event_id,))
         }
 
-    def set_mark(self, event_id: str, question_id: str, team_id: int, correct: bool) -> None:
+    def set_mark(self, event_id: str, question_id: str, team: int, correct: bool) -> None:
         self.conn.execute(
-            "INSERT OR REPLACE INTO marks(event_id, question_id, team_id, correct) VALUES(?,?,?,?)",
-            (event_id, question_id, team_id, int(correct)),
+            "INSERT OR REPLACE INTO marks(event_id, question_id, team, correct) VALUES(?,?,?,?)",
+            (event_id, question_id, team, int(correct)),
         )
         self.conn.commit()
 
-    # ---- accusations / mole_done ----
-    def list_accusations(self, event_id: str) -> list[Accusation]:
-        rows = self._rows("SELECT * FROM accusations WHERE event_id=? ORDER BY id", (event_id,))
-        return [
-            Accusation(r["round"], r["question_id"], r["accuser_id"], r["suspect_id"]) for r in rows
-        ]
+    # ---- accusations / skips ----
+    def list_accusations(self, event_id: str) -> list[dict]:
+        return self._rows("SELECT * FROM accusations WHERE event_id=? ORDER BY rowid", (event_id,))
 
-    def add_accusation(self, event_id: str, a: Accusation) -> None:
+    def add_accusation(
+        self, event_id: str, round_no: int, accuser: str, question_id: str, suspect: str
+    ) -> None:
         self.conn.execute(
-            "INSERT INTO accusations(event_id, round, question_id, accuser_id, suspect_id)"
+            "INSERT OR REPLACE INTO accusations(event_id, round, accuser, question_id, suspect)"
             " VALUES(?,?,?,?,?)",
-            (event_id, a.round, a.question_id, a.accuser_id, a.suspect_id),
+            (event_id, round_no, accuser, question_id, suspect),
         )
-        self.conn.commit()
-
-    def mole_done(self, event_id: str) -> dict[int, set[int]]:
-        out: dict[int, set[int]] = {}
-        for r in self._rows("SELECT * FROM mole_done WHERE event_id=?", (event_id,)):
-            out.setdefault(r["round"], set()).add(r["player_id"])
-        return out
-
-    def add_mole_done(self, event_id: str, round_no: int, player_id: int) -> None:
         self.conn.execute(
-            "INSERT OR IGNORE INTO mole_done(event_id, round, player_id) VALUES(?,?,?)",
-            (event_id, round_no, player_id),
+            "DELETE FROM skips WHERE event_id=? AND round=? AND player=?",
+            (event_id, round_no, accuser),
         )
         self.conn.commit()
 
-    # ---- claims ----
-    def list_claims(self, event_id: str, statuses: tuple[str, ...] = ("pending",)) -> list[Claim]:
-        marks = ",".join("?" * len(statuses))
-        rows = self._rows(
-            f"SELECT * FROM claims WHERE event_id=? AND status IN ({marks}) ORDER BY id",
-            (event_id, *statuses),
-        )
-        return [
-            Claim(r["id"], r["player_id"], r["token"], r["status"], r["created_at"] or 0.0)
-            for r in rows
-        ]
+    def list_skips(self, event_id: str) -> set[tuple[int, str]]:
+        return {
+            (int(r["round"]), r["player"])
+            for r in self._rows("SELECT * FROM skips WHERE event_id=?", (event_id,))
+        }
 
-    def get_claim(self, claim_id: int) -> Claim | None:
-        r = self._one("SELECT * FROM claims WHERE id=?", (claim_id,))
-        return (
-            Claim(r["id"], r["player_id"], r["token"], r["status"], r["created_at"] or 0.0)
-            if r
-            else None
+    def add_skip(self, event_id: str, round_no: int, player: str) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO skips(event_id, round, player) VALUES(?,?,?)",
+            (event_id, round_no, player),
         )
-
-    def add_claim(self, event_id: str, player_id: int, token: str) -> int:
-        cur = self.conn.execute(
-            "INSERT INTO claims(event_id, player_id, token, created_at) VALUES(?,?,?,?)",
-            (event_id, player_id, token, _now()),
+        self.conn.execute(
+            "DELETE FROM accusations WHERE event_id=? AND round=? AND accuser=?",
+            (event_id, round_no, player),
         )
         self.conn.commit()
-        return int(cur.lastrowid)
-
-    def set_claim_status(self, claim_id: int, status: str) -> None:
-        self.conn.execute("UPDATE claims SET status=? WHERE id=?", (status, claim_id))
-        self.conn.commit()
-
-    # ---- сброс игры ----
-    def clear_game(self, event_id: str) -> None:
-        """Удаляет ответы, отметки, обвинения, готовность, запросы входа и состояние автомата."""
-        for table in ("answers", "marks", "accusations", "mole_done", "claims", "game_state"):
-            self.conn.execute(f"DELETE FROM {table} WHERE event_id=?", (event_id,))
-        self.conn.commit()
-
-
-def _event(row: dict) -> Event:
-    return Event(
-        id=row["id"],
-        name=row["name"],
-        status=row["status"],
-        is_mock=bool(row["is_mock"]),
-        created_at=row["created_at"],
-        settings=_unjson(row["settings"]),
-        host_token=row["host_token"] or "",
-        host_qr_hidden=bool(row["host_qr_hidden"]),
-    )
-
-
-def _json(value) -> str:
-    import json
-
-    return json.dumps(value, ensure_ascii=False)
-
-
-def _unjson(value: str | None) -> dict:
-    import json
-
-    try:
-        data = json.loads(value or "{}")
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _now() -> str:
-    from datetime import UTC, datetime
-
-    return datetime.now(UTC).isoformat(timespec="seconds")
