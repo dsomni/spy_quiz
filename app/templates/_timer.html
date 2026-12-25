@@ -1,0 +1,7 @@
+{% if v.deadline_ts %}
+<div class="timer" data-deadline="{{ v.deadline_ts }}" data-total="{{ v.timer_total or 10 }}" data-paused="{{ '1' if v.paused else '0' }}" data-left="{{ v.paused_left or '' }}">
+  <div class="timer-num">--</div>
+  <div class="timer-bar"><div class="timer-fill"></div></div>
+  <div class="timer-note">{{ 'Пауза' if v.paused else '' }}</div>
+</div>
+{% endif %}

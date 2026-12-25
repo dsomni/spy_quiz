@@ -1,0 +1,282 @@
+"""Мок целиком через HTTP (раздел 9): вход, пятый игрок, команды, раунды, обвинения, разбор."""
+
+import re
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import config
+from app.config import Settings
+from app.main import app
+
+SECRET_ANSWERS = ("3600", "Меркурий", "Оттава", "Кленовый лист", "нитроген")
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    settings = Settings(
+        port=8000,
+        host_key="TESTKEY",
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://testserver",
+    )
+    monkeypatch.setattr(config, "settings", settings)
+    with TestClient(app) as client:
+        r = client.post("/admin/TESTKEY/mock", data={"id": "mock"}, follow_redirects=False)
+        assert r.status_code == 303, r.text
+        slug = app.state.db.get_event("mock")["host_slug"]
+        yield client, slug, app.state.db
+
+
+def host_cmd(client, slug, cmd, **data):
+    r = client.post(f"/e/mock/h/{slug}/cmd/{cmd}", data=data)
+    assert r.status_code == 200, r.text
+    return r.text
+
+
+def phase_of(client):
+    m = re.search(r'data-phase="([A-Z_]+)"', client.get("/e/mock/tv").text)
+    return m.group(1)
+
+
+def assert_no_secrets(html):
+    for fragment in SECRET_ANSWERS:
+        assert fragment not in html, fragment
+    assert not re.search(r"\bu[1-4]-[12]\b", html), "утечка id вопроса с логином автора"
+    assert "Шпион" not in html
+
+
+def play_question(client, slug, answers=("Синие: ответ", "Красные: ответ")):
+    """Капитаны отвечают во время обсуждения (разрешено), затем вопрос пропускается -> Q_WAIT."""
+    if answers:
+        for login, text in zip(("u1", "u2"), answers, strict=True):
+            r = client.post(f"/e/mock/p/{login}/answer", data={"text": text})
+            assert r.status_code == 200 and "error" not in r.text, r.text
+    host_cmd(client, slug, "skip_question")
+    assert phase_of(client) == "Q_WAIT"
+
+
+def expire_timer():
+    db = app.state.db
+    row = {k: v for k, v in dict(db.load_game("mock")).items() if k != "event_id"}
+    row["deadline_ts"] = time.time() - 100
+    db.save_game("mock", **row)
+
+
+def play_round(client, slug, rnd):
+    host_cmd(client, slug, "start_round")
+    for i in range(1, 5):
+        assert phase_of(client) == "Q_DISCUSS"
+        play_question(client, slug, answers=(f"А {rnd}-{i}", f"Б {rnd}-{i}") if i == 1 else None)
+        host_cmd(client, slug, "next")
+    assert phase_of(client) == "MOLE"
+
+
+def test_full_mock_game_over_http(world):
+    client, slug, db = world
+    assert client.get("/admin/TESTKEY").status_code == 200
+    assert client.get("/admin/WRONG").status_code == 403
+    assert client.get(f"/e/mock/h/{slug}").status_code == 200
+    assert client.get("/e/mock/h/wrong-slug").status_code == 403
+    tv = client.get("/e/mock/tv")
+    assert tv.status_code == 200 and "Ведущий" in tv.text and "Игроки" in tv.text
+    assert "qr/host.svg" in tv.text and "qr/join.svg" in tv.text
+    assert client.get("/e/mock/qr/host.svg").status_code == 200
+    assert client.get("/e/mock/qr/join.svg").status_code == 200
+    assert_no_secrets(tv.text)
+    # опрос фрагментов: 304, пока версия не изменилась
+    frag = client.get("/e/mock/tv/frag?v=0")
+    assert frag.status_code == 304
+    frag = client.get("/e/mock/tv/frag?v=-1")
+    assert frag.status_code == 200 and 'id="app"' in frag.text
+    # вход игроков
+    assert client.get("/e/mock/join").status_code == 200
+    for i in range(1, 5):
+        r = client.post("/e/mock/join", data={"login": f"U{i}"}, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == f"/e/mock/p/u{i}"
+        page = client.get(f"/e/mock/p/u{i}")
+        assert page.status_code == 200 and f"u{i}" in page.text
+    captain = client.get("/e/mock/p/u1").text
+    assert 'id="answer-form"' in captain and "капитан" in captain
+    assert 'id="answer-form"' not in client.get("/e/mock/p/u3").text
+    assert client.get("/e/mock/p/nobody", follow_redirects=False).status_code == 303
+    # пятый игрок: неизвестный логин -> pending -> ведущий принимает -> команда
+    r = client.post("/e/mock/join", data={"login": "u5"}, follow_redirects=False)
+    assert r.status_code == 303
+    assert "подтвердит" in client.get("/e/mock/p/u5").text
+    host = client.get(f"/e/mock/h/{slug}").text
+    assert "Новые игроки" in host and "u5" in host
+    r = client.post(f"/e/mock/h/{slug}/cmd/start_game", data={})
+    assert "неподтвержд" in r.text and phase_of(client) == "SETUP"
+    host_cmd(client, slug, "approve_player", login="u5")
+    host_cmd(client, slug, "assign_team", login="u5", team=1)
+    assert "Ожидайте распределения" not in client.get("/e/mock/p/u5").text
+    host_cmd(client, slug, "set_team_name", team=1, name="Синие")
+    host_cmd(client, slug, "set_team_name", team=2, name="Красные")
+    assert "Синие" in client.get("/e/mock/tv").text
+    # скрытие QR ведущего и старт
+    host_cmd(client, slug, "hide_qr")
+    tv = client.get("/e/mock/tv")
+    assert "qr/host.svg" not in tv.text and "Ведущий" not in tv.text and "qr/join.svg" in tv.text
+    host_cmd(client, slug, "start_game")
+    assert phase_of(client) == "READY" and "Раунд 1" in client.get("/e/mock/tv").text
+    host_cmd(client, slug, "start_round")
+    assert phase_of(client) == "Q_DISCUSS"
+    tv = client.get("/e/mock/tv").text
+    assert "Вопрос №" in tv and "data-deadline" in tv
+    assert_no_secrets(tv)
+    assert_no_secrets(client.get(f"/e/mock/h/{slug}").text)
+    # ответ капитана: только капитан, окно закрывается по времени (ленивый tick)
+    r = client.post("/e/mock/p/u3/answer", data={"text": "x"})
+    assert "капитан" in r.text
+    version_before = db.load_game("mock")["version"]
+    r = client.post("/e/mock/p/u1/answer", data={"text": "А 1-1"})
+    assert r.status_code == 200
+    assert db.load_game("mock")["version"] == version_before  # ответ не меняет версию
+    assert "А 1-1" not in client.get("/e/mock/tv").text  # ответы скрыты до проверки
+    host_cmd(client, slug, "pause")
+    assert "Продолжить" in client.get(f"/e/mock/h/{slug}").text
+    host_cmd(client, slug, "resume")
+    host_cmd(client, slug, "adjust", delta=30)
+    host_cmd(client, slug, "adjust", delta=-30)
+    # ленивый tick: дедлайн в прошлом -> обсуждение и окно ответа закрываются при следующем запросе
+    expire_timer()
+    assert phase_of(client) == "Q_WAIT"
+    host_cmd(client, slug, "next")
+    assert phase_of(client) == "Q_DISCUSS"
+    host_cmd(client, slug, "skip_question")
+    host_cmd(client, slug, "next")
+    for _ in range(2, 4):  # вопросы 3 и 4
+        play_question(client, slug)
+        host_cmd(client, slug, "next")
+    assert phase_of(client) == "MOLE"
+    tv = client.get("/e/mock/tv").text
+    assert "Выбор крота" in tv and "Готовы 0/5" in tv
+    assert_no_secrets(tv)
+    # форма крота у игрока: два списка, две кнопки, жетон раунда
+    p = client.get("/e/mock/p/u1").text
+    assert "Жетон раунда: 1/1" in p and "Обвинить" in p and "Пропустить, никого не обвиняю" in p
+    assert (
+        "<select" in p and "u3" in p and "u2" not in p.split("Кто автор?")[1].split("</select>")[0]
+    )
+    q_num = int(re.search(r'name="question" required><option value="(\d+)"', p).group(1))
+    r = client.post("/e/mock/p/u1/accuse", data={"question": q_num, "suspect": "u2"})
+    assert "вашей команды" in r.text
+    r = client.post("/e/mock/p/u1/accuse", data={"question": q_num, "suspect": "u3"})
+    assert "Принято" in r.text and "Жетон раунда: 0/1" in r.text
+    r = client.post("/e/mock/p/u1/accuse", data={"question": q_num, "suspect": "u3"})
+    assert "уже использован" in r.text
+    assert client.post("/e/mock/p/u2/skip").status_code == 200
+    assert "Пропуск принят" in client.get("/e/mock/p/u2").text
+    r = client.post("/e/mock/p/u2/accuse", data={"question": q_num, "suspect": "u4"})
+    assert "уже пропустили" in r.text
+    client.post("/e/mock/p/u3/skip")
+    host = client.get(f"/e/mock/h/{slug}").text
+    assert "Готово 3/5" in host and "u3" not in host.split("Готово")[1].split("</p>")[0]
+    host_cmd(client, slug, "to_review")  # u4 и u5 не нажали — пропустили
+    assert phase_of(client) == "REVIEW"
+    tv = client.get("/e/mock/tv").text
+    assert "Эталон" in tv and "А 1-1" in tv, (db.list_answers("mock"), tv[:200])  # эталон и ответы
+    assert "Шпион" not in tv
+    host = client.get(f"/e/mock/h/{slug}").text
+    assert "Верно" in host and "Неверно" in host
+    for i in range(4):
+        host_cmd(client, slug, "mark", team=1, correct="1")
+        host_cmd(client, slug, "mark", team=2, correct="0")
+        if "✓" not in client.get("/e/mock/tv").text and i == 0:
+            pytest.fail("отметка не показана на ТВ")
+        host_cmd(client, slug, "review_next")
+    assert phase_of(client) == "SCORES"
+    tv = client.get("/e/mock/tv").text
+    assert "Итого" in tv and "Синие" in tv and "Шпион" not in tv
+    host_cmd(client, slug, "reopen_round")
+    assert phase_of(client) == "REVIEW"
+    host_cmd(client, slug, "mark", team=1, correct="1")
+    for _ in range(4):
+        host_cmd(client, slug, "review_next")
+    host_cmd(client, slug, "next_round")
+    assert phase_of(client) == "READY"
+    play_round(client, slug, 2)
+    client.post("/e/mock/p/u3/accuse", data={"question": 5, "suspect": "u1"})
+    client.post("/e/mock/p/u4/skip")
+    host_cmd(client, slug, "to_review")
+    for _ in range(4):
+        host_cmd(client, slug, "mark", team=2, correct="1")
+        host_cmd(client, slug, "mark", team=1, correct="0")
+        host_cmd(client, slug, "review_next")
+    host_cmd(client, slug, "next_round")
+    assert phase_of(client) == "RECAP"
+    tv = client.get("/e/mock/tv").text
+    assert "Разбор вопросов" in tv and "Шпион" not in tv
+    host_cmd(client, slug, "recap_next")
+    tv = client.get("/e/mock/tv").text
+    assert "Эталон" in tv and "Шпион" not in tv  # шаг 1: вопрос и результат
+    host_cmd(client, slug, "recap_next")
+    tv = client.get("/e/mock/tv").text
+    assert "Шпион" in tv and ("верно" in tv or "неверно" in tv)  # шаг 2: автор и обвинения
+    host_cmd(client, slug, "recap_auto", on="1")
+    assert "Авто: выкл" in client.get(f"/e/mock/h/{slug}").text
+    host_cmd(client, slug, "recap_auto", on="0")
+    for _ in range(14):
+        host_cmd(client, slug, "recap_next")
+    assert "Сводка обвинений" in client.get("/e/mock/tv").text
+    host_cmd(client, slug, "recap_next")
+    assert phase_of(client) == "TOTALS"
+    tv = client.get("/e/mock/tv").text
+    assert "Победитель" in tv and "Итоги" in tv
+    # шаги разбора в сумме дают итоговую таблицу (проверяем через БД и scoring)
+    from app.game import Game
+
+    g = Game.load(db, config.settings.events_dir, "mock")
+    s = g.scores()
+    idx = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team is not None}
+    for login, i in idx.items():
+        row = re.search(
+            rf"<td>{login}</td><td>[^<]*</td><td>(-?\d+)</td><td>(-?\d+)</td><td>(-?\d+)</td><td><b>(-?\d+)</b>",
+            tv,
+        )
+        assert row, login
+        team_pts, personal, acc, total = map(int, row.groups())
+        assert (team_pts, personal, acc, total) == (
+            s.team_total[g.player(login).team],
+            s.personal[i],
+            s.accusation[i],
+            s.total[i],
+        )
+    # u3 обвинил u1 по вопросу №5: +3, если автор u1, иначе −1
+    expected = 3 if g.data.by_num(5).author == "u1" else -1
+    assert s.accusation[idx["u3"]] == expected + (-2 if g.data.by_num(q_num).author == "u3" else 0)
+    # сброс и удаление
+    host_cmd(client, slug, "reset")
+    assert phase_of(client) == "SETUP" and "qr/host.svg" in client.get("/e/mock/tv").text
+    assert client.post("/admin/TESTKEY/mock/delete", follow_redirects=False).status_code == 303
+    assert db.get_event("mock") is None
+
+
+def test_regenerate_host_slug_invalidates_old_link(world):
+    client, slug, db = world
+    html = host_cmd(client, slug, "regen_slug")
+    assert html and "Перевыпустить" in html
+    assert client.get(f"/e/mock/h/{slug}").status_code == 403
+    new_slug = db.get_event("mock")["host_slug"]
+    assert client.get(f"/e/mock/h/{new_slug}").status_code == 200
+    assert client.post(f"/e/mock/h/{slug}/cmd/start_game").status_code == 403
+
+
+def test_admin_create_event_from_folder(world):
+    client, slug, db = world
+    events = config.settings.events_dir
+    (events / "ny").mkdir()
+    (events / "ny" / "questions.json").write_text("{bad json")
+    r = client.post(
+        "/admin/TESTKEY/create", data={"id": "ny", "name": "Новый год"}, follow_redirects=False
+    )
+    assert (
+        r.status_code == 303 and db.get_event("ny") is None
+    )  # битый JSON — ошибка, событие не создано
+    page = client.get("/admin/TESTKEY").text
+    assert "ny" not in page.split("<table")[1].split("</table>")[0]
+    r = client.post("/admin/TESTKEY/create", data={"id": "nope"}, follow_redirects=False)
+    assert r.status_code == 303 and "error=" in r.headers["location"]

@@ -1,0 +1,110 @@
+{# Общая сцена для ТВ и игрока по фазе; переменная v — слепок из render.build_view #}
+{% if v.error %}<div class="error">{{ v.error }}</div>{% endif %}
+{% if v.phase == 'SETUP' %}
+  <section class="stage lobby">
+    <h1 class="event">{{ v.event_name }}</h1>
+    <div class="qr-grid">
+      {% if v.qr_host_src %}
+      <div class="qr-card"><h2>Ведущий</h2><img src="{{ v.qr_host_src }}" alt="QR ведущего"></div>
+      {% endif %}
+      <div class="qr-card"><h2>Игроки</h2><img src="{{ v.qr_join_src }}" alt="QR игроков"></div>
+    </div>
+    <div class="lobby-teams">
+      {% for t in v.teams %}<div class="team"><b>{{ t.name or 'Команда ' ~ t.idx }}</b>: {{ t.players|join(', ') }}</div>{% endfor %}
+      <div class="muted">Вошли: {{ v.players|map(attribute='login')|join(', ') }}</div>
+    </div>
+  </section>
+{% elif v.phase == 'READY' %}
+  <section class="stage center"><h1 class="huge">Раунд {{ v.round }}</h1><p class="muted">из {{ v.rounds_total }}</p></section>
+{% elif v.phase in ('Q_DISCUSS', 'Q_ANSWER', 'Q_WAIT') %}
+  <section class="stage question" data-question="{{ v.question.num }}">
+    <div class="qhead"><span class="qnum">Вопрос №{{ v.question.num }}</span><span class="muted">раунд {{ v.round }}</span>
+      {% if v.phase == 'Q_ANSWER' %}<span class="tag">Запись ответа — 10 с</span>{% endif %}
+      {% if v.phase == 'Q_WAIT' %}<span class="tag">Ответы приняты</span>{% endif %}
+    </div>
+    {% include '_timer.html' %}
+    <div class="qbody">
+      <div class="qtext">{{ v.question.html|safe }}</div>
+      {% if v.question.image %}<img class="qimg" src="{{ v.question.image }}" alt="">{% endif %}
+    </div>
+  </section>
+{% elif v.phase == 'MOLE' %}
+  <section class="stage mole">
+    <h1 class="huge">Выбор крота</h1>
+    <p class="muted">Готовы {{ v.mole.ready }}/{{ v.mole.total }}</p>
+    {% if v.role == 'player' and v.me.status == 'active' and v.me.team %}
+      {% if v.mole.token_left is not none %}<p class="muted">Жетон раунда: {{ v.mole.token_left }}/1</p>{% endif %}
+      {% if v.mole.done %}
+        <p class="ok">{% if v.mole.done == 'skipped' %}Пропуск принят{% else %}Принято{% endif %}</p>
+      {% else %}
+      <form class="mole-form" hx-post="{{ v.cmd_url }}/accuse" hx-target="#app" hx-swap="outerHTML">
+        <label>Вопрос раунда <select name="question" required>{% for q in v.mole.questions %}<option value="{{ q.num }}">№{{ q.num }}. {{ q.title }}</option>{% endfor %}</select></label>
+        <label>Кто автор? <select name="suspect" required>{% for s in v.mole.suspects %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>
+        <div class="row">
+          <button type="submit">Обвинить</button>
+          <button type="submit" formaction="{{ v.cmd_url }}/skip" formnovalidate>Пропустить, никого не обвиняю</button>
+        </div>
+      </form>
+      {% endif %}
+    {% else %}
+      <p class="muted">Обвините участника своей команды или пропустите — на телефоне.</p>
+    {% endif %}
+  </section>
+{% elif v.phase == 'REVIEW' %}
+  <section class="stage review">
+    <div class="qhead"><span class="qnum">Ответ на №{{ v.review.num }}</span><span class="muted">раунд {{ v.round }}</span></div>
+    <div class="qtext">{{ v.review.html|safe }}</div>
+    <div class="answer-box">
+      <h2>Эталон</h2><div class="answer">{{ v.review.answer_html|safe }}</div>
+      {% if v.review.accepted_html|striptags|trim %}<div class="accepted">Допустимо: {{ v.review.accepted_html|safe }}</div>{% endif %}
+      {% if v.review.answer_image %}<img class="qimg" src="{{ v.review.answer_image }}" alt="">{% endif %}
+      {% if v.review.comment_html|striptags|trim %}<div class="comment">{{ v.review.comment_html|safe }}</div>{% endif %}
+    </div>
+    <div class="teams-answers">
+      {% for t in v.review.teams %}
+      <div class="team-answer"><b>{{ t.name }}</b><div class="text">{{ t.answer or '—' }}</div>
+        <span class="mark {{ 'yes' if t.correct is sameas true else 'no' if t.correct is sameas false else '' }}">{{ '✓' if t.correct is sameas true else '✗' if t.correct is sameas false else '' }}</span></div>
+      {% endfor %}
+    </div>
+  </section>
+{% elif v.phase == 'SCORES' %}
+  <section class="stage scores">
+    <h1 class="huge">Счёт</h1>
+    <table class="scores"><tr><th>Раунд</th>{% for t in v.team_scores.teams %}<th>{{ v.team_scores.names[t] }}</th>{% endfor %}</tr>
+      {% for r in v.team_scores.rounds %}<tr><td>{{ r.round }}</td>{% for t in v.team_scores.teams %}<td>{{ r.points[t] }}</td>{% endfor %}</tr>{% endfor %}
+      <tr class="total"><td>Итого</td>{% for t in v.team_scores.teams %}<td>{{ v.team_scores.total[t] }}</td>{% endfor %}</tr></table>
+  </section>
+{% elif v.phase == 'RECAP' %}
+  <section class="stage recap">
+    <h1 class="huge">Разбор вопросов</h1>
+    {% for it in v.recap.entries %}
+    <article class="recap-item">
+      <div class="qhead"><span class="qnum">№{{ it.num }}</span><span class="muted">{{ it.title }}</span></div>
+      <div class="answer-box"><h2>Эталон</h2><div class="answer">{{ it.answer_html|safe }}</div>
+        {% if it.comment_html|striptags|trim %}<div class="comment">{{ it.comment_html|safe }}</div>{% endif %}</div>
+      <div class="result">
+        <span>Команда автора: {{ 'ответила' if it.author_team_correct else 'не ответила' }}</span>
+        <span>Другая команда: {{ 'ответила' if it.other_team_correct else 'не ответила' }}</span>
+      </div>
+      {% if it.level >= 2 %}
+      <div class="reveal"><b>Шпион — {{ it.author.login }}</b> ({{ it.author.team_name }}), личные очки за вопрос: {{ it.author_points }}</div>
+      {% if it.accusations %}
+        <ul class="accusations">{% for a in it.accusations %}<li>{{ a.accuser }} → {{ a.suspect }}: {{ 'верно' if a.correct else 'неверно' }}, обвинителю {{ a.accuser_points }}, автору {{ a.author_points }}</li>{% endfor %}</ul>
+      {% else %}<p class="muted">Обвинений не было</p>{% endif %}
+      {% endif %}
+    </article>
+    {% else %}<p class="muted">Шаг 1 из {{ v.recap.total }}</p>{% endfor %}
+    {% if v.recap.summary %}
+    <h2>Сводка обвинений</h2>
+    <table class="scores"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>
+      {% for r in v.recap.summary %}<tr><td>{{ r.login }}</td><td>{{ r.correct }}</td><td>{{ r.wrong }}</td><td>{{ r.points }}</td></tr>{% endfor %}</table>
+    {% endif %}
+  </section>
+{% elif v.phase == 'TOTALS' %}
+  <section class="stage totals">
+    <h1 class="huge">Итоги</h1>
+    <table class="scores"><tr><th>Игрок</th><th>Команда</th><th>Командные</th><th>Личные</th><th>Обвинения</th><th>Сумма</th></tr>
+      {% for r in v.totals.rows %}<tr><td>{{ r.login }}</td><td>{{ r.team_name }}</td><td>{{ r.team_points }}</td><td>{{ r.personal }}</td><td>{{ r.accusation }}</td><td><b>{{ r.total }}</b></td></tr>{% endfor %}</table>
+    <h2 class="winner">Победитель: {{ v.totals.winners|join(', ') }}</h2>
+  </section>
+{% endif %}

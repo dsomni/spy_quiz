@@ -1,0 +1,88 @@
+{% if v.error %}<div class="error">{{ v.error }}</div>{% endif %}
+{% if v.host.warnings %}<details class="warn"><summary>Предупреждения импорта</summary><ul>{% for w in v.host.warnings %}<li>{{ w.id }}: {{ w.problem }}</li>{% endfor %}</ul></details>{% endif %}
+<section class="host-stage">
+{% macro cmd(label, name, delta=none, on=none) -%}
+<form class="cmd" hx-post="{{ v.cmd_url }}/{{ name }}" hx-target="#app" hx-swap="outerHTML">
+  {% if delta is not none %}<input type="hidden" name="delta" value="{{ delta }}">{% endif %}
+  {% if on is not none %}<input type="hidden" name="on" value="{{ on }}">{% endif %}
+  <button class="big">{{ label }}</button></form>
+{%- endmacro %}
+{% if v.phase == 'SETUP' %}
+  <h1>Лобби</h1>
+  <div class="qr-row">
+    {% if v.qr_host_src %}<div><img class="qr-mini" src="{{ v.qr_host_src }}" alt=""><div class="muted">{{ v.host_url }}</div></div>{% endif %}
+    <div><img class="qr-mini" src="{{ v.qr_join_src }}" alt=""><div class="muted">{{ v.join_url }}</div></div>
+  </div>
+  <div class="row">
+    {% if v.host.qr_visible %}{{ cmd('Скрыть QR ведущего на ТВ', 'hide_qr') }}{% endif %}
+    {{ cmd('Перевыпустить QR ведущего', 'regen_slug') }}
+  </div>
+  {% if v.host.pending %}
+  <h2>Новые игроки</h2>
+  {% for login in v.host.pending %}<div class="row"><span>{{ login }}</span>
+    <form class="cmd" hx-post="{{ v.cmd_url }}/approve_player" hx-target="#app" hx-swap="outerHTML"><input type="hidden" name="login" value="{{ login }}"><button>Принять</button></form>
+    <form class="cmd" hx-post="{{ v.cmd_url }}/reject_player" hx-target="#app" hx-swap="outerHTML"><input type="hidden" name="login" value="{{ login }}"><button class="danger">Отклонить</button></form></div>{% endfor %}
+  {% endif %}
+  <h2>Команды</h2>
+  <form class="cmd teams-form" hx-post="{{ v.cmd_url }}/set_team_name" hx-target="#app" hx-swap="outerHTML">
+    <input name="name" value="{{ v.teams[0].name if v.teams else '' }}" placeholder="Команда 1"><input type="hidden" name="team" value="1"><button>Сохранить</button>
+  </form>
+  <form class="cmd teams-form" hx-post="{{ v.cmd_url }}/set_team_name" hx-target="#app" hx-swap="outerHTML">
+    <input name="name" value="{{ v.teams[1].name if v.teams|length > 1 else '' }}" placeholder="Команда 2"><input type="hidden" name="team" value="2"><button>Сохранить</button>
+  </form>
+  <table class="roster">
+    {% for p in v.players %}
+    <tr><td>{{ p.login }}{% if not p.team %} <span class="tag">без команды</span>{% endif %}</td>
+      <td><form class="cmd" hx-post="{{ v.cmd_url }}/assign_team" hx-target="#app" hx-swap="outerHTML"><input type="hidden" name="login" value="{{ p.login }}">
+        <select name="team"><option value="">—</option><option value="1" {{ 'selected' if p.team == 1 }}>Команда 1</option><option value="2" {{ 'selected' if p.team == 2 }}>Команда 2</option></select><button>В команду</button></form></td>
+      <td><form class="cmd" hx-post="{{ v.cmd_url }}/set_captain" hx-target="#app" hx-swap="outerHTML"><input type="hidden" name="login" value="{{ p.login }}"><input type="hidden" name="captain" value="{{ '0' if p.is_captain else '1' }}"><button>{{ 'Капитан ✓' if p.is_captain else 'Капитан' }}</button></form></td></tr>
+    {% endfor %}
+  </table>
+  <div class="row">{{ cmd('Разбросать случайно', 'draw_teams') }}</div>
+  <form class="cmd" hx-post="{{ v.cmd_url }}/add_player" hx-target="#app" hx-swap="outerHTML"><input name="login" placeholder="логин нового игрока"><button>Добавить игрока</button></form>
+  {{ cmd('Начать игру', 'start_game') }}
+{% elif v.phase == 'READY' %}
+  <h1>Раунд {{ v.round }} из {{ v.rounds_total }}</h1>
+  {{ cmd('Начать раунд', 'start_round') }}
+{% elif v.phase in ('Q_DISCUSS', 'Q_ANSWER') %}
+  <div class="host-question">{% include '_stage.html' %}</div>
+  <div class="row">
+    {% if v.phase == 'Q_DISCUSS' %}
+      {% if v.paused %}{{ cmd('Продолжить', 'resume') }}{% else %}{{ cmd('Пауза', 'pause') }}{% endif %}
+      {{ cmd('+30 с', 'adjust', delta=30) }}{{ cmd('−30 с', 'adjust', delta=-30) }}
+    {% endif %}
+    {{ cmd('Пропустить вопрос', 'skip_question') }}
+  </div>
+{% elif v.phase == 'Q_WAIT' %}
+  <p class="muted">Ответы приняты</p>
+  {{ cmd('К следующему вопросу' if v.pos < v.pos_total else 'К выбору крота', 'next') }}
+{% elif v.phase == 'MOLE' %}
+  <h1>Выбор крота</h1><p class="big-num">Готово {{ v.mole.ready }}/{{ v.mole.total }}</p>
+  {{ cmd('К проверке', 'to_review') }}
+{% elif v.phase == 'REVIEW' %}
+  {% set r = v.review %}
+  <div class="qhead"><span class="qnum">№{{ r.num }}</span><span class="muted">{{ r.title }}</span></div>
+  <div class="answer-box"><b>Эталон:</b> {{ r.answer_html|safe }} {% if r.comment_html|striptags|trim %}<div class="comment">{{ r.comment_html|safe }}</div>{% endif %}</div>
+  {% for t in r.teams %}
+  <div class="team-mark"><b>{{ t.name }}</b>: <span class="text">{{ t.answer or '—' }}</span>
+    <form class="cmd inline" hx-post="{{ v.cmd_url }}/mark" hx-target="#app" hx-swap="outerHTML"><input type="hidden" name="team" value="{{ t.idx }}"><input type="hidden" name="correct" value="1"><button class="{{ 'on' if t.correct is sameas true }}">Верно</button></form>
+    <form class="cmd inline" hx-post="{{ v.cmd_url }}/mark" hx-target="#app" hx-swap="outerHTML"><input type="hidden" name="team" value="{{ t.idx }}"><input type="hidden" name="correct" value="0"><button class="{{ 'on' if t.correct is sameas false }}">Неверно</button></form></div>
+  {% endfor %}
+  <div class="row">{{ cmd('Назад', 'review_prev') }}{{ cmd('Дальше', 'review_next') }}</div>
+{% elif v.phase == 'SCORES' %}
+  <div class="host-question">{% include '_stage.html' %}</div>
+  <div class="row">{{ cmd('Открыть раунд заново', 'reopen_round') }}{{ cmd('Следующий раунд' if v.round < v.rounds_total else 'К разбору', 'next_round') }}</div>
+{% elif v.phase == 'RECAP' %}
+  <div class="host-question">{% include '_stage.html' %}</div>
+  <div class="row">{{ cmd('Дальше', 'recap_next') }}{{ cmd('Авто: выкл' if v.recap.auto else 'Авто (шаг каждые 5 с)', 'recap_auto', on=('0' if v.recap.auto else '1')) }}</div>
+{% elif v.phase == 'TOTALS' %}
+  <div class="host-question">{% include '_stage.html' %}</div>
+{% endif %}
+</section>
+<div class="host-footer">
+  {% if v.host.fallback_ready %}
+  <a class="btn" href="{{ v.base }}/fallback/mock_game.pptx" download>Резервный комплект (pptx)</a>
+  <a class="btn" href="{{ v.base }}/fallback/mock_scores.xlsx" download>(xlsx)</a>
+  {% endif %}
+  {% if v.phase != 'SETUP' %}<form class="cmd" hx-post="{{ v.cmd_url }}/reset" hx-confirm="Сбросить игру? Ответы, отметки и обвинения будут удалены." hx-target="#app" hx-swap="outerHTML"><button class="danger">Сбросить игру</button></form>{% endif %}
+</div>

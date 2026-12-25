@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+{% block bodyclass %}player{% endblock %}
+{% block body %}
+<header class="phead">
+  <span class="login">{{ v.me.login }}</span>
+  <span class="muted">{{ v.me.team_name or (v.me.status == 'pending' and 'ожидает подтверждения' or 'ожидает распределения') }}{% if v.me.is_captain %} · капитан{% endif %}</span>
+  <button type="button" class="rules-btn" onclick="document.getElementById('rules').showModal()">Правила</button>
+</header>
+{% if v.me.status == 'pending' %}<div class="notice">Ведущий подтвердит вас в ближайшее время.</div>{% endif %}
+{% if v.me.status == 'active' and not v.me.team %}<div class="notice">Ожидайте распределения по командам.</div>{% endif %}
+{% include '_app_player.html' %}
+{% if v.me.is_captain %}
+<form id="answer-form" class="answer-form" hidden autocomplete="off"
+      hx-post="{{ v.cmd_url }}/answer" hx-target="#answer-status" hx-swap="innerHTML">
+  <textarea name="text" maxlength="300" placeholder="Ответ команды" rows="2">{{ v.me.draft }}</textarea>
+  <div class="row"><button type="submit">Отправить</button><span id="answer-status" class="muted"></span></div>
+</form>
+{% endif %}
+<dialog id="rules"><article>{{ v.rules_html|md|safe }}</article>
+  <form method="dialog"><button>Закрыть</button></form></dialog>
+{% endblock %}

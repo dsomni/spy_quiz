@@ -1,0 +1,368 @@
+"""Серверный рендер (разделы 7–8): в шаблон попадают только данные, разрешённые роли и фазе."""
+
+import time
+from pathlib import Path
+
+from fastapi.templating import Jinja2Templates
+
+from . import scoring
+from .game import ANSWER_WINDOW, Game
+from .sanitize import sanitize_html
+
+templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates")))
+templates.env.filters["safe_html"] = sanitize_html
+
+
+def _md_to_html(md: str) -> str:
+    """Минимальный Markdown правил: заголовки, списки, абзацы, жирный."""
+    import html
+    import re
+
+    out, in_list = [], False
+    for line in md.splitlines():
+        line = line.rstrip()
+        if not line:
+            if in_list:
+                out.append("</ul>")
+                in_list = False
+            continue
+        if line.startswith("# "):
+            out.append(f"<h2>{html.escape(line[2:])}</h2>")
+        elif line.startswith("- "):
+            if not in_list:
+                out.append("<ul>")
+                in_list = True
+            out.append(f"<li>{html.escape(line[2:])}</li>")
+        else:
+            out.append(f"<p>{html.escape(line)}</p>")
+    if in_list:
+        out.append("</ul>")
+    return re.sub(r"(\*\*[^*]+\*\*)", r"<b>\1</b>", "\n".join(out)).replace("**", "")
+
+
+templates.env.filters["md"] = _md_to_html
+
+
+def image_urls(g: Game) -> dict[str, str]:
+    """Карта «файл из assets/ -> публичный адрес».
+
+    Имена файлов с логинами авторов наружу не идут.
+    """
+    out: dict[str, str] = {}
+    for q in g.data.questions:
+        for rel in (q.question_image, q.answer_image):
+            if rel:
+                out[rel] = (
+                    f"/e/{g.event['id']}/img/{q.num}/{'q' if rel == q.question_image else 'a'}"
+                )
+    return out
+
+
+def html_with_images(g: Game, html: str, urls: dict[str, str]) -> str:
+    import re
+
+    def repl(m: re.Match) -> str:
+        rel = m.group(1)
+        return f'src="{urls.get(rel, "/static/none.png")}"'
+
+    return re.sub(r'src="(assets/[^"]+)"', repl, sanitize_html(html))
+
+
+def _question_view(g: Game, q, urls: dict[str, str]) -> dict:
+    return {
+        "num": q.num,
+        "round": q.round,
+        "pos": q.pos,
+        "title": g.question_title(q),
+        "html": html_with_images(g, q.question_html, urls),
+        "image": urls.get(q.question_image or ""),
+        "time_sec": q.time_sec,
+    }
+
+
+def _team_scores(g: Game) -> dict:
+    s = g.scores()
+    teams = sorted(g.teams)
+    rounds = [
+        {"round": r, "points": {t: int(s.team_by_round.get(r, {}).get(t, 0)) for t in teams}}
+        for r in range(1, (g.round or 0) + 1)
+    ]
+    return {
+        "teams": teams,
+        "names": {t: g.teams[t] for t in teams},
+        "rounds": rounds,
+        "total": {t: int(s.team_total.get(t, 0)) for t in teams},
+    }
+
+
+def _recap_view(g: Game, urls: dict[str, str]) -> dict:
+    """Разбор по шагам.
+
+    Шаг 1 — вопрос, эталон и результат; шаг 2 — автор и обвинения; затем сводка.
+    """
+    s = g.scores()
+    idx = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team is not None}
+    items = []
+    for i, q in enumerate(g.data.questions):
+        level = min(2, max(0, g.step - 2 * i))
+        if level < 1:
+            continue
+        author = g.player(q.author)
+        own_team = author.team if author else None
+        own = bool(g.marks.get((q.id, own_team))) if own_team in g.teams else False
+        other_teams = [t for t in g.teams if t != own_team]
+        other = bool(g.marks.get((q.id, other_teams[0]))) if other_teams else False
+        item = {
+            **_question_view(g, q, urls),
+            "level": level,
+            "answer_html": html_with_images(g, q.answer_html, urls),
+            "accepted_html": html_with_images(g, q.accepted_html, urls),
+            "comment_html": html_with_images(g, q.comment_html, urls),
+            "answer_image": urls.get(q.answer_image or ""),
+            "author_team_correct": own,
+            "other_team_correct": other,
+            "answers": [
+                {"team": t, "name": g.teams[t], "text": g.answers.get((q.id, t), "")}
+                for t in sorted(g.teams)
+            ],
+        }
+        if level >= 2:
+            item["author"] = {
+                "login": q.author,
+                "team": own_team,
+                "team_name": g.teams.get(own_team, ""),
+            }
+            item["author_points"] = scoring.author_points(own, other) if own_team in g.teams else 0
+            rows = []
+            for a in g.accusations:
+                if a.question_id != q.id or a.accuser not in idx or a.suspect not in idx:
+                    continue
+                correct = a.suspect == q.author
+                rows.append(
+                    {
+                        "accuser": a.accuser,
+                        "suspect": a.suspect,
+                        "correct": correct,
+                        "accuser_points": scoring.CORRECT_ACCUSATION_ACCUSER
+                        if correct
+                        else scoring.WRONG_ACCUSATION_ACCUSER,
+                        "author_points": scoring.CORRECT_ACCUSATION_AUTHOR if correct else 0,
+                    }
+                )
+            item["accusations"] = rows
+        items.append(item)
+    summary = None
+    if g.step >= g.recap_steps_total():
+        summary = []
+        for p in g.active_players():
+            if p.login not in idx:
+                continue
+            mine = [a for a in g.accusations if a.accuser == p.login]
+            correct = sum(1 for a in mine if g.data.author_of(a.question_id) == a.suspect)
+            summary.append(
+                {
+                    "login": p.login,
+                    "correct": correct,
+                    "wrong": len(mine) - correct,
+                    "points": int(s.accusation.get(idx[p.login], 0)),
+                }
+            )
+    return {
+        "step": g.step,
+        "total": g.recap_steps_total(),
+        "entries": items,
+        "summary": summary,
+        "auto": g.auto_step_ts is not None,
+    }
+
+
+def _totals_view(g: Game) -> dict:
+    s = g.scores()
+    idx = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team is not None}
+    rows = []
+    for p in g.active_players():
+        if p.login not in idx:
+            continue
+        i = idx[p.login]
+        rows.append(
+            {
+                "login": p.login,
+                "team": p.team,
+                "team_name": g.teams.get(p.team, ""),
+                "team_points": int(s.team_total.get(p.team, 0)),
+                "personal": int(s.personal.get(i, 0)),
+                "accusation": int(s.accusation.get(i, 0)),
+                "total": int(s.total.get(i, 0)),
+            }
+        )
+    rows.sort(key=lambda r: (-r["total"], r["login"]))
+    best = max((r["total"] for r in rows), default=0)
+    return {"rows": rows, "winners": [r["login"] for r in rows if r["total"] == best]}
+
+
+def build_view(
+    g: Game,
+    role: str,
+    settings,
+    login: str | None = None,
+    now: float | None = None,
+    error: str | None = None,
+) -> dict:
+    """Слепок данных для шаблона. Запрещённые в фазе данные сюда просто не попадают."""
+    now = g.clock() if now is None else now
+    event_id = g.event["id"]
+    urls = image_urls(g)
+    v: dict = {
+        "role": role,
+        "event_id": event_id,
+        "event_name": g.event["name"],
+        "phase": g.phase,
+        "round": g.round,
+        "rounds_total": g.rounds_total(),
+        "pos": g.pos,
+        "pos_total": len(g.round_questions()),
+        "step": g.step,
+        "version": g.version,
+        "server_time": time.time(),
+        "deadline_ts": g.deadline_ts,
+        "paused_left": g.paused_left,
+        "paused": g.paused_left is not None,
+        "teams": [
+            {"idx": i, "name": n, "players": [p.login for p in g.team_players(i)]}
+            for i, n in sorted(g.teams.items())
+        ],
+        "players": [
+            {
+                "login": p.login,
+                "team": p.team,
+                "team_name": g.teams.get(p.team or 0, ""),
+                "is_captain": p.is_captain,
+            }
+            for p in g.active_players()
+            if p.team is not None or role == "host"
+        ],
+        "join_url": settings.join_url(event_id),
+        "qr_join_src": f"/e/{event_id}/qr/join.svg",
+        "qr_host_src": None,
+        "host_url": None,
+        "error": error,
+        "rules_html": g.rules,
+    }
+    if g.phase == "SETUP" and g.host_qr_visible:
+        v["qr_host_src"] = f"/e/{event_id}/qr/host.svg"
+        v["host_url"] = f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}"
+    v["base"] = f"/e/{event_id}"
+    v["frag_url"] = {
+        "tv": f"/e/{event_id}/tv/frag",
+        "host": f"/e/{event_id}/h/{g.event['host_slug']}/frag",
+        "player": f"/e/{event_id}/p/{login}/frag",
+    }[role]
+    v["cmd_url"] = (
+        {
+            "host": f"/e/{event_id}/h/{g.event['host_slug']}/cmd",
+            "player": f"/e/{event_id}/p/{login}",
+        }[role]
+        if role != "tv"
+        else ""
+    )
+    if g.phase in ("Q_DISCUSS", "Q_ANSWER", "Q_WAIT"):
+        q = g.current_question()
+        if q is not None:
+            v["question"] = _question_view(g, q, urls)
+            v["timer_total"] = q.time_sec if g.phase == "Q_DISCUSS" else ANSWER_WINDOW
+    if g.phase == "MOLE":
+        ready, total = g.mole_counts()
+        me = g.player(login) if role == "player" else None
+        v["mole"] = {
+            "ready": ready,
+            "total": total,
+            "questions": [
+                {"num": q.num, "title": g.question_title(q)} for q in g.round_questions()
+            ],
+            "suspects": [],
+            "token_left": None,
+            "done": None,
+        }
+        if me is not None and me.team is not None:
+            v["mole"]["suspects"] = [
+                p.login
+                for p in g.team_players(me.team)
+                if p.login != me.login and g.has_questions(p.login)
+            ]
+            v["mole"]["token_left"] = g.token_left(me.login)
+            acc = g.accused_this_round(me.login)
+            v["mole"]["done"] = (
+                {"accused": acc.suspect}
+                if acc
+                else ("skipped" if g.skipped_this_round(me.login) else None)
+            )
+    if g.phase == "REVIEW":
+        q = g.review_question()
+        if q is not None:
+            v["review"] = {
+                **_question_view(g, q, urls),
+                "answer_html": html_with_images(g, q.answer_html, urls),
+                "accepted_html": html_with_images(g, q.accepted_html, urls),
+                "comment_html": html_with_images(g, q.comment_html, urls),
+                "answer_image": urls.get(q.answer_image or ""),
+                "teams": [
+                    {
+                        "idx": t,
+                        "name": g.teams[t],
+                        "answer": g.answers.get((q.id, t), ""),
+                        "correct": g.marks.get((q.id, t)),
+                    }
+                    for t in sorted(g.teams)
+                ],
+            }
+    if g.phase in ("SCORES", "RECAP", "TOTALS"):
+        v["team_scores"] = _team_scores(g)
+    if g.phase == "RECAP":
+        v["recap"] = _recap_view(g, urls)
+    if g.phase == "TOTALS":
+        v["totals"] = _totals_view(g)
+    if role == "host":
+        v["host"] = {
+            "pending": [p.login for p in g.pending_players()],
+            "without_team": [p.login for p in g.active_players() if p.team is None],
+            "warnings": g.data.warnings,
+            "is_mock": bool(g.event["is_mock"]),
+            "host_url": f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}",
+            "qr_visible": g.host_qr_visible,
+            "fallback_ready": (
+                settings.events_dir / event_id / "fallback" / f"{event_id}_game.pptx"
+            ).is_file(),
+        }
+    if role == "player":
+        p = g.player(login)
+        me = {
+            "login": login,
+            "team": None,
+            "team_name": "",
+            "is_captain": False,
+            "status": None,
+            "draft": "",
+            "submitted": False,
+        }
+        if p is not None:
+            me.update(
+                team=p.team,
+                team_name=g.teams.get(p.team or 0, ""),
+                is_captain=p.is_captain,
+                status=p.status,
+            )
+            if (
+                p.is_captain
+                and p.team is not None
+                and g.phase in ("Q_DISCUSS", "Q_ANSWER")
+                and g.current_question()
+            ):
+                text = g.answers.get((g.current_question().id, p.team), "")
+                me["draft"] = text
+                me["submitted"] = bool(text)
+        v["me"] = me
+    return v
+
+
+def render_fragment(template: str, v: dict) -> str:
+    return templates.env.get_template(template).render(v=v)

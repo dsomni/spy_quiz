@@ -1,0 +1,9 @@
+{% extends 'base.html' %}
+{% block bodyclass %}join{% endblock %}
+{% block body %}
+<div class="app center">
+<h1>{{ v.event_name }}</h1>
+{% if v.error %}<div class="error">{{ v.error }}</div>{% endif %}
+<form method="post" action="/e/{{ v.event_id }}/join" class="row"><input name="login" placeholder="Ваш логин" required autofocus><button>Войти</button></form>
+</div>
+{% endblock %}

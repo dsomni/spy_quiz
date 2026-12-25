@@ -1,0 +1,29 @@
+{% extends 'base.html' %}
+{% block bodyclass %}admin{% endblock %}
+{% block body %}
+<div class="app">
+<h1>Мероприятия</h1>
+{% if msg %}<div class="notice">{{ msg }}</div>{% endif %}
+{% if v.error %}<div class="error">{{ v.error }}</div>{% endif %}
+<table class="scores admin-table">
+  <tr><th>Id</th><th>Название</th><th>Фаза</th><th>Ссылки</th><th>Действия</th></tr>
+  {% for e in v.events %}
+  <tr>
+    <td>{{ e.id }}</td><td>{{ e.name }}</td><td>{{ e.phase }}</td>
+    <td><a href="/e/{{ e.id }}/h/{{ e.slug }}">пульт</a> · <a href="/e/{{ e.id }}/tv">ТВ</a> · <a href="/e/{{ e.id }}/join">вход</a><br>
+        <code class="muted">{{ e.host_url }}</code></td>
+    <td class="row">
+      <form method="post" action="/admin/{{ v.key }}/{{ e.id }}/reset"><button>Сбросить</button></form>
+      <form method="post" action="/admin/{{ v.key }}/{{ e.id }}/fallback">{% if e.fallback %}<button class="btn">Резервный комплект</button>{% else %}<button>Создать комплект</button>{% endif %}</form>
+      {% if e.fallback %}<a class="btn" href="/admin/{{ v.key }}/{{ e.id }}/fallback/game.pptx">pptx</a> <a class="btn" href="/admin/{{ v.key }}/{{ e.id }}/fallback/scores.xlsx">xlsx</a>{% endif %}
+      <form method="post" action="/admin/{{ v.key }}/{{ e.id }}/delete" onsubmit="return confirm('Удалить мероприятие {{ e.id }}?')"><button class="danger">Удалить</button></form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+<h2>Создать мероприятие из папки events/&lt;id&gt;/</h2>
+<form method="post" action="/admin/{{ v.key }}/create" class="row"><input name="id" placeholder="id (папка)" required><input name="name" placeholder="название"><button>Создать</button></form>
+<h2>Моковое мероприятие</h2>
+<form method="post" action="/admin/{{ v.key }}/mock" class="row"><input name="id" value="mock"><button>Создать моковое</button></form>
+</div>
+{% endblock %}

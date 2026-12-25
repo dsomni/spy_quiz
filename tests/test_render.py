@@ -1,0 +1,248 @@
+"""Утечки в HTML: в каждой фазе и роли нет автора, эталона, чужих обвинений и QR после скрытия."""
+
+import re
+
+import pytest
+
+from app.config import Settings
+from app.db import Database
+from app.game import Game, accuse, host_command, skip, submit_answer
+from app.render import build_view, templates
+from app.service import create_event
+
+T0 = 1_000_000.0
+SECRET = ("ANSWER-SECRET", "ACCEPT-SECRET", "COMMENT-SECRET")
+
+
+class Clock:
+    def __init__(self, now: float = T0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def write_event(events, per_author=2, authors=("u1", "u2", "u3")):
+    """Мероприятие с маркерами QTEXT-x / ANSWER-SECRET-x / COMMENT-SECRET-x для поиска утечек."""
+    import json
+
+    folder = events / "ev"
+    (folder / "assets").mkdir(parents=True)
+    questions = []
+    for n, (a, i) in enumerate(
+        ((a, i) for a in authors for i in range(1, per_author + 1)), start=1
+    ):
+        questions.append(
+            {
+                "id": f"{a}-{i}",
+                "author": a,
+                "index": i,
+                "question_html": f"<p>QTEXT-{n}</p>",
+                "answer_html": f"<p>ANSWER-SECRET-{n}</p>",
+                "accepted_html": f"<ul><li>ACCEPT-SECRET-{n}</li></ul>",
+                "comment_html": f"<p>COMMENT-SECRET-{n}</p>",
+                "time_sec": 60,
+            }
+        )
+    (folder / "questions.json").write_text(
+        json.dumps({"event": "ev", "authors": list(authors), "questions": questions}),
+        encoding="utf-8",
+    )
+
+
+@pytest.fixture
+def world(tmp_path):
+    db = Database(tmp_path / "data" / "game.db")
+    events = tmp_path / "events"
+    write_event(events)  # u4 — игрок без вопросов, но автором не является
+    create_event(db, events, "ev", min_per_author=2, seed=1)
+    for i in range(1, 5):
+        db.upsert_player("ev", f"u{i}", team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
+    db.set_team("ev", 1, "Синие")
+    db.set_team("ev", 2, "Красные")
+    settings = Settings(
+        port=8000,
+        host_key="K",
+        data_dir=tmp_path / "data",
+        events_dir=events,
+        public_url="http://t",
+    )
+    return db, events, settings
+
+
+def load(world):
+    g = Game.load(world[0], world[1], "ev")
+    g.clock = Clock()
+    return g
+
+
+def render(g, settings, role, template, login=None):
+    return templates.env.get_template(template).render(v=build_view(g, role, settings, login=login))
+
+
+def all_html(g, settings, login_draft="u1"):
+    """HTML всех экранов: ТВ, пульт, страницы игроков (капитан, игрок, поздний игрок)."""
+    return {
+        "tv": render(g, settings, "tv", "_app_tv.html"),
+        "host": render(g, settings, "host", "_app_host.html"),
+        "captain": render(g, settings, "player", "player.html", login="u1"),
+        "player": render(g, settings, "player", "player.html", login="u3"),
+        "late": render(g, settings, "player", "player.html", login="u5"),
+    }
+
+
+def check(html, g, phase, role):
+    # авторы: только в разборе на шаге 2 (и позже); id вопросов с логинами авторов не отдаём никогда
+    assert not re.search(r"\bu[1-4]-[12]\b", html), (phase, role)
+    if phase != "RECAP" or g.step < 2:
+        assert "Шпион" not in html, (phase, role)
+    # эталоны: только в REVIEW для текущего вопроса и в RECAP для раскрытых
+    if phase == "REVIEW":
+        q = g.review_question()
+        assert q.answer_html in html or "Эталон" in html, (phase, role)
+    elif phase == "RECAP":
+        revealed = {q.id for i, q in enumerate(g.data.questions) if g.step - 2 * i >= 1}
+        for q in g.data.questions:
+            marker = re.sub(r"<[^>]+>", "", q.answer_html).strip()
+            assert (marker in html) == (q.id in revealed), (phase, role, q.id)
+    else:
+        for q in g.data.questions:
+            marker = re.sub(r"<[^>]+>", "", q.answer_html).strip()
+            assert marker not in html, (phase, role, q.id)
+    # чужие обвинения: в MOLE только своя отметка; в RECAP — по раскрытым вопросам
+    if phase == "MOLE":
+        assert "→" not in html, (phase, role)
+
+
+def test_no_leaks_across_phases(world):
+    db, events, settings = world
+    g = load(world)
+    g.join(db, "u5")
+    g.players[-1].team, g.players[-1].status = 1, "active"
+    snapshots = []
+
+    def snap(label):
+        for role, html in all_html(g, settings).items():
+            check(html, g, g.phase, role)
+            snapshots.append((label, g.phase, role, html))
+
+    snap("setup")
+    assert "qr/host.svg" in render(g, settings, "tv", "_app_tv.html")
+    assert "Ведущий" in render(g, settings, "tv", "_app_tv.html")
+    host_command(db, g, "hide_qr", {}, T0)
+    tv = render(g, settings, "tv", "_app_tv.html")
+    assert "qr/host.svg" not in tv and "Ведущий" not in tv and "qr/join.svg" in tv
+    host_command(db, g, "start_game", {}, T0)
+    snap("ready")
+    for rnd in (1, 2):
+        host_command(db, g, "start_round", {}, T0)
+        for i in range(1, len(g.round_questions()) + 1):
+            submit_answer(db, g, "u1", f"А {rnd}-{i}", T0 + 1)
+            submit_answer(db, g, "u2", f"Б {rnd}-{i}", T0 + 1)
+            snap(f"q{rnd}-{i}")
+            assert f"А {rnd}-{i}" not in render(g, settings, "tv", "_app_tv.html")
+            assert f"А {rnd}-{i}" in render(
+                g, settings, "player", "player.html", login="u1"
+            )  # свой черновик
+            assert f"А {rnd}-{i}" not in render(g, settings, "player", "player.html", login="u3")
+            assert f"А {rnd}-{i}" not in render(g, settings, "host", "_app_host.html")
+            host_command(db, g, "skip_question", {}, T0)
+            snap("wait")
+            host_command(db, g, "next", {}, T0)
+        snap("mole")
+        first = g.round_questions()[0].num
+        accuse(db, g, "u1", first, "u3", T0)
+        skip(db, g, "u2", T0)
+        accuse(db, g, "u3", g.round_questions()[1].num, "u1", T0)
+        snap("mole-after")
+        captain = render(g, settings, "player", "player.html", login="u1")
+        assert "Принято" in captain and "Жетон раунда: 0/1" in captain and "→" not in captain
+        host = render(g, settings, "host", "_app_host.html")
+        assert "Готово 3/5" in host and "→" not in host
+        host_command(db, g, "to_review", {}, T0)
+        for i in range(len(g.round_questions())):
+            snap(f"review-{i}")
+            tv = render(g, settings, "tv", "_app_tv.html")
+            assert f"А {rnd}-{i + 1}" in tv and f"Б {rnd}-{i + 1}" in tv
+            host_command(db, g, "mark", {"team": 1, "correct": "1"}, T0)
+            host_command(db, g, "mark", {"team": 2, "correct": "0"}, T0)
+            host_command(db, g, "review_next", {}, T0)
+        snap("scores")
+        host_command(db, g, "next_round", {}, T0)
+    assert g.phase == "RECAP"
+    snap("recap-0")
+    for step in range(1, g.recap_steps_total() + 1):
+        host_command(db, g, "recap_next", {}, T0)
+        snap(f"recap-{step}")
+        tv = render(g, settings, "tv", "_app_tv.html")
+        assert ("Шпион" in tv) == (g.step >= 2), step
+    tv = render(g, settings, "tv", "_app_tv.html")
+    assert "Сводка обвинений" in tv
+    host_command(db, g, "recap_next", {}, T0)
+    assert g.phase == "TOTALS"
+    snap("totals")
+    tv = render(g, settings, "tv", "_app_tv.html")
+    assert "Победитель" in tv and "Шпион" not in tv
+    # сумма очков по шагам разбора == итоговой таблице
+    recap = build_view(g, "player", settings, login="u1")  # после TOTALS разбора в слепке нет
+    assert "recap" not in recap
+    g.phase, g.step = "RECAP", g.recap_steps_total()
+    view = build_view(g, "tv", settings)
+    g.phase = "TOTALS"
+    totals = build_view(g, "tv", settings)["totals"]
+    g.phase = "RECAP"
+    per: dict[str, int] = {}
+    for it in view["recap"]["entries"]:
+        per[it["author"]["login"]] = per.get(it["author"]["login"], 0) + it["author_points"]
+        for a in it["accusations"]:
+            per[a["accuser"]] = per.get(a["accuser"], 0) + a["accuser_points"]
+            per[a["suspect"]] = per.get(a["suspect"], 0) + a["author_points"]
+    for row in totals["rows"]:
+        assert per.get(row["login"], 0) == row["personal"] + row["accusation"], row
+    assert any(
+        r["accuser_points"] == 3 for it in view["recap"]["entries"] for r in it["accusations"]
+    ) or all(not r["correct"] for it in view["recap"]["entries"] for r in it["accusations"])
+    g.phase = "TOTALS"
+    # QR ведущего скрыт после старта первого раунда — на всех экранах
+    for role, html in all_html(g, settings).items():
+        assert "qr/host.svg" not in html, role
+
+
+def test_pending_player_and_mole_form(world):
+    db, events, settings = world
+    g = load(world)
+    g.join(db, "Newbie")
+    late = render(g, settings, "player", "player.html", login="newbie")
+    assert "подтвердит" in late and 'id="answer-form"' not in late
+    host = render(g, settings, "host", "_app_host.html")
+    assert "Новые игроки" in host and "newbie" in host
+    host_command(db, g, "approve_player", {"login": "newbie"}, T0)
+    assert "Ожидайте распределения" in render(g, settings, "player", "player.html", login="newbie")
+    host_command(db, g, "assign_team", {"login": "newbie", "team": 1}, T0)
+    host_command(db, g, "start_game", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, T0)
+        host_command(db, g, "next", {}, T0)
+    form = render(g, settings, "player", "player.html", login="newbie")
+    assert (
+        "Жетон раунда: 1/1" in form
+        and "Обвинить" in form
+        and "Пропустить, никого не обвиняю" in form
+    )
+    suspects = form.split("Кто автор?")[1].split("</select>")[0]
+    assert (
+        "u1" in suspects and "u3" in suspects and "newbie" not in suspects
+    )  # без вопросов — не автор
+    captain_form = render(g, settings, "player", "player.html", login="u1")
+    assert "u3" in captain_form.split("Кто автор?")[1].split("</select>")[0]
+    assert (
+        "u2" not in captain_form.split("Кто автор?")[1].split("</select>")[0]
+    )  # только своя команда
+
+
+def test_import_warnings_do_not_leak_text(world):
+    db, events, settings = world
+    g = load(world)
+    html = render(g, settings, "host", "_app_host.html")
+    assert "Предупреждения" not in html

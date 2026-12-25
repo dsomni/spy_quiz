@@ -1,473 +1,344 @@
-"""FastAPI-приложение: HTTP API, WebSocket, вход игроков, QR ведущего, статические страницы."""
+"""FastAPI-приложение: пути-роли, опрос HTML-фрагментов, POST-команды, QR, статика (дизайн v2.1)."""
 
-import asyncio
-import json
-import logging
-import secrets
-from collections import defaultdict
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import segno
-from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi import FastAPI, Form, HTTPException, Request, Response
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
 
+from . import game as G
 from . import service
 from .config import get_settings
 from .db import Database
-from .loader import LOGIN_RE
-from .models import RuleError
-from .state import GameState
-from .ws import Conn, HostSessions, Hub
+from .render import build_view, render_fragment, templates
 
-STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
-COOKIE_HOST = "chgk_host_"
-COOKIE_PLAYER = "chgk_player_"
-logger = logging.getLogger("chgk.ws")
+STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
+STATIC_DIR = Path(__file__).resolve().with_name("static")
 
 
-# ---------- модели запросов ----------
-class EventIn(BaseModel):
-    id: str
-    name: str | None = None
-
-
-class MockParams(BaseModel):
-    players: int = 4
-    authors: int = 4
-    per_author: int = 2
-
-
-class JoinIn(BaseModel):
-    login: str
-
-
-# ---------- приложение ----------
 def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         settings = get_settings()
         app.state.settings = settings
-        app.state.db = Database(settings.data_dir / "chgk.sqlite")
-        app.state.host_key = settings.resolve_host_key()
-        app.state.games = {}
-        app.state.host_sessions = HostSessions()
-        app.state.hub = Hub(lambda: app.state.games)
-        app.state.fallback_locks = defaultdict(asyncio.Lock)
-        print(
-            f"Список мероприятий (ключ ведущего): {settings.public_url}/?key={app.state.host_key}"
-        )
-        for ev in app.state.db.list_events():
-            if ev.status == "live":
-                game = load_game(app, ev.id)  # восстановить таймеры из deadline_ts
-                game.restart_timer()
+        app.state.db = Database(settings.data_dir / "game.db")
+        print(f"Админка: {settings.public_url}/admin/{settings.host_key}", flush=True)
         try:
             yield
         finally:
-            for game in list(app.state.games.values()):
-                game.cancel_timer()
             app.state.db.close()
 
     app = FastAPI(title="ЧГК с кротами", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     # ---------- помощники ----------
-    def host_cookie_name(event_id: str) -> str:
-        return COOKIE_HOST + event_id
+    def settings():
+        return app.state.settings
 
-    def player_cookie_name(event_id: str) -> str:
-        return COOKIE_PLAYER + event_id
+    def db() -> Database:
+        return app.state.db
 
-    def is_host_session(request: Request | WebSocket, event_id: str) -> bool:
-        token = request.cookies.get(host_cookie_name(event_id))
-        return app.state.host_sessions.check(event_id, token)
-
-    def has_host_key(request: Request | WebSocket, key: str | None) -> bool:
-        return bool(key) and key == app.state.host_key
-
-    def require_event(event_id: str):
-        ev = app.state.db.get_event(event_id)
+    def event(event_id: str) -> dict:
+        ev = db().get_event(event_id)
         if ev is None:
             raise HTTPException(404, "мероприятие не найдено")
         return ev
 
-    def require_host(request: Request, event_id: str, key: str | None) -> None:
-        """HOST_KEY (заголовок X-Host-Key или ?key=) либо cookie host_session этого мероприятия."""
-        if has_host_key(request, request.headers.get("X-Host-Key") or key) or is_host_session(
-            request, event_id
-        ):
-            return
-        raise HTTPException(403, "нужен ключ ведущего или сессия ведущего")
+    def host_event(event_id: str, slug: str) -> dict:
+        ev = event(event_id)
+        if slug != ev["host_slug"]:
+            raise HTTPException(403, "ссылка ведущего недействительна")
+        return ev
 
-    def require_host_key_only(request: Request, key: str | None) -> None:
-        if not has_host_key(request, request.headers.get("X-Host-Key") or key):
-            raise HTTPException(403, "нужен ключ ведущего")
+    def page(template: str, v: dict) -> HTMLResponse:
+        html = templates.env.get_template(template).render(v=v)
+        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
-    def load_game(app_: FastAPI, event_id: str) -> GameState:
-        """Игра из памяти; при первом обращении загружается из SQLite."""
-        game = app_.state.games.get(event_id)
-        if game is None:
-            game = GameState.load(app_.state.db, event_id)
-            settings = app_.state.settings
-            game.join_url = settings.join_url(event_id)
-            game.on_change = _make_broadcaster(app_, event_id)
-            game.on_host_sessions_end = _sessions_ender(app_, event_id)
-            app_.state.games[event_id] = game
-        return game
+    def fragment(v: dict, template: str, version: int | None) -> Response:
+        """304, если версия не изменилась, иначе HTML-фрагмент."""
+        if version is not None and version == v["version"]:
+            return Response(status_code=304)
+        return HTMLResponse(render_fragment(template, v), headers={"Cache-Control": "no-store"})
 
-    def _make_broadcaster(app_: FastAPI, event_id: str):
-        return lambda: app_.state.hub.broadcast(event_id)
+    def load_ticked(event_id: str) -> G.Game:
+        """Загружает игру и продвигает фазу по дедлайну (ленивый tick)."""
+        g = G.Game.load(db(), settings().events_dir, event_id)
+        if g.tick():
+            g.save(db(), bump=False)  # tick уже увеличил версию
+        return g
 
-    def _sessions_ender(app_: FastAPI, event_id: str):
-        def end() -> None:
-            app_.state.host_sessions.revoke_all(event_id)
-            app_.state.hub.close_hosts(event_id)
-
-        return end
-
-    def drop_game(event_id: str) -> None:
-        game = app.state.games.pop(event_id, None)
-        if game is not None:
-            game.cancel_timer()
-
-    def reload_game(event_id: str) -> GameState:
-        """После import/reset: перечитать всё из БД в свежий объект автомата."""
-        drop_game(event_id)
-        return load_game(app, event_id)
-
-    def host_url(event_id: str) -> str:
-        ev = require_event(event_id)
-        return service.host_enter_url(app.state.settings.public_url, event_id, ev.host_token)
-
-    def event_dict(ev, with_host: bool) -> dict:
-        d = {
-            "id": ev.id,
-            "name": ev.name,
-            "status": ev.status,
-            "is_mock": ev.is_mock,
-            "created_at": ev.created_at,
-            "rounds": ev.settings.get("rounds", 0),
-        }
-        if with_host:
-            d["host_url"] = service.host_enter_url(
-                app.state.settings.public_url, ev.id, ev.host_token
-            )
-        return d
-
-    def announce(event_id: str) -> None:
-        ev = app.state.db.get_event(event_id)
-        if ev is not None:
-            service.announce_host_link(app.state.settings.public_url, event_id, ev.host_token)
-
-    def host_auth_ws(ws: WebSocket, event_id: str, key: str | None) -> bool:
-        return has_host_key(ws, key) or is_host_session(ws, event_id)
-
-    # ---------- страницы ----------
-    @app.get("/", response_class=HTMLResponse)
-    def index():
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
-
-    @app.get("/e/{event_id}/{page}", response_class=HTMLResponse)
-    def page(event_id: str, page: str):
-        if page not in ("tv", "host", "play", "join"):
-            raise HTTPException(404)
-        require_event(event_id)
-        return FileResponse(STATIC_DIR / page / "index.html", headers={"Cache-Control": "no-cache"})
-
-    @app.get("/e/{event_id}/host/enter")
-    def host_enter(event_id: str, token: str = ""):
-        """Вход ведущего по QR: верный токен -> HttpOnly cookie и redirect на пульт."""
-        ev = require_event(event_id)
-        if not token or token != ev.host_token:
-            raise HTTPException(403, "неверный QR ведущего")
-        session = app.state.host_sessions.issue(event_id)
-        resp = RedirectResponse(url=f"/e/{event_id}/host", status_code=302)
-        resp.set_cookie(
-            host_cookie_name(event_id),
-            session,
-            httponly=True,
-            samesite="lax",
-            path="/",
-            max_age=12 * 3600,
-        )
-        return resp
-
-    @app.get("/e/{event_id}/qr/{kind}.svg")
-    def qr_svg(event_id: str, kind: str, token: str = ""):
-        ev = require_event(event_id)
-        if kind == "join":
-            url = app.state.settings.join_url(event_id)
-        elif kind == "host":
-            if not token or token != ev.host_token:
-                raise HTTPException(403, "неверный токен")
-            url = service.host_enter_url(app.state.settings.public_url, event_id, ev.host_token)
-        else:
-            raise HTTPException(404)
-        code = segno.make(url, error="m")
-        svg = code.svg_inline(border=2, dark="#1f2a44")  # type: ignore[call-arg]
-        body = svg[svg.index("<svg") :]
-        return Response(
-            content=body, media_type="image/svg+xml", headers={"Cache-Control": "no-store"}
-        )
-
-    # ---------- API мероприятий ----------
-    @app.get("/api/events")
-    def list_events(request: Request, key: str | None = None):
-        require_host_key_only(request, key)
-        return [event_dict(ev, True) for ev in app.state.db.list_events()]
-
-    @app.post("/api/events", status_code=201)
-    def create_event(body: EventIn, request: Request, key: str | None = None):
-        require_host_key_only(request, key)
-        try:
-            service.create_event(app.state.db, app.state.settings.events_dir, body.id, body.name)
-        except RuleError as e:
-            raise HTTPException(409, str(e)) from e
-        announce(body.id)
-        return event_dict(app.state.db.get_event(body.id), True)
-
-    @app.post("/api/events/{event_id}/import")
-    def import_event(event_id: str, request: Request, key: str | None = None):
-        require_host(request, event_id, key)
-        require_event(event_id)
-        game = load_game(app, event_id)
-        with game.lock:
+    def do_host(event_id: str, slug: str, cmd: str, args: dict, v_param: int | None) -> Response:
+        with G.LOCK:
+            host_event(event_id, slug)
+            g = load_ticked(event_id)
+            error = None
             try:
-                report = service.import_event(app.state.db, app.state.settings.events_dir, event_id)
-            except RuleError as e:
-                raise HTTPException(409, str(e)) from e
-            if report.ok:
-                game.reload()
-                game.commit()
-        return report.as_dict()
+                G.host_command(db(), g, cmd, args)
+            except service.RuleError as e:
+                error = str(e)
+            v = build_view(g, "host", settings(), error=error)
+            return fragment(v, "_app_host.html", v_param if error is None else None)
 
-    @app.post("/api/events/{event_id}/reset")
-    def reset_event(event_id: str, request: Request, key: str | None = None):
-        require_host(request, event_id, key)
-        require_event(event_id)
-        old = app.state.games.get(event_id)
-        if old is not None:
-            with old.lock:
-                service.reset_game(app.state.db, event_id)
-        else:
-            service.reset_game(app.state.db, event_id)
-        game = reload_game(event_id)
-        game.commit()
-        return {"ok": True}
-
-    @app.post("/api/events/{event_id}/mock", status_code=201)
-    def mock_event(
-        event_id: str, request: Request, key: str | None = None, body: MockParams | None = None
-    ):
-        require_host_key_only(request, key)
-        body = body or MockParams()
-        try:
-            report = service.create_mock_event(
-                app.state.db,
-                app.state.settings.events_dir,
-                event_id,
-                body.players,
-                body.authors,
-                body.per_author,
-            )
-        except RuleError as e:
-            raise HTTPException(409, str(e)) from e
-        announce(event_id)
-        game = reload_game(event_id)
-        game.commit()
-        return {**event_dict(app.state.db.get_event(event_id), True), "import": report.as_dict()}
-
-    @app.delete("/api/events/{event_id}")
-    def delete_event(event_id: str, request: Request, key: str | None = None):
-        require_host(request, event_id, key)
-        require_event(event_id)
-        try:
-            service.delete_event(app.state.db, app.state.settings.events_dir, event_id)
-        except RuleError as e:
-            raise HTTPException(409, str(e)) from e
-        drop_game(event_id)
-        app.state.hub.close_all(event_id)
-        app.state.host_sessions.revoke_all(event_id)
-        return {"ok": True}
-
-    @app.post("/api/events/{event_id}/host-token")
-    def regen_host_token(event_id: str, request: Request, key: str | None = None):
-        require_host(request, event_id, key)
-        require_event(event_id)
-        token = service.regen_host_token(app.state.db, event_id)
-        game = app.state.games.get(event_id)
-        if game is not None:
-            game.host_token, game.host_qr_hidden = token, False
-        announce(event_id)
-        return {"host_url": service.host_enter_url(app.state.settings.public_url, event_id, token)}
-
-    @app.get("/api/events/{event_id}/rules")
-    def rules(event_id: str):
-        require_event(event_id)
-        return {"rules": service.rules_text(app.state.settings.events_dir, event_id)}
-
-    @app.get("/e/{event_id}/img/{ref}/{kind}")
-    def image(event_id: str, ref: str, kind: str):
-        """Картинка вопроса по публичной ссылке «раунд-позиция»; имя файла наружу не отдаём."""
-        require_event(event_id)
-        if kind not in ("q", "a"):
-            raise HTTPException(404)
-        game = load_game(app, event_id)
-        q = next((x for x in game.questions if f"{x.round}-{x.pos}" == ref), None)
-        if q is None:
-            raise HTTPException(404)
-        rel = q.question_image if kind == "q" else q.answer_image
-        target = service.asset_path(app.state.settings.events_dir, event_id, rel) if rel else None
-        if target is None or not target.is_file():
-            raise HTTPException(404, "not found")
-        return FileResponse(target)
-
-    @app.get("/assets/{event_id}/{path:path}")
-    def assets(event_id: str, path: str):
-        require_event(event_id)
-        target = service.asset_path(app.state.settings.events_dir, event_id, path)
-        if target is None or not target.is_file():
-            raise HTTPException(404, "not found")
-        return FileResponse(target)
-
-    # ---------- вход игроков ----------
-    @app.post("/api/events/{event_id}/join")
-    def join(event_id: str, body: JoinIn, request: Request, response: Response):
-        require_event(event_id)
-        login = (body.login or "").strip().lower()
-        if not LOGIN_RE.match(login) or len(login) > 40:
-            raise HTTPException(400, "логин: латинские буквы, цифры, точка, дефис, подчёркивание")
-        game = load_game(app, event_id)
-        db = app.state.db
-        cookie = player_cookie_name(event_id)
-        redirect = f"/e/{event_id}/play"
-        with game.lock:
-            player = next((p for p in db.list_players(event_id) if p.login == login), None)
-            if player is None:  # поздний игрок: pending, без вопросов, ведущий подтверждает
-                pid = db.add_player(event_id, login, has_questions=False, status="pending")
-                token = secrets.token_urlsafe(24)
-                db.update_player(pid, session_token=token)
-                response.set_cookie(
-                    cookie, token, httponly=True, samesite="lax", path="/", max_age=7 * 86400
-                )
-                game.reload()
-                game.commit()
-                return {"status": "pending", "redirect": redirect}
-            current = request.cookies.get(cookie)
-            if player.session_token and player.session_token != current:
-                # логин привязан к другому устройству: запрос ведущему (claim)
-                claims = [
-                    c
-                    for c in db.list_claims(event_id, ("pending", "rejected"))
-                    if c.player_id == player.id
-                ]
-                if claims:
-                    return JSONResponse(
-                        status_code=409,
-                        content={"status": claims[-1].status, "claim_id": claims[-1].id},
+    def do_player(
+        event_id: str, login: str, action: str, args: dict, v_param: int | None
+    ) -> Response:
+        with G.LOCK:
+            event(event_id)
+            g = load_ticked(event_id)
+            error = None
+            try:
+                if action == "answer":
+                    G.submit_answer(db(), g, login, str(args.get("text", "")))
+                elif action == "accuse":
+                    G.accuse(
+                        db(), g, login, int(args.get("question", 0)), str(args.get("suspect", ""))
                     )
-                cid = db.add_claim(event_id, player.id, secrets.token_urlsafe(16))
-                game.commit()
-                return JSONResponse(status_code=409, content={"status": "pending", "claim_id": cid})
-            token = secrets.token_urlsafe(24)
-            db.update_player(player.id, session_token=token)
-            response.set_cookie(
-                cookie, token, httponly=True, samesite="lax", path="/", max_age=7 * 86400
+                elif action == "skip":
+                    G.skip(db(), g, login)
+            except (service.RuleError, ValueError) as e:
+                error = str(e)
+            v = build_view(g, "player", settings(), login=login, error=error)
+            return fragment(
+                v, "_app_player.html", v_param if (error is None and action != "answer") else None
             )
-            game.reload()
-            game.commit()
-            return {"status": player.status, "redirect": redirect}
 
-    # ---------- WebSocket ----------
-    @app.websocket("/ws/{event_id}")
-    async def ws_endpoint(ws: WebSocket, event_id: str, role: str = "tv", key: str | None = None):
-        ev = app.state.db.get_event(event_id)
-        if ev is None:
-            await ws.close(code=4404)
-            return
-        player_id = None
-        if role == "host":
-            if not host_auth_ws(ws, event_id, key):
-                await ws.close(code=4403)
-                return
-        elif role == "player":
-            token = ws.cookies.get(player_cookie_name(event_id))
-            player = app.state.db.player_by_token(event_id, token or "")
-            if player is None:
-                await ws.close(code=4403)
-                return
-            player_id = player.id
-        elif role != "tv":
-            await ws.close(code=4400)
-            return
-        await ws.accept()
-        game = load_game(app, event_id)
-        conn = Conn(
-            ws=ws,
-            role=role,
-            player_id=player_id,
-            loop=asyncio.get_running_loop(),
-            event_id=event_id,
-        )
-        app.state.hub.add(event_id, conn)
-        conn.sender_task = asyncio.create_task(app.state.hub.sender(conn))
-        if player_id is not None:
-            game.connected.add(player_id)
-        try:
-            conn.push_state(game)
-            if player_id is not None:
-                app.state.hub.broadcast(event_id)
-            while True:
-                raw = await ws.receive_text()
-                try:
-                    msg = json.loads(raw)
-                except ValueError:
-                    msg = {}
-                if not isinstance(msg, dict):
-                    msg = {}
-                if msg.get("type") == "ping":
-                    conn.push({"type": "pong"})
-                    continue
-                if msg.get("type") != "cmd":
-                    conn.push({"type": "error", "message": "неизвестный тип сообщения"})
-                    continue
-                cmd = str(msg.get("cmd", ""))
-                args = msg.get("args") if isinstance(msg.get("args"), dict) else {}
-                try:
-                    if role == "host":
-                        game.host(cmd, args)
-                    elif role == "player":
-                        if cmd == "submit_answer":
-                            game.submit_answer(player_id, str(args.get("text", "")))
-                        elif cmd == "accuse":
-                            game.accuse(
-                                player_id,
-                                str(args.get("question_id", "")),
-                                int(args.get("suspect_id", 0)),
-                            )
-                        elif cmd in ("mole_ready", "mole_skip"):
-                            game.mole_done(player_id)
-                        else:
-                            raise RuleError(f"неизвестная команда: {cmd}")
-                    else:
-                        raise RuleError("ТВ только смотрит")
-                except RuleError as e:
-                    conn.push({"type": "error", "message": str(e)})
-                except (TypeError, ValueError) as e:
-                    conn.push({"type": "error", "message": f"неверные параметры: {e}"})
-        except WebSocketDisconnect:
+    # ---------- админка ----------
+    @app.get("/admin/{key}", response_class=HTMLResponse)
+    def admin(key: str):
+        if key != settings().host_key:
+            raise HTTPException(403, "неверный ключ ведущего")
+        rows = []
+        for ev in db().list_events():
+            row = db().load_game(ev["id"]) or {}
+            fb = settings().events_dir / ev["id"] / "fallback"
+            rows.append(
+                {
+                    "id": ev["id"],
+                    "name": ev["name"],
+                    "slug": ev["host_slug"],
+                    "phase": row.get("phase") or "не начато",
+                    "host_url": service.host_url(settings().public_url, ev["id"], ev["host_slug"]),
+                    "fallback": (fb / f"{ev['id']}_game.pptx").is_file()
+                    and (fb / f"{ev['id']}_scores.xlsx").is_file(),
+                }
+            )
+        return page("admin.html", {"events": rows, "key": key})
+
+    @app.post("/admin/{key}/create")
+    def admin_create(key: str, id: str = Form(...), name: str = Form("")):
+        if key != settings().host_key:
+            raise HTTPException(403)
+        with G.LOCK:
+            try:
+                service.create_event(
+                    db(), settings().events_dir, id.strip().lower(), name.strip() or None
+                )
+            except service.RuleError as e:
+                return RedirectResponse(f"/admin/{key}?error={e}", status_code=303)
+            ev = db().get_event(id.strip().lower())
+            service.announce_host_link(settings().public_url, ev["id"], ev["host_slug"])
+        return RedirectResponse(f"/admin/{key}", status_code=303)
+
+    @app.post("/admin/{key}/mock")
+    def admin_mock(key: str, id: str = Form("mock")):
+        if key != settings().host_key:
+            raise HTTPException(403)
+        with G.LOCK:
+            try:
+                ev = service.create_mock_event(
+                    db(), settings().events_dir, id.strip().lower() or "mock"
+                )
+            except service.RuleError as e:
+                return RedirectResponse(f"/admin/{key}?error={e}", status_code=303)
+            service.announce_host_link(settings().public_url, ev["id"], ev["host_slug"])
+            from .fallback import ensure_fallback
+
+            ensure_fallback(settings(), ev)
+        return RedirectResponse(f"/admin/{key}", status_code=303)
+
+    @app.post("/admin/{key}/{event_id}/reset")
+    def admin_reset(key: str, event_id: str):
+        if key != settings().host_key:
+            raise HTTPException(403)
+        with G.LOCK:
+            event(event_id)
+            service.reset_game(db(), event_id)
+        return RedirectResponse(f"/admin/{key}", status_code=303)
+
+    @app.post("/admin/{key}/{event_id}/delete")
+    def admin_delete(key: str, event_id: str):
+        if key != settings().host_key:
+            raise HTTPException(403)
+        with G.LOCK:
+            service.delete_event(db(), settings().events_dir, event_id)
+        return RedirectResponse(f"/admin/{key}", status_code=303)
+
+    @app.post("/admin/{key}/{event_id}/fallback")
+    def admin_fallback(key: str, event_id: str):
+        if key != settings().host_key:
+            raise HTTPException(403)
+        with G.LOCK:
+            from .fallback import ensure_fallback
+
+            ensure_fallback(settings(), event(event_id))
+        return RedirectResponse(f"/admin/{key}", status_code=303)
+
+    def fallback_file(event_id: str, kind: str) -> FileResponse:
+        names = {"game.pptx": f"{event_id}_game.pptx", "scores.xlsx": f"{event_id}_scores.xlsx"}
+        if kind not in names:
+            raise HTTPException(404)
+        path = settings().events_dir / event_id / "fallback" / names[kind]
+        if not path.is_file():
+            with G.LOCK:
+                from .fallback import ensure_fallback
+
+                ensure_fallback(settings(), event(event_id))
+        return FileResponse(path, filename=names[kind])
+
+    @app.get("/admin/{key}/{event_id}/fallback/{kind}")
+    def admin_fallback_download(key: str, event_id: str, kind: str):
+        if key != settings().host_key:
+            raise HTTPException(403)
+        return fallback_file(event_id, kind)
+
+    # ---------- экраны ----------
+    @app.get("/e/{event_id}/tv", response_class=HTMLResponse)
+    def tv(event_id: str):
+        with G.LOCK:
+            event(event_id)
+            g = load_ticked(event_id)
+            v = build_view(g, "tv", settings())
+            return page("tv.html", v)
+
+    @app.get("/e/{event_id}/tv/frag")
+    def tv_frag(event_id: str, v: int = -1):
+        with G.LOCK:
+            event(event_id)
+            g = load_ticked(event_id)
+            return fragment(build_view(g, "tv", settings()), "_app_tv.html", v)
+
+    @app.get("/e/{event_id}/h/{slug}", response_class=HTMLResponse)
+    def host(event_id: str, slug: str):
+        with G.LOCK:
+            host_event(event_id, slug)
+            g = load_ticked(event_id)
+            return page("host.html", build_view(g, "host", settings()))
+
+    @app.get("/e/{event_id}/h/{slug}/frag")
+    def host_frag(event_id: str, slug: str, v: int = -1):
+        with G.LOCK:
+            host_event(event_id, slug)
+            g = load_ticked(event_id)
+            return fragment(build_view(g, "host", settings()), "_app_host.html", v)
+
+    @app.post("/e/{event_id}/h/{slug}/cmd/{cmd}")
+    async def host_cmd(event_id: str, slug: str, cmd: str, request: Request, v: int = -1):
+        form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
+        if cmd == "reset":
             pass
-        except Exception:  # noqa: BLE001 — обрыв соединения не должен ронять сервер
-            logger.exception("websocket handler failed")
-        finally:
-            if conn.sender_task is not None:
-                conn.sender_task.cancel()
-            app.state.hub.remove(event_id, conn)
-            if player_id is not None:
-                game.connected.discard(player_id)
-            app.state.hub.broadcast(event_id)
+        return do_host(event_id, slug, cmd, form, v)
+
+    @app.get("/e/{event_id}/h/{slug}/fallback/{kind}")
+    def host_fallback(event_id: str, slug: str, kind: str):
+        host_event(event_id, slug)
+        return fallback_file(event_id, kind)
+
+    @app.post("/e/{event_id}/h/{slug}/fallback")
+    def host_fallback_regen(event_id: str, slug: str):
+        host_event(event_id, slug)
+        with G.LOCK:
+            from .fallback import ensure_fallback
+
+            ensure_fallback(settings(), event(event_id))
+        return RedirectResponse(f"/e/{event_id}/h/{slug}", status_code=303)
+
+    @app.get("/e/{event_id}/join", response_class=HTMLResponse)
+    def join_page(event_id: str, error: str = ""):
+        with G.LOCK:
+            ev = event(event_id)
+            return page(
+                "join.html", {"event_name": ev["name"], "event_id": event_id, "error": error}
+            )
+
+    @app.post("/e/{event_id}/join")
+    def join(event_id: str, login: str = Form(...)):
+        with G.LOCK:
+            event(event_id)
+            g = load_ticked(event_id)
+            try:
+                g.join(db(), login.strip())
+            except service.RuleError as e:
+                return RedirectResponse(f"/e/{event_id}/join?error={e}", status_code=303)
+        return RedirectResponse(f"/e/{event_id}/p/{login.strip().lower()}", status_code=303)
+
+    @app.get("/e/{event_id}/p/{login}", response_class=HTMLResponse)
+    def player(event_id: str, login: str):
+        with G.LOCK:
+            event(event_id)
+            g = load_ticked(event_id)
+            if g.player(login) is None:
+                return RedirectResponse(f"/e/{event_id}/join", status_code=303)
+            return page("player.html", build_view(g, "player", settings(), login=login))
+
+    @app.get("/e/{event_id}/p/{login}/frag")
+    def player_frag(event_id: str, login: str, v: int = -1):
+        with G.LOCK:
+            event(event_id)
+            g = load_ticked(event_id)
+            if g.player(login) is None:
+                raise HTTPException(404)
+            return fragment(build_view(g, "player", settings(), login=login), "_app_player.html", v)
+
+    @app.post("/e/{event_id}/p/{login}/answer")
+    async def player_answer(event_id: str, login: str, request: Request, v: int = -1):
+        form = await request.form()
+        return do_player(event_id, login, "answer", dict(form), v)
+
+    @app.post("/e/{event_id}/p/{login}/accuse")
+    async def player_accuse(event_id: str, login: str, request: Request, v: int = -1):
+        return do_player(event_id, login, "accuse", dict(await request.form()), v)
+
+    @app.post("/e/{event_id}/p/{login}/skip")
+    def player_skip(event_id: str, login: str, v: int = -1):
+        return do_player(event_id, login, "skip", {}, v)
+
+    # ---------- QR и картинки ----------
+    @app.get("/e/{event_id}/qr/join.svg")
+    def qr_join(event_id: str):
+        event(event_id)
+        url = settings().join_url(event_id)
+        svg = segno.make(url, error="m").svg_inline(border=2, dark="#121826")  # type: ignore[call-arg]
+        return Response(content=svg[svg.index("<svg") :], media_type="image/svg+xml")
+
+    @app.get("/e/{event_id}/qr/host.svg")
+    def qr_host(event_id: str):
+        ev = event(event_id)
+        url = service.host_url(settings().public_url, event_id, ev["host_slug"])
+        svg = segno.make(url, error="m").svg_inline(border=2, dark="#121826")  # type: ignore[call-arg]
+        return Response(content=svg[svg.index("<svg") :], media_type="image/svg+xml")
+
+    @app.get("/e/{event_id}/img/{num}/{kind}")
+    def image(event_id: str, num: int, kind: str):
+        with G.LOCK:
+            g = G.Game.load(db(), settings().events_dir, event_id)
+            q = g.data.by_num(num)
+            rel = None
+            if q is not None and kind in ("q", "a"):
+                rel = q.question_image if kind == "q" else q.answer_image
+            target = service.asset_path(settings().events_dir, event_id, rel) if rel else None
+            if target is None or not target.is_file():
+                raise HTTPException(404)
+            return FileResponse(target)
+
+    @app.get("/e/{event_id}/assets/{path:path}")
+    def assets(event_id: str, path: str):
+        event(event_id)
+        target = service.asset_path(settings().events_dir, event_id, path)
+        if target is None or not target.is_file():
+            raise HTTPException(404)
+        return FileResponse(target)
 
     return app
 
