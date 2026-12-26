@@ -83,8 +83,8 @@
     html += '<div class="marks">' + [1, 2].map((t) => {
       const m = marks[t];
       return '<div class="team-mark"><b>' + esc(view.teams[t]) + '</b>' +
-        btn('✓ Верно', 'mark', ' data-team="' + t + '"', 'mark-btn' + (m === true ? ' on' : '')) +
-        btn('✗ Неверно', 'mark', ' data-team="' + t + '"', 'mark-btn' + (m === false ? ' on' : '')) +
+        btn('✓ Верно', 'mark', ' data-team="' + t + '" data-correct="1"', 'mark-btn' + (m === true ? ' on' : '')) +
+        btn('✗ Неверно', 'mark', ' data-team="' + t + '" data-correct="0"', 'mark-btn' + (m === false ? ' on' : '')) +
         '<span class="muted">' + (m === undefined ? 'не отмечено' : m ? 'засчитано' : 'не засчитано') + '</span></div>';
     }).join('') + '</div></div>';
     return html;

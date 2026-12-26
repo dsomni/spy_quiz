@@ -498,3 +498,61 @@ def test_mock_full_game_no_console_errors(browser_name, kit, pw):
         assert not errors, errors
     finally:
         b.close()
+
+
+# ---------- 7. пульт через настоящие элементы (select, checkbox, кнопки) ----------
+def _to_teams(page):
+    page.get_by_role("button", name="Начать показ").click()
+    page.get_by_role("button", name="Дальше: правила").click()
+    page.get_by_role("button", name="Дальше: команды").click()
+
+
+def _play_rounds_with_marks(page, data, click):
+    """Оба раунда: пропуски, проверка (команда 1 ✓, команда 2 ✗) — реальными кнопками."""
+    marks = {}
+    click("Начать игру")
+    click("Начать раунд")
+    for rnd in (1, 2):
+        if rnd == 2:
+            click("Следующий раунд")
+            click("Начать раунд")
+        for _ in range(4):
+            click("Пропустить вопрос")
+        click("К проверке")
+        for q in data.rounds[rnd - 1]:
+            click("✓ Верно", nth=0)
+            click("✗ Неверно", nth=1)
+            marks[f"q{q.num}|1"] = True
+            marks[f"q{q.num}|2"] = False
+            click("Дальше")
+    return marks
+
+
+def test_mark_buttons_set_explicit_values(browser, kit, mock):
+    """«✗ Неверно» на неотмеченной команде даёт false, «✓ Верно» — true, повторное снимает."""
+    _, data, _, _, _ = mock
+    _, page, errors = open_page(browser, kit)
+    click = lambda name, nth=0: page.get_by_role("button", name=name).nth(nth).click()  # noqa: E731
+    try:
+        _to_teams(page)
+        click("Начать игру")
+        click("Начать раунд")
+        for _ in range(4):
+            click("Пропустить вопрос")
+        click("К проверке")
+        first = data.rounds[0][0]
+        key = f"q{first.num}"
+        click("✗ Неверно", nth=0)
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|1']") is False
+        click("✓ Верно", nth=0)
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|1']") is True
+        click("✓ Верно", nth=0)
+        assert f"{key}|1" not in page.evaluate("() => Object.keys(SpyQuiz.state.marks)")
+        click("✗ Неверно", nth=0)
+        click("✗ Неверно", nth=0)  # повторное «✗» на активной кнопке снимает отметку
+        assert f"{key}|1" not in page.evaluate("() => Object.keys(SpyQuiz.state.marks)")
+        click("✗ Неверно", nth=1)
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|2']") is False
+        assert not errors, errors
+    finally:
+        page.context.close()

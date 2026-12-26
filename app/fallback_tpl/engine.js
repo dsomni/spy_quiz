@@ -207,12 +207,13 @@
     },
     removePlayer(d) { state.players.splice(Number(d.i), 1); },
     mark(d) {
+      // кнопка передаёт явное значение (data-correct="1" | "0"); повторное нажатие на активную снимает
       const q = roundQuestions()[state.pos];
       if (!q || state.phase !== 'REVIEW') return;
       const key = q.key + '|' + d.team;
-      const cur = state.marks[key];
-      state.marks[key] = cur === undefined ? true : cur === true ? false : undefined;
-      if (state.marks[key] === undefined) delete state.marks[key];
+      const value = d.correct === '1';
+      if (state.marks[key] === value) delete state.marks[key];
+      else state.marks[key] = value;
     },
     slip(d) {
       const key = d.round + '|' + d.login;
