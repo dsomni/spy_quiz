@@ -321,6 +321,9 @@ def build_view(
             "fallback_ready": (
                 settings.events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file(),
+            "state_ready": (
+                settings.events_dir / event_id / "fallback" / f"{event_id}_state.json"
+            ).is_file(),
         }
     if role == "player":
         p = g.player(login)

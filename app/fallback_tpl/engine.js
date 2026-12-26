@@ -268,6 +268,7 @@
   function cmd(name, data) {
     const fn = CMDS[name];
     if (!fn) return;
+    notice = null;
     fn(data || {});
     save();
   }
@@ -374,6 +375,68 @@
     }
     return v;
   }
+  // ---------- загрузка состояния из приложения (events/<id>/fallback/<id>_state.json) ----------
+  // Фазы приложения -> фазы kit: раунды играются заново (вопросы раунда), REVIEW сохраняет шаг,
+  // RECAP идёт через ввод листков (SLIPS), TOTALS сразу показывает итоги.
+  const SNAPSHOT_PHASE = {
+    READY: 'ROUND', Q_DISCUSS: 'ROUND', Q_ANSWER: 'ROUND', Q_WAIT: 'ROUND',
+    MOLE: 'MOLE', REVIEW: 'REVIEW', SCORES: 'SCORES', RECAP: 'SLIPS', TOTALS: 'TOTALS', SETUP: 'TEAMS',
+  };
+  let notice = null;  // {text, kind} — показывается на пульте до следующей команды
+
+  function loadSnapshot(text) {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      throw new Error('файл не является JSON');
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('это не снимок состояния');
+    if (String(data.event_id) !== String(PUB.event.id)) {
+      throw new Error('снимок для мероприятия «' + data.event_id + '», а этот файл — «' + PUB.event.id + '»');
+    }
+    const phase = SNAPSHOT_PHASE[data.phase];
+    if (!phase) throw new Error('неизвестная фаза «' + data.phase + '»');
+    const teams = { 1: state.teams[1], 2: state.teams[2] };
+    for (const t of [1, 2]) {
+      const name = data.teams && data.teams[String(t)];
+      if (typeof name === 'string' && name.trim()) teams[t] = name.trim();
+    }
+    let players = state.players;
+    if (Array.isArray(data.players) && data.players.length) {
+      players = data.players.filter((p) => p && p.login).map((p) => {
+        const team = Number(p.team);
+        return { login: normalizeLogin(p.login), team: team === 1 || team === 2 ? team : null, captain: !!p.captain };
+      });
+      if (!players.length) throw new Error('в снимке нет ни одного игрока');
+    }
+    const marks = {};
+    for (const key of Object.keys(data.marks || {})) {
+      if (/^q\d+\|[12]$/.test(key) && typeof data.marks[key] === 'boolean') marks[key] = data.marks[key];
+    }
+    const slips = {};
+    for (const key of Object.keys(data.slips || {})) {
+      const slip = data.slips[key];
+      if (!/^\d+\|.+$/.test(key) || !slip || typeof slip !== 'object') continue;
+      if (slip.skip === true) slips[key] = { skip: true };
+      else if (Number.isInteger(slip.q) && typeof slip.suspect === 'string' && slip.suspect) {
+        slips[key] = { q: slip.q, suspect: normalizeLogin(slip.suspect) };
+      }
+    }
+    const round = Number.isInteger(data.round) && data.round >= 1 && data.round <= PUB.rounds.length ? data.round : 1;
+    const next = Object.assign(freshState(), {
+      phase, round, pos: 0, step: 0, teams, players, marks, slips,
+      deadline: null, pausedLeft: null, autoStepAt: null, fired: null, recap: { step: 0 },
+    });
+    if (phase === 'REVIEW') {
+      const count = (PUB.rounds[round - 1] || []).length;
+      next.pos = Math.min(Math.max(Number(data.step) || 0, 0), Math.max(0, count - 1));
+    }
+    state = next;
+    notice = { text: 'Состояние загружено (версия ' + data.version + '): ' + phase, kind: 'ok' };
+    save();
+  }
+
   // ---------- отрисовка ----------
   function renderTimers() {
     if (!view || !view.timer) return;
@@ -391,7 +454,10 @@
       document.getElementById('tv').innerHTML = ViewsTv.render(view);
       document.body.className = 'mode-tv phase-' + state.phase.toLowerCase();
     } else {
-      document.getElementById('host').innerHTML = ViewsHost.render(state, view, checks(state), warnings(state));
+      let host = ViewsHost.render(state, view, checks(state), warnings(state));
+      if (notice) host = host.replace('<h2>Управление</h2>', '<h2>Управление</h2><p class="checks ' + (notice.kind === 'bad' ? 'bad' : 'ok') + '">' + esc(notice.text) + '</p>');
+      notice = null;
+      document.getElementById('host').innerHTML = host;
       document.body.className = 'mode-host phase-' + state.phase.toLowerCase();
     }
     document.title = PUB.event.name + ' — ' + (TV ? 'ТВ' : 'пульт');
@@ -485,7 +551,7 @@
   }
   if (channel && TV) { try { channel.postMessage({ type: 'hello' }); } catch (e) { /* ignore */ } }
 
-  window.SpyQuiz = { PUB, SEC, KEY, TV, CMDS, cmd, publicView, checks, warnings, render, tick, now,
+  window.SpyQuiz = { PUB, SEC, KEY, TV, CMDS, cmd, publicView, checks, warnings, render, tick, now, loadSnapshot,
     get state() { return state; },
     get view() { return view; },  // последнее публичное представление (на ТВ — полученное от пульта)
     set state(s) { state = s; save(); } };

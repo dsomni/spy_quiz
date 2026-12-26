@@ -60,7 +60,10 @@
   }
 
   function teams(state) {
-    let html = '<div class="teams-editor"><p class="muted generated">Сгенерирован: ' + esc(PUB.generated_at || "—") + '</p><div class="team-names">' + [1, 2].map((t) =>
+    let html = '<div class="teams-editor"><p class="muted generated">Сгенерирован: ' + esc(PUB.generated_at || "—") + '</p>' +
+      '<div class="load-state"><label>Загрузить состояние (JSON) — продолжить игру после сбоя приложения: ' +
+      '<input type="file" accept=".json,application/json" data-load-state aria-label="Файл состояния JSON"></label>' +
+      '<span class="load-status" data-load-status></span></div><div class="team-names">' + [1, 2].map((t) =>
       '<form class="cmd" data-form="teamName"><input type="hidden" name="idx" value="' + t + '"><input name="name" value="' + esc(state.teams[t]) + '" aria-label="Название команды ' + t + '"><button>Сохранить</button></form>').join('') + '</div>';
     html += '<table class="roster"><tr><th>Логин</th><th>Команда</th><th>Капитан</th><th></th></tr>' +
       state.players.map((p, i) => {
@@ -155,6 +158,34 @@
       ? '<div class="checks bad"><b>Проверки:</b><ul>' + problems.map((p) => '<li>' + esc(p) + '</li>').join('') + '</ul></div>'
       : '<div class="checks ok"><b>Проверки: ОК</b> — в каждой команде есть игроки, по одному капитану, логины уникальны, авторы вопросов в командах.</div>';
   }
+
+  const host = document.getElementById('host');
+  // скачивание итогов/состояния: данные лежат в скрытых блоках рядом с кнопками
+  host.addEventListener('click', (e) => {
+    const b = e.target.closest('#csv, #json');
+    if (!b) return;
+    const text = document.getElementById(b.id + '-data').textContent;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + text], { type: 'text/' + (b.id === 'csv' ? 'csv' : 'json') + ';charset=utf-8' }));
+    a.download = (PUB.event.id || 'game') + (b.id === 'csv' ? '_итоги.csv' : '_состояние.json');
+    a.click();
+  });
+  // загрузка снимка состояния из приложения
+  host.addEventListener('change', async (e) => {
+    const input = e.target.closest('[data-load-state]');
+    if (!input || !input.files || !input.files[0]) return;
+    const status = document.querySelector('[data-load-status]');
+    try {
+      window.SpyQuiz.loadSnapshot(await input.files[0].text());
+    } catch (err) {
+      if (status) {
+        status.textContent = 'Не удалось загрузить: ' + err.message;
+        status.classList.add('bad');
+      }
+      return;
+    }
+    input.value = '';
+  });
 
   window.ViewsHost = { render };
 })();

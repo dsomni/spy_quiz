@@ -348,3 +348,57 @@ def test_reset_keeps_version_monotonic(world):
     row = db.load_game("mock")
     assert row["phase"] == "SETUP" and row["version"] == v + 1 and row["host_qr_visible"] == 1
     assert Game.load(db, events, "mock").host_qr_visible
+
+
+def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
+    """Снимок: ключи «q<num>|<team>» как в #pub kit, активные игроки, атомарная запись без .tmp."""
+    import json
+    import os
+
+    from app.snapshot import snapshot_data, write_snapshot
+
+    db, events, ev = world
+    from app.config import Settings
+
+    settings = Settings(
+        port=8000,
+        host_key="K",
+        data_dir=events.parent / "data",
+        events_dir=events,
+        public_url="http://t",
+    )
+    g = started(world)
+    q = g.current_question()
+    submit_answer(db, g, "u1", "ответ", T0 + 1)
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, T0)
+        host_command(db, g, "next", {}, T0)
+    host_command(db, g, "to_review", {}, T0)
+    host_command(db, g, "mark", {"team": 1, "correct": "1"}, T0)  # вопрос q, team 1
+    host_command(db, g, "mark", {"team": 2, "correct": "0"}, T0)
+    for _ in g.round_questions():
+        host_command(db, g, "review_next", {}, T0)
+    host_command(db, g, "next_round", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, T0)
+        host_command(db, g, "next", {}, T0)
+    accuse(db, g, "u1", g.round_questions()[0].num, "u3", T0)
+    skip(db, g, "u2", T0)
+    g.join(db, "newbie")  # pending — не в снимке
+    data = snapshot_data(g)
+    assert data["event_id"] == "mock" and data["phase"] == "MOLE" and data["round"] == 2
+    assert data["marks"] == {f"q{q.num}|1": True, f"q{q.num}|2": False}
+    first_num = g.round_questions()[0].num
+    assert data["slips"] == {"2|u1": {"q": first_num, "suspect": "u3"}, "2|u2": {"skip": True}}
+    assert [p["login"] for p in data["players"]] == ["u1", "u2", "u3", "u4"]
+    assert {p["login"]: p["captain"] for p in data["players"]} == {
+        "u1": True,
+        "u2": True,
+        "u3": False,
+        "u4": False,
+    }
+    path = write_snapshot(settings, g)
+    assert path and json.loads(path.read_text(encoding="utf-8")) == data
+    assert [p.name for p in path.parent.iterdir() if p.suffix == ".tmp"] == []
+    assert os.access(path, os.R_OK)

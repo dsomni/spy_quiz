@@ -372,3 +372,50 @@ def test_sqlite_is_not_used_from_two_threads_at_once(world):
     for t in threads:
         t.join(timeout=120)
     assert not failures, failures
+
+
+def test_state_snapshot_written_after_commands_and_served(world):
+    """Снимок состояния пишется после команд, обвинений и tick; отдаётся под ссылкой ведущего."""
+    import json
+
+    client, slug, db = world
+    from app.snapshot import snapshot_path
+
+    assert client.get(f"/e/mock/h/{slug}/fallback/state.json").status_code == 404  # ещё нет
+    for i in range(1, 5):
+        client.post("/e/mock/join", data={"login": f"u{i}"}, follow_redirects=False)
+    host_cmd(client, slug, "start_game")
+    path = snapshot_path(config.settings, "mock")
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["phase"] == "READY" and [p["login"] for p in data["players"]] == [
+        "u1",
+        "u2",
+        "u3",
+        "u4",
+    ]
+    host_cmd(client, slug, "start_round")
+    client.post(
+        "/e/mock/p/u1/accuse", data={"question": 1, "suspect": "u3"}
+    )  # не MOLE — не пишется заново
+    expire_timer()
+    phase_of(client)  # tick при запросе -> Q_WAIT, снимок обновился
+    assert json.loads(path.read_text(encoding="utf-8"))["phase"] == "Q_WAIT"
+    host_cmd(client, slug, "next")
+    for _ in range(2):
+        host_cmd(client, slug, "skip_question")
+        host_cmd(client, slug, "next")
+    host_cmd(client, slug, "skip_question")
+    host_cmd(client, slug, "next")
+    assert phase_of(client) == "MOLE"
+    r = client.post("/e/mock/p/u1/accuse", data={"question": 1, "suspect": "u3"})
+    assert "Принято" in r.text
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["slips"] == {"1|u1": {"q": 1, "suspect": "u3"}}
+    client.post("/e/mock/p/u2/skip")
+    assert json.loads(path.read_text(encoding="utf-8"))["slips"]["1|u2"] == {"skip": True}
+    r = client.get(f"/e/mock/h/{slug}/fallback/state.json")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("application/json")
+    assert json.loads(r.text)["event_id"] == "mock"
+    assert client.get("/e/mock/h/wrong/fallback/state.json").status_code == 403
+    host = client.get(f"/e/mock/h/{slug}").text
+    assert "Файл состояния (JSON)" in host
