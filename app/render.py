@@ -309,7 +309,9 @@ def build_view(
     if g.phase == "TOTALS":
         v["totals"] = _totals_view(g)
     if role == "host":
+        in_teams = {p.login for p in g.active_players() if p.team in g.teams}
         v["host"] = {
+            "missing_authors": [a for a in g.data.authors if a not in in_teams],
             "pending": [p.login for p in g.pending_players()],
             "without_team": [p.login for p in g.active_players() if p.team is None],
             "warnings": g.data.warnings,

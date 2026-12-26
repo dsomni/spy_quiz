@@ -9,6 +9,9 @@
 {%- endmacro %}
 {% if v.phase == 'SETUP' %}
   <h1>Лобби</h1>
+  {% if v.host.missing_authors %}
+  <p class="warn-inline" role="status">Авторы не в игре: {% for a in v.host.missing_authors %}<b>{{ a }}</b>{{ ", " if not loop.last }}{% endfor %} — их вопросы играют, но личные очки и обвинения по ним невозможны. Добавьте игрока и распределите его по команде.</p>
+  {% endif %}
   <div class="qr-row">
     {% if v.qr_host_src %}<div><img class="qr-mini qr" id="qr-host" src="{{ v.qr_host_src }}" alt="QR ведущего"><div class="muted url">{{ v.host_url }}</div></div>{% endif %}
     <div><img class="qr-mini qr" id="qr-join" src="{{ v.qr_join_src }}" alt="QR игроков"><div class="muted url">{{ v.join_url }}</div></div>

@@ -648,3 +648,29 @@ def test_added_login_is_normalized_to_lowercase(browser, tmp_path_factory, mock)
         assert not errors, errors
     finally:
         page.context.close()
+
+
+def test_kit_warns_about_authors_not_in_game(browser, kit, tmp_path_factory, mock):
+    """Ростер без авторов: предупреждение рядом с «Проверками», старт не блокируется."""
+    path = kit_with_roster(tmp_path_factory.mktemp("authors"), mock, DISTINCT_ROSTER)
+    _, page, errors = open_page(browser, path)
+    try:
+        page.get_by_role("button", name="Начать показ").click()
+        page.get_by_role("button", name="Дальше: правила").click()
+        page.get_by_role("button", name="Дальше: команды").click()
+        assert page.get_by_text("Авторы не в игре: u1, u2, u3, u4").count() == 1
+        assert page.get_by_role("button", name="Начать всё равно").count() == 1
+        page.get_by_role("button", name="Начать всё равно").click()  # предупреждение не блокирует
+        assert page.evaluate("() => SpyQuiz.state.phase") == "ROUND"
+        assert not errors, errors
+    finally:
+        page.context.close()
+    _, page2, _ = open_page(browser, kit)  # состав из БД: все авторы в командах
+    try:
+        page2.get_by_role("button", name="Начать показ").click()
+        page2.get_by_role("button", name="Дальше: правила").click()
+        page2.get_by_role("button", name="Дальше: команды").click()
+        assert page2.get_by_text("Авторы не в игре").count() == 0
+        assert page2.get_by_text("Проверки: ОК").count() == 1
+    finally:
+        page2.context.close()
