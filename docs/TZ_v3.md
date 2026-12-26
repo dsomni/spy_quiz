@@ -31,9 +31,10 @@ if v["deadline_ts"] or v["paused"]:
 
 В `_timer.html`: `<div class="timer-num">{{ v.timer_left }}</div>` и `<div class="timer-fill" style="width:{{ v.timer_pct }}%">`.
 
-1.2. Блок QR в `_stage.html` обёрнуть в `<div class="qr-grid" id="qr-grid" hx-preserve>` (картинки не пересоздаются при опросе). Если ведущий нажал «Перевыпустить QR», у `<img>` должен меняться `src` (добавить `?s={{ slug[:6] }}`), иначе `hx-preserve` заморозит старую картинку — учесть это.
+1.2. ~~Блок QR в `_stage.html` обёрнуть в `<div class="qr-grid" id="qr-grid" hx-preserve>`~~ **Расхождение с кодом (сделано по коду):** с morph `hx-preserve` вредит — htmx переносит живой узел во фрагмент, idiomorph пересоздаёт его, и картинка мигает; вместо этого у `<img>` стабильные `id` (`qr-host`, `qr-join`): idiomorph сохраняет узлы и меняет только атрибуты. При перевыпуске ссылки меняется `src` (`?s=<sha256(slug)[:8]>` — сам slug не раскрываем), `hx-get` на `#app` обновляется вместе с фрагментом.
 
 1.3. Морфинг вместо `outerHTML`: вендорить idiomorph (`app/static/idiomorph-ext.min.js`, локально, без CDN), в `base.html` подключить после htmx, в `_app_tv/_app_host/_app_player.html` заменить `hx-swap="outerHTML"` на `hx-ext="morph" hx-swap="morph:outerHTML"`. Поле ответа капитана (`textarea`) не должно терять фокус и текст при опросе. Если морф не взлетит — запасной вариант: `htmx.config.defaultSwapDelay = 0; htmx.config.defaultSettleDelay = 0` и без CSS-transition на `.stage`.
+   **Уточнения из реализации:** расширение idiomorph 0.8.0 под htmx 1.9.12 не шлёт `htmx:afterSwap` на `#app` — `app.js` слушает `htmx:load`; поля ввода и `<select>` внутри `#app` исключены из морфинга (иначе сбрасывается выбор), фокус с нажатой кнопки снимается до морфинга (idiomorph иначе сдвигает формы за предком активного элемента); ответ 304 требует `htmx:beforeSwap` с `shouldSwap=false` — без этого htmx подставляет пустой ответ и ТВ пустеет.
 
 1.4. Сервер должен отдавать 304 при неизменной `version`. Выяснить, не растёт ли `version` без реальных изменений (`Game.tick`, `save(bump=...)`): логировать `(phase, version)` на каждый `/frag`. Тест: два подряд запроса `/e/mock/tv/frag?v=<текущая>` → оба 304.
 
