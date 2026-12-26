@@ -408,3 +408,46 @@ def test_answer_form_appears_for_captain_assigned_later(server, browser_type):
     finally:
         phone_ctx.close()
         host_ctx.close()
+
+
+def test_host_selects_follow_server_and_typed_text_survives(server, browser_type):
+    """После «Разбросать случайно» списки команд на пульте соответствуют серверу; набранный текст
+    в сфокусированном поле не стирается опросом."""
+    world_reset(server)
+    host_ctx = browser_type.new_context(**HOST)
+    page = host_ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+    slug = current_slug(server)
+    page.goto(f"{server['base']}/e/mock/h/{slug}")
+    page.evaluate(INSTRUMENT)
+    try:
+        field = page.get_by_label("Логин нового игрока")
+        field.click()
+        field.type("новый_игрок")
+        dom = lambda: page.evaluate(  # noqa: E731
+            "() => Object.fromEntries(Array.from(document.querySelectorAll('tr')).map((tr) => ["
+            "tr.querySelector('input[name=login]').value, tr.querySelector('select').value]))"
+        )
+
+        def server_teams():
+            html = page.request.get(f"{server['base']}/e/mock/h/{slug}").text()
+            return dict(
+                re.findall(
+                    r'<input type="hidden" name="login" value="([^"]+)">\s*<select[^>]*>'
+                    r"(?:(?!</select>).)*?<option value=\"([12])\" selected",
+                    html,
+                    re.S,
+                )
+            )
+
+        before = stats(page)["loads"]
+        for i in range(3):  # случайное распределение может совпасть со старым — тогда повторяем
+            page.get_by_role("button", name="Разбросать случайно").click()
+            page.wait_for_function(f"() => window.__stats.loads > {before + i}", timeout=10000)
+            got, want = dom(), server_teams()
+            assert got == want, (got, want)
+            assert field.input_value() == "новый_игрок"
+        assert not errors, errors
+    finally:
+        host_ctx.close()

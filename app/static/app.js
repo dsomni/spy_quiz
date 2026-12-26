@@ -32,12 +32,13 @@
       }
       const user = (config && config.callbacks) || {};
       const userBefore = user.beforeNodeMorphed;
+      // Не трогаем только то, что пользователь редактирует прямо сейчас (сфокусированный элемент),
+      // и элементы с data-keep (выбор в <select> формы крота переживает опрос). Остальные поля и
+      // списки обновляются с сервера — иначе после «Разбросать случайно» списки показывают старое.
       const keepControl = function (oldNode) {
-        return !(
-          oldNode instanceof Element &&
-          oldNode.closest('#app') &&
-          oldNode.matches('select, textarea, input:not([type="hidden"])')
-        );
+        if (!(oldNode instanceof Element) || !oldNode.closest('#app')) return true;
+        if (oldNode.hasAttribute('data-keep')) return false;
+        return oldNode !== document.activeElement;
       };
       const callbacks = Object.assign(
         {
