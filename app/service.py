@@ -67,6 +67,11 @@ _RASTER = {
 
 
 def clean_image_bytes(src: Path) -> tuple[bytes, str]:
+    """Файл картинки без метаданных автора и её расширение (см. clean_image_data)."""
+    return clean_image_data(src.read_bytes(), src.suffix.lower())
+
+
+def clean_image_data(data: bytes, suffix: str) -> tuple[bytes, str]:
     """Байты картинки без метаданных автора и её расширение.
 
     Растровые файлы перекодируются Pillow (EXIF, ICC, комментарии не переносятся).
@@ -74,13 +79,13 @@ def clean_image_bytes(src: Path) -> tuple[bytes, str]:
     """
     from PIL import Image
 
-    suffix = src.suffix.lower()
+    suffix = suffix.lower()
     if suffix == ".svg":
-        text = src.read_text(encoding="utf-8", errors="replace")
+        text = data.decode("utf-8", errors="replace")
         if _SVG_AUTHOR_HINTS.search(text):
             raise PublishError("SVG содержит metadata/title/desc — уберите метаданные автора")
-        return src.read_bytes(), ".svg"
-    with Image.open(src) as im:
+        return data, ".svg"
+    with Image.open(io.BytesIO(data)) as im:
         if getattr(im, "n_frames", 1) > 1:
             boring = {
                 "duration",
@@ -97,7 +102,7 @@ def clean_image_bytes(src: Path) -> tuple[bytes, str]:
                 raise PublishError(
                     "анимированный GIF с метаданными — пересохраните без комментариев/EXIF"
                 )
-            return src.read_bytes(), ".gif"
+            return data, ".gif"
         fmt = (im.format or "").upper()
         if fmt not in _RASTER:
             raise PublishError(f"формат {fmt or suffix} не поддерживается")
