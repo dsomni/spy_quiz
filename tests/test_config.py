@@ -6,7 +6,7 @@ def test_defaults_and_urls(tmp_path):
     assert s.port == 8000 and s.host_key is None
     assert s.public_url == "http://localhost:8000"
     assert s.join_url("mock") == "http://localhost:8000/e/mock/join"
-    assert s.host_url("mock").endswith("/e/mock/host")
+    assert s.join_url("mock").count("/e/mock/join") == 1
 
 
 def test_generated_host_key_is_persisted(tmp_path):

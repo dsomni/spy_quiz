@@ -83,14 +83,24 @@ def test_full_mock_game_over_http(world):
     tv = client.get("/e/mock/tv")
     assert tv.status_code == 200 and "Ведущий" in tv.text and "Игроки" in tv.text
     assert "qr/host.svg" in tv.text and "qr/join.svg" in tv.text
-    assert 'hx-vals=\'{"v": "0"}\'' in tv.text  # опрос передаёт версию -> 304, пока нет изменений
-    assert 'hx-trigger="every 2s"' in tv.text
+    # опрос морфит #app (не пересоздаёт); версия в hx-vals обновляется вместе с фрагментом
+    assert 'hx-trigger="every 2s"' in tv.text and 'hx-target="#app"' in tv.text
+    assert 'hx-swap="morph:outerHTML"' in tv.text and 'hx-ext="morph"' in tv.text
+    assert 'hx-vals=\'{"v": "0"}\'' in tv.text
+    assert (
+        'data-version="0"' in tv.text and 'class="timer-num">' not in tv.text
+    )  # таймера нет в лобби
+    assert "idiomorph-ext.min.js" in tv.text and '<script src="http' not in tv.text
     assert client.get("/e/mock/qr/host.svg").status_code == 200
     assert client.get("/e/mock/qr/join.svg").status_code == 200
     assert_no_secrets(tv.text)
-    # опрос фрагментов: 304, пока версия не изменилась
+    # опрос фрагментов: 304, пока версия не изменилась; версия не растёт от самих опросов
     frag = client.get("/e/mock/tv/frag?v=0")
     assert frag.status_code == 304
+    for _ in range(5):
+        assert client.get("/e/mock/tv/frag?v=0").status_code == 304
+        assert client.get("/e/mock/h/{slug}/frag?v=0".replace("{slug}", slug)).status_code == 304
+    assert (db.load_game("mock") or {"version": 0})["version"] == 0
     frag = client.get("/e/mock/tv/frag?v=-1")
     assert frag.status_code == 200 and 'id="app"' in frag.text
     # вход игроков
@@ -103,6 +113,9 @@ def test_full_mock_game_over_http(world):
     captain = client.get("/e/mock/p/u1").text
     assert 'id="answer-form"' in captain and "капитан" in captain
     assert 'id="answer-form"' not in client.get("/e/mock/p/u3").text
+    # ответ капитана до старта: статус отдельным фрагментом (без вложенного #app), ошибка видна
+    r = client.post("/e/mock/p/u1/answer", data={"text": "x"})
+    assert r.status_code == 200 and 'id="app"' not in r.text and "сейчас нельзя" in r.text
     assert client.get("/e/mock/p/nobody", follow_redirects=False).status_code == 303
     # пятый игрок: неизвестный логин -> pending -> ведущий принимает -> команда
     r = client.post("/e/mock/join", data={"login": "u5"}, follow_redirects=False)
@@ -255,6 +268,16 @@ def test_full_mock_game_over_http(world):
     assert phase_of(client) == "SETUP" and "qr/host.svg" in client.get("/e/mock/tv").text
     assert client.post("/admin/TESTKEY/mock/delete", follow_redirects=False).status_code == 303
     assert db.get_event("mock") is None
+
+
+def test_qr_is_standalone_svg_with_xmlns(world):
+    """QR отдаётся как SVG-файл с xmlns — иначе <img src=…svg> его не рисует."""
+    client, slug, db = world
+    for kind in ("join", "host"):
+        r = client.get(f"/e/mock/qr/{kind}.svg")
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("image/svg+xml")
+        assert 'xmlns="http://www.w3.org/2000/svg"' in r.text, kind
 
 
 def test_regenerate_host_slug_invalidates_old_link(world):

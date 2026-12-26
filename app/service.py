@@ -1,5 +1,6 @@
 """Мероприятия: создание, чтение questions.json с раундами по seed, сброс, мок, ссылки."""
 
+import json
 import random
 import re
 import secrets
@@ -11,7 +12,6 @@ from pathlib import Path
 from . import loader
 from .db import Database
 from .loader import Question
-from .sanitize import safe_asset_path
 
 EVENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 DEFAULT_RULES = (Path(__file__).with_name("default_rules.md")).read_text(encoding="utf-8")
@@ -47,14 +47,120 @@ def event_dir(events_dir: Path, event_id: str) -> Path:
     return path
 
 
-def asset_path(events_dir: Path, event_id: str, rel: str) -> Path | None:
-    if not safe_asset_path(rel):
-        return None
-    base = event_dir(events_dir, event_id)
-    path = (base / rel).resolve()
-    if not path.is_relative_to(base / "assets"):
-        return None
-    return path
+class PublishError(Exception):
+    """Картинку нельзя показать публично без метаданных автора."""
+
+
+_SVG_AUTHOR_HINTS = re.compile(r"<metadata|<title|<desc|<!--|inkscape|sodipodi|adobe|creator", re.I)
+_KEEP_INFO = (
+    "transparency",
+)  # остальное (exif, icc_profile, comment, xmp) в публичную копию не попадает
+
+
+def _publish_copy(src: Path, public_dir: Path, token: str) -> str:
+    """Копирует картинку в public_dir/<token>.<ext>; возвращает имя файла.
+
+    Растровые файлы перекодируются Pillow без метаданных. Анимированный GIF и SVG копируются
+    как есть, только если в них нет метаданных автора; иначе PublishError.
+    """
+    from PIL import Image
+
+    public_dir.mkdir(parents=True, exist_ok=True)
+    suffix = src.suffix.lower()
+    if suffix == ".svg":
+        text = src.read_text(encoding="utf-8", errors="replace")
+        if _SVG_AUTHOR_HINTS.search(text):
+            raise PublishError("SVG содержит metadata/title/desc — уберите метаданные автора")
+        name = f"{token}.svg"
+        shutil.copyfile(src, public_dir / name)
+        return name
+    with Image.open(src) as im:
+        if getattr(im, "n_frames", 1) > 1:
+            suspicious = {
+                k: v
+                for k, v in im.info.items()
+                if k
+                not in (
+                    "duration",
+                    "loop",
+                    "transparency",
+                    "background",
+                    "disposal",
+                    "disposal_method",
+                    "version",
+                    "palette",
+                )
+            }
+            if suspicious:
+                raise PublishError(
+                    "анимированный GIF с метаданными — пересохраните без комментариев/EXIF"
+                )
+            name = f"{token}.gif"
+            shutil.copyfile(src, public_dir / name)
+            return name
+        fmt = (im.format or "").upper()
+        if fmt not in ("PNG", "JPEG", "GIF", "WEBP"):
+            raise PublishError(f"формат {fmt or suffix} не поддерживается")
+        im.load()
+        keep = {k: im.info[k] for k in _KEEP_INFO if k in im.info}
+        im.info.clear()
+        im.info.update(keep)
+        ext = {"JPEG": ".jpg", "PNG": ".png", "GIF": ".gif", "WEBP": ".webp"}[fmt]
+        name = f"{token}{ext}"
+        if fmt == "JPEG" and im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        options = {"JPEG": {"quality": 92, "optimize": True}, "WEBP": {"quality": 90}}.get(fmt, {})
+        im.save(public_dir / name, fmt, **options)
+    return name
+
+
+def publish_images(events_dir: Path, data_dir: Path, event_id: str, data: EventData) -> list[dict]:
+    """Публичные копии картинок: data/public/<event>/<token>.<ext> и map.json адресов.
+
+    Исходные имена содержат логин автора, поэтому наружу отдаётся только адрес с случайным токеном.
+    Токены стабильны: уже опубликованные файлы не пересоздаются. Возвращает предупреждения импорта.
+    """
+    public_dir = Path(data_dir) / "public" / event_id
+    map_path = public_dir / "map.json"
+    mapping: dict[str, str] = {}
+    if map_path.is_file():
+        try:
+            mapping = json.loads(map_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            mapping = {}
+    root = Path(events_dir) / event_id
+    warnings: list[dict] = []
+    changed = False
+    for q in data.questions:
+        for rel in (q.question_image, q.answer_image):
+            if not rel:
+                continue
+            current = mapping.get(rel)
+            if current and (public_dir / current.rsplit("/", 1)[-1]).is_file():
+                continue
+            src = root / rel
+            try:
+                if not src.is_file():
+                    raise PublishError("файл не найден")
+                public_dir.mkdir(parents=True, exist_ok=True)
+                name = _publish_copy(src, public_dir, secrets.token_hex(8))
+            except PublishError as e:
+                if current:
+                    mapping.pop(rel, None)
+                    changed = True
+                warnings.append({"id": q.id, "problem": f"картинка {rel}: {e}"})
+                continue
+            except Exception as e:  # noqa: BLE001 — битый файл не должен ломать загрузку мероприятия
+                warnings.append(
+                    {"id": q.id, "problem": f"картинка {rel}: не обработана ({type(e).__name__})"}
+                )
+                continue
+            mapping[rel] = f"/public/{event_id}/{name}"
+            changed = True
+    if changed:
+        public_dir.mkdir(parents=True, exist_ok=True)
+        map_path.write_text(json.dumps(mapping, ensure_ascii=False, indent=1), encoding="utf-8")
+    return mapping, warnings
 
 
 def build_rounds(questions: list[Question], seed: int) -> list[list[Question]]:

@@ -1,0 +1,108 @@
+/* Экран ТВ: только публичное представление (publicView). Авторов и листков здесь нет до RECAP. */
+(function () {
+  'use strict';
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const RECAP_SHOWN = 1; // ТВ показывает текущий шаг разбора (последний) — без скролла
+
+  function timer(v) {
+    if (!v.timer) return '';
+    const left = v.timer.pausedLeft != null ? v.timer.pausedLeft : Math.max(0, (v.timer.deadline ?? Date.now()) - Date.now());
+    const secs = Math.ceil(left / 1000), pct = Math.min(1, left / (v.timer.total * 1000)) * 100;
+    const red = left <= 10000 ? ' red' : '';
+    return '<div class="timer' + red + '"><div class="timer-num" data-timer-num>' + secs + '</div>' +
+      '<div class="timer-bar"><div class="timer-fill" data-timer-fill style="width:' + pct + '%"></div></div>' +
+      '<div class="timer-note" data-timer-note>' + (v.timer.pausedLeft != null ? 'Пауза' : '') + '</div></div>';
+  }
+  function qhead(v, label) {
+    return '<div class="qhead"><span class="qnum">' + esc(label) + '</span><span class="muted">раунд ' + v.round + ' из ' + v.roundsTotal + '</span></div>';
+  }
+  function teamsBlock(v) {
+    return '<div class="teams-grid">' + [1, 2].map((t) => {
+      const members = v.players.filter((p) => p.team === t);
+      return '<div class="team-card"><h2>' + esc(v.teams[t] || 'Команда ' + t) + '</h2>' +
+        (members.length ? '<ul>' + members.map((p) => '<li>' + esc(p.login) + (p.captain ? ' <span class="tag">капитан</span>' : '') + '</li>').join('') + '</ul>' : '<p class="muted">нет игроков</p>') + '</div>';
+    }).join('') + '</div>';
+  }
+  function scoresTable(v) {
+    const s = v.scores;
+    return '<table class="scores"><tr><th>Раунд</th><th>' + esc(s.names[1]) + '</th><th>' + esc(s.names[2]) + '</th></tr>' +
+      s.rounds.map((r) => '<tr><td>' + r.round + '</td><td>' + r.points[1] + '</td><td>' + r.points[2] + '</td></tr>').join('') +
+      '<tr class="total"><td>Итого</td><td>' + s.total[1] + '</td><td>' + s.total[2] + '</td></tr></table>';
+  }
+
+  function render(v) {
+    switch (v.phase) {
+      case 'SETUP':
+        return '<section class="stage center lobby"><h1 class="event">' + esc(v.eventName) + '</h1><p class="muted">ЧГК с кротами · ожидаем начала</p>' + teamsBlock(v) + '</section>';
+      case 'TITLE':
+        return '<section class="stage center title"><h1 class="event">' + esc(v.eventName) + '</h1><p class="muted big">ЧГК с кротами</p>' + teamsBlock(v) + '</section>';
+      case 'RULES':
+        return '<section class="stage rules"><h1 class="huge">Правила</h1><div class="rules-body">' + v.rulesHtml + '</div></section>';
+      case 'TEAMS':
+        return '<section class="stage center"><h1 class="huge">Команды</h1>' + teamsBlock(v) + '</section>';
+      case 'ROUND':
+        return '<section class="stage center"><h1 class="huge">Раунд ' + v.round + '</h1><p class="muted big">из ' + v.roundsTotal + '</p></section>';
+      case 'Q_DISCUSS':
+      case 'Q_ANSWER': {
+        const q = v.question || { num: '?', html: '', image: '' };
+        const tag = v.phase === 'Q_ANSWER' ? '<span class="tag">Запись ответа — 10 с</span>' : '';
+        return '<section class="stage question">' + qhead(v, 'Вопрос №' + q.num) + tag + timer(v) +
+          '<div class="qbody"><div class="qtext">' + q.html + '</div>' + (q.image ? '<img class="qimg" src="' + q.image + '" alt="">' : '') + '</div></section>';
+      }
+      case 'MOLE':
+        return '<section class="stage center mole"><h1 class="huge">Выбор крота</h1>' +
+          '<p class="big">На листке: номер вопроса раунда и логин участника своей команды, которого считаете автором — либо «пропускаю».</p>' +
+          '<p class="muted">Вопросы раунда: ' + (v.mole ? v.mole.questions.map((q) => '№' + q.num).join(', ') : '') + '</p>' +
+          '<p class="muted">Один жетон на раунд. Листки сдаются ведущему и вскрываются в конце игры.</p></section>';
+      case 'REVIEW': {
+        const r = v.review || {};
+        const marks = r.marks || {};
+        return '<section class="stage review">' + qhead(v, 'Ответ на №' + r.num) +
+          '<div class="qtext">' + (r.html || '') + '</div>' +
+          '<div class="answer-box"><h2>Эталон</h2><div class="answer">' + (r.answerHtml || '') + '</div>' +
+          (String(r.acceptedHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="accepted">Допустимо: ' + r.acceptedHtml + '</div>' : '') +
+          (r.answerImage ? '<img class="qimg" src="' + r.answerImage + '" alt="">' : '') +
+          (String(r.commentHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="comment">' + r.commentHtml + '</div>' : '') + '</div>' +
+          '<div class="teams-answers">' + [1, 2].map((t) => '<div class="team-answer"><b>' + esc(v.teams[t]) + '</b><span class="mark ' + (marks[t] === true ? 'yes' : marks[t] === false ? 'no' : '') + '">' + (marks[t] === true ? '✓' : marks[t] === false ? '✗' : '') + '</span></div>').join('') + '</div></section>';
+      }
+      case 'SCORES':
+        return '<section class="stage center scores"><h1 class="huge">Счёт</h1>' + scoresTable(v) + '</section>';
+      case 'SLIPS':
+        return '<section class="stage center"><h1 class="huge">Листки крота</h1><p class="big">Ведущий вскрывает листки. Разбор вопросов — сейчас.</p></section>';
+      case 'RECAP': {
+        const rc = v.recap;
+        const shown = rc.summary ? 1 : RECAP_SHOWN; // на финальном шаге место занимает сводка
+        const entries = rc.entries.slice(-shown);
+        let html = '<section class="stage recap"><h1 class="huge recap-title">Разбор вопросов</h1>';
+        if (!entries.length) html += '<p class="muted">Шаг 1 из ' + rc.total + '</p>';
+        if (rc.entries.length > shown) html += '<p class="muted">…ранее ' + (rc.entries.length - shown) + ' шаг(ов)</p>';
+        for (const it of entries) {
+          html += '<article class="recap-item"><div class="qhead"><span class="qnum">№' + it.num + '</span><span class="muted">' + esc(it.title) + '</span></div>' +
+            '<div class="answer-box"><h2>Эталон</h2><div class="answer">' + it.answerHtml + '</div>' +
+            (String(it.commentHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="comment">' + it.commentHtml + '</div>' : '') + '</div>' +
+            '<div class="result"><span>Команда автора: ' + (it.authorTeamCorrect ? 'ответила' : 'не ответила') + '</span><span>Другая команда: ' + (it.otherTeamCorrect ? 'ответила' : 'не ответила') + '</span></div>';
+          if (it.level >= 2 && it.author) {
+            html += '<div class="reveal"><b>Шпион — ' + esc(it.author.login) + '</b> (' + esc(it.author.teamName) + '), личные очки за вопрос: ' + it.authorPoints + '</div>';
+            html += it.accusations.length ? '<ul class="accusations">' + it.accusations.map((a) => '<li>' + esc(a.accuser) + ' → ' + esc(a.suspect) + ': ' + (a.correct ? 'верно' : 'неверно') + ', обвинителю ' + a.accuserPoints + ', автору ' + a.authorPoints + '</li>').join('') + '</ul>' : '<p class="muted">Обвинений не было</p>';
+          }
+          html += '</article>';
+        }
+        if (rc.summary) {
+          html += '<h2 class="summary-title">Сводка обвинений</h2><table class="scores summary"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>' +
+            rc.summary.map((r) => '<tr><td>' + esc(r.login) + '</td><td>' + r.correct + '</td><td>' + r.wrong + '</td><td>' + r.points + '</td></tr>').join('') + '</table>';
+        }
+        return html + '</section>';
+      }
+      case 'TOTALS': {
+        const t = v.totals;
+        return '<section class="stage center totals"><h1 class="huge">Итоги</h1>' +
+          '<table class="scores"><tr><th>Игрок</th><th>Команда</th><th>Командные</th><th>Личные</th><th>Обвинения</th><th>Сумма</th></tr>' +
+          t.rows.map((r) => '<tr><td>' + esc(r.login) + '</td><td>' + esc(r.teamName) + '</td><td>' + r.teamPoints + '</td><td>' + r.personal + '</td><td>' + r.accusation + '</td><td><b>' + r.total + '</b></td></tr>').join('') + '</table>' +
+          '<h2 class="winner">Победитель: ' + t.winners.map(esc).join(', ') + '</h2></section>';
+      }
+      default:
+        return '<section class="stage center"><h1 class="huge">' + esc(v.eventName) + '</h1></section>';
+    }
+  }
+  window.ViewsTv = { render };
+})();

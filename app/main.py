@@ -1,5 +1,8 @@
 """FastAPI-приложение: пути-роли, опрос HTML-фрагментов, POST-команды, QR, статика (дизайн v2.1)."""
 
+import io
+import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -14,8 +17,21 @@ from .config import get_settings
 from .db import Database
 from .render import build_view, render_fragment, templates
 
-STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 STATIC_DIR = Path(__file__).resolve().with_name("static")
+log = logging.getLogger("spy_quiz")  # /frag: phase+version; LOG_LEVEL=DEBUG — каждый опрос
+
+
+def qr_svg_response(url: str) -> Response:
+    """QR как самостоятельный SVG-файл (с xmlns), чтобы он рисовался в <img src=...>."""
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(
+        buf, kind="svg", scale=10, border=2, dark="#121826", light="#ffffff"
+    )
+    return Response(
+        content=buf.getvalue(),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=300"},
+    )
 
 
 def create_app() -> FastAPI:
@@ -26,8 +42,18 @@ def create_app() -> FastAPI:
             from dataclasses import replace
 
             settings = replace(settings, host_key=settings.resolve_host_key())
+        if not logging.getLogger().handlers:  # uvicorn не настраивает корневой логгер
+            logging.basicConfig(
+                level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+                format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+            )
         app.state.settings = settings
         app.state.db = Database(settings.data_dir / "game.db")
+        # публичные копии картинок (токены вместо имён с логинами авторов)
+        public_dir = settings.data_dir / "public"
+        public_dir.mkdir(parents=True, exist_ok=True)
+        app.router.routes = [r for r in app.router.routes if getattr(r, "name", "") != "public"]
+        app.mount("/public", StaticFiles(directory=str(public_dir)), name="public")
         print(f"Админка: {settings.public_url}/admin/{settings.host_key}", flush=True)
         try:
             yield
@@ -61,8 +87,21 @@ def create_app() -> FastAPI:
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     def fragment(v: dict, template: str, version: int | None) -> Response:
-        """304, если версия не изменилась, иначе HTML-фрагмент."""
-        if version is not None and version == v["version"]:
+        """304, если версия не изменилась, иначе HTML-фрагмент.
+
+        Каждый опрос логируется с phase+version (DEBUG): версия должна расти только на реальных
+        изменениях, иначе клиенты перерисовываются впустую.
+        """
+        same = version is not None and version == v["version"]
+        log.debug(
+            "frag %s phase=%s version=%s client_v=%s -> %s",
+            template,
+            v["phase"],
+            v["version"],
+            version,
+            "304" if same else "200",
+        )
+        if same:
             return Response(status_code=304)
         return HTMLResponse(render_fragment(template, v), headers={"Cache-Control": "no-store"})
 
@@ -71,6 +110,14 @@ def create_app() -> FastAPI:
         g = G.Game.load(db(), settings().events_dir, event_id)
         if g.tick():
             g.save(db(), bump=False)  # tick уже увеличил версию
+            log.info(
+                "tick %s: phase=%s round=%s pos=%s version=%s",
+                event_id,
+                g.phase,
+                g.round,
+                g.pos,
+                g.version,
+            )
         return g
 
     def do_host(event_id: str, slug: str, cmd: str, args: dict, v_param: int | None) -> Response:
@@ -103,10 +150,12 @@ def create_app() -> FastAPI:
                     G.skip(db(), g, login)
             except (service.RuleError, ValueError) as e:
                 error = str(e)
+            if action == "answer":
+                # ответ капитана не меняет версию: только статус, без перерисовки приложения
+                html = render_fragment("_answer_status.html", {"error": error})
+                return HTMLResponse(html, headers={"Cache-Control": "no-store"})
             v = build_view(g, "player", settings(), login=login, error=error)
-            return fragment(
-                v, "_app_player.html", v_param if (error is None and action != "answer") else None
-            )
+            return fragment(v, "_app_player.html", v_param if error is None else None)
 
     # ---------- админка ----------
     @app.get("/admin/{key}", response_class=HTMLResponse)
@@ -124,8 +173,7 @@ def create_app() -> FastAPI:
                     "slug": ev["host_slug"],
                     "phase": row.get("phase") or "не начато",
                     "host_url": service.host_url(settings().public_url, ev["id"], ev["host_slug"]),
-                    "fallback": (fb / f"{ev['id']}_game.pptx").is_file()
-                    and (fb / f"{ev['id']}_scores.xlsx").is_file(),
+                    "fallback": (fb / f"{ev['id']}_game.html").is_file(),
                 }
             )
         return page("admin.html", {"events": rows, "key": key})
@@ -192,23 +240,20 @@ def create_app() -> FastAPI:
             ensure_fallback(settings(), event(event_id), db(), force=True)
         return RedirectResponse(f"/admin/{key}", status_code=303)
 
-    def fallback_file(event_id: str, kind: str) -> FileResponse:
-        names = {"game.pptx": f"{event_id}_game.pptx", "scores.xlsx": f"{event_id}_scores.xlsx"}
-        if kind not in names:
-            raise HTTPException(404)
-        path = settings().events_dir / event_id / "fallback" / names[kind]
+    def fallback_file(event_id: str) -> FileResponse:
+        from .fallback import ensure_fallback
+
+        path = settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
         if not path.is_file():
             with G.LOCK:
-                from .fallback import ensure_fallback
-
                 ensure_fallback(settings(), event(event_id), db())
-        return FileResponse(path, filename=names[kind])
+        return FileResponse(path, filename=f"{event_id}_game.html", media_type="text/html")
 
-    @app.get("/admin/{key}/{event_id}/fallback/{kind}")
-    def admin_fallback_download(key: str, event_id: str, kind: str):
+    @app.get("/admin/{key}/{event_id}/fallback/game.html")
+    def admin_fallback_download(key: str, event_id: str):
         if key != settings().host_key:
             raise HTTPException(403)
-        return fallback_file(event_id, kind)
+        return fallback_file(event_id)
 
     # ---------- экраны ----------
     @app.get("/e/{event_id}/tv", response_class=HTMLResponse)
@@ -247,10 +292,10 @@ def create_app() -> FastAPI:
             pass
         return do_host(event_id, slug, cmd, form, v)
 
-    @app.get("/e/{event_id}/h/{slug}/fallback/{kind}")
-    def host_fallback(event_id: str, slug: str, kind: str):
+    @app.get("/e/{event_id}/h/{slug}/fallback/game.html")
+    def host_fallback(event_id: str, slug: str):
         host_event(event_id, slug)
-        return fallback_file(event_id, kind)
+        return fallback_file(event_id)
 
     @app.post("/e/{event_id}/h/{slug}/fallback")
     def host_fallback_regen(event_id: str, slug: str):
@@ -315,37 +360,12 @@ def create_app() -> FastAPI:
     @app.get("/e/{event_id}/qr/join.svg")
     def qr_join(event_id: str):
         event(event_id)
-        url = settings().join_url(event_id)
-        svg = segno.make(url, error="m").svg_inline(border=2, dark="#121826")  # type: ignore[call-arg]
-        return Response(content=svg[svg.index("<svg") :], media_type="image/svg+xml")
+        return qr_svg_response(settings().join_url(event_id))
 
     @app.get("/e/{event_id}/qr/host.svg")
     def qr_host(event_id: str):
         ev = event(event_id)
-        url = service.host_url(settings().public_url, event_id, ev["host_slug"])
-        svg = segno.make(url, error="m").svg_inline(border=2, dark="#121826")  # type: ignore[call-arg]
-        return Response(content=svg[svg.index("<svg") :], media_type="image/svg+xml")
-
-    @app.get("/e/{event_id}/img/{num}/{kind}")
-    def image(event_id: str, num: int, kind: str):
-        with G.LOCK:
-            g = G.Game.load(db(), settings().events_dir, event_id)
-            q = g.data.by_num(num)
-            rel = None
-            if q is not None and kind in ("q", "a"):
-                rel = q.question_image if kind == "q" else q.answer_image
-            target = service.asset_path(settings().events_dir, event_id, rel) if rel else None
-            if target is None or not target.is_file():
-                raise HTTPException(404)
-            return FileResponse(target)
-
-    @app.get("/e/{event_id}/assets/{path:path}")
-    def assets(event_id: str, path: str):
-        event(event_id)
-        target = service.asset_path(settings().events_dir, event_id, path)
-        if target is None or not target.is_file():
-            raise HTTPException(404)
-        return FileResponse(target)
+        return qr_svg_response(service.host_url(settings().public_url, event_id, ev["host_slug"]))
 
     return app
 

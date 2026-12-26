@@ -12,8 +12,8 @@
 {% if v.me.is_captain %}
 <form id="answer-form" class="answer-form" hidden autocomplete="off"
       hx-post="{{ v.cmd_url }}/answer" hx-target="#answer-status" hx-swap="innerHTML">
-  <textarea name="text" maxlength="300" placeholder="Ответ команды" rows="2">{{ v.me.draft }}</textarea>
-  <div class="row"><button type="submit">Отправить</button><span id="answer-status" class="muted"></span></div>
+  <textarea name="text" maxlength="300" placeholder="Ответ команды" rows="2" aria-label="Ответ команды">{{ v.me.draft }}</textarea>
+  <div class="row"><button type="submit">Отправить</button><span id="answer-status" class="muted" role="status"></span></div>
 </form>
 {% endif %}
 <dialog id="rules"><article>{{ v.rules_html|md|safe }}</article>

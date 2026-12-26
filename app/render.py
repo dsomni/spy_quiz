@@ -1,5 +1,6 @@
 """Серверный рендер (разделы 7–8): в шаблон попадают только данные, разрешённые роли и фазе."""
 
+import hashlib
 import time
 from pathlib import Path
 
@@ -44,28 +45,36 @@ templates.env.filters["md"] = _md_to_html
 
 
 def image_urls(g: Game) -> dict[str, str]:
-    """Карта «файл из assets/ -> публичный адрес».
+    """Карта «файл из assets/ -> публичный адрес» (data/public/<id>/map.json).
 
-    Имена файлов с логинами авторов наружу не идут.
+    Исходные имена файлов содержат логин автора; наружу уходят только адреса со случайным токеном.
     """
-    out: dict[str, str] = {}
-    for q in g.data.questions:
-        for rel in (q.question_image, q.answer_image):
-            if rel:
-                out[rel] = (
-                    f"/e/{g.event['id']}/img/{q.num}/{'q' if rel == q.question_image else 'a'}"
-                )
-    return out
+    return dict(getattr(g, "public_images", None) or {})
 
 
 def html_with_images(g: Game, html: str, urls: dict[str, str]) -> str:
     import re
 
     def repl(m: re.Match) -> str:
-        rel = m.group(1)
-        return f'src="{urls.get(rel, "/static/none.png")}"'
+        url = urls.get(m.group(1))
+        return f'src="{url}"' if url else ""  # отклонённая картинка не показывается вовсе
 
     return re.sub(r'src="(assets/[^"]+)"', repl, sanitize_html(html))
+
+
+def slug_tag(slug: str) -> str:
+    """Кэш-бастер для QR ведущего: меняется при перевыпуске ссылки, сам slug не раскрывает."""
+    return hashlib.sha256(slug.encode()).hexdigest()[:8]
+
+
+def _timer_view(v: dict, now: float) -> None:
+    """Начальное значение таймера считает сервер: в HTML никогда не бывает «--»."""
+    if not (v["deadline_ts"] or v["paused"]):
+        return
+    left = v["paused_left"] if v["paused"] else max(0.0, v["deadline_ts"] - now)
+    total = v.get("timer_total") or 10
+    v["timer_left"] = int(left + 0.999)  # ceil: «60» видно ровно секунду
+    v["timer_pct"] = round(min(1.0, left / total) * 100)
 
 
 def _question_view(g: Game, q, urls: dict[str, str]) -> dict:
@@ -249,7 +258,8 @@ def build_view(
         "rules_html": g.rules,
     }
     if g.phase == "SETUP" and g.host_qr_visible:
-        v["qr_host_src"] = f"/e/{event_id}/qr/host.svg"
+        # ?s= меняется при перевыпуске ссылки: morph обновит src, не пересоздавая <img>
+        v["qr_host_src"] = f"/e/{event_id}/qr/host.svg?s={slug_tag(g.event['host_slug'])}"
         v["host_url"] = f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}"
     v["base"] = f"/e/{event_id}"
     v["frag_url"] = {
@@ -315,6 +325,7 @@ def build_view(
                     for t in sorted(g.teams)
                 ],
             }
+    _timer_view(v, now)
     if g.phase in ("SCORES", "RECAP", "TOTALS"):
         v["team_scores"] = _team_scores(g)
     if g.phase == "RECAP":
@@ -330,7 +341,7 @@ def build_view(
             "host_url": f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}",
             "qr_visible": g.host_qr_visible,
             "fallback_ready": (
-                settings.events_dir / event_id / "fallback" / f"{event_id}_game.pptx"
+                settings.events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file(),
         }
     if role == "player":

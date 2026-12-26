@@ -14,7 +14,7 @@ from . import scoring
 from .db import Database
 from .loader import LOGIN_RE, Question
 from .sanitize import text_of
-from .service import EventData, RuleError, event_data, rules_text
+from .service import EventData, RuleError, event_data, publish_images, rules_text
 
 LOCK = threading.RLock()
 ANSWER_WINDOW = 10.0
@@ -62,6 +62,9 @@ class Game:
     accusations: list[Accusation] = field(default_factory=list)
     skips: set[tuple[int, str]] = field(default_factory=set)
     clock: Callable[[], float] = field(default=time.time, repr=False)
+    public_images: dict[str, str] = field(
+        default_factory=dict
+    )  # assets/… -> /public/<id>/<token>.<ext>
 
     # ---------- загрузка / сохранение ----------
     @classmethod
@@ -70,6 +73,11 @@ class Game:
         if ev is None:
             raise RuleError("мероприятие не найдено")
         g = cls(event=ev, data=event_data(events_dir, ev), rules=rules_text(events_dir, event_id))
+        # публичные копии картинок (токены вместо имён с логинами) — один раз на мероприятие
+        g.public_images, image_warnings = publish_images(
+            events_dir, db.path.parent, event_id, g.data
+        )
+        g.data.warnings.extend(image_warnings)
         g.teams = db.list_teams(event_id)
         g.players = [
             Player(p["login"], p["team"], bool(p["is_captain"]), p["status"])

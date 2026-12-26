@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Создаёт резервный комплект events/<id>/fallback/<id>_game.pptx и <id>_scores.xlsx."""
+"""Резервный комплект events/<id>/fallback/<id>_game.html: ТВ, пульт и очки в одном файле."""
 
 import argparse
 import os
@@ -19,9 +19,7 @@ def main(argv=None) -> int:
     ap.add_argument("event_id", help="id мероприятия (папка events/<id>)")
     ap.add_argument("--events-dir", default=os.environ.get("EVENTS_DIR", "events"))
     ap.add_argument("--data-dir", default=os.environ.get("DATA_DIR", "data"))
-    ap.add_argument(
-        "--force", action="store_true", help="пересоздать (введённые в Excel данные пропадут)"
-    )
+    ap.add_argument("--force", action="store_true", help="пересоздать комплект")
     args = ap.parse_args(argv)
     settings = Settings(
         port=int(os.environ.get("PORT", "8000")),

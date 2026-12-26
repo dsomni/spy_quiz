@@ -1,9 +1,14 @@
 {% extends 'base.html' %}
 {% block bodyclass %}join{% endblock %}
 {% block body %}
-<div class="app center">
-<h1>{{ v.event_name }}</h1>
-{% if v.error %}<div class="error">{{ v.error }}</div>{% endif %}
-<form method="post" action="/e/{{ v.event_id }}/join" class="row"><input name="login" placeholder="Ваш логин" required autofocus><button>Войти</button></form>
-</div>
+<main class="app center join">
+  <h1>{{ v.event_name }}</h1>
+  <p class="muted">ЧГК с кротами · вход игроков</p>
+  {% if v.error %}<div class="error" role="alert">{{ v.error }}</div>{% endif %}
+  <form method="post" action="/e/{{ v.event_id }}/join" class="join-form">
+    <label for="login">Ваш логин</label>
+    <input id="login" name="login" placeholder="например, anna" required autofocus autocomplete="username" enterkeyhint="go">
+    <button type="submit" class="primary">Войти</button>
+  </form>
+</main>
 {% endblock %}

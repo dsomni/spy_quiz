@@ -3,12 +3,14 @@
 {% if v.phase == 'SETUP' %}
   <section class="stage lobby">
     <h1 class="event">{{ v.event_name }}</h1>
-    <div class="qr-grid">
+    {# Стабильные id: morph сохраняет узлы <img>, меняя только src при перевыпуске ссылки ведущего #}
+    <div class="qr-grid" id="qr-grid">
       {% if v.qr_host_src %}
-      <div class="qr-card"><h2>Ведущий</h2><img src="{{ v.qr_host_src }}" alt="QR ведущего"></div>
+      <div class="qr-card" id="qr-card-host"><h2>Ведущий</h2><img class="qr" id="qr-host" src="{{ v.qr_host_src }}" alt="QR ведущего"></div>
       {% endif %}
-      <div class="qr-card"><h2>Игроки</h2><img src="{{ v.qr_join_src }}" alt="QR игроков"></div>
+      <div class="qr-card" id="qr-card-join"><h2>Игроки</h2><img class="qr" id="qr-join" src="{{ v.qr_join_src }}" alt="QR игроков"></div>
     </div>
+    <p class="join-hint">Войдите по QR или по ссылке <span class="join-url">{{ v.join_url }}</span></p>
     <div class="lobby-teams">
       {% for t in v.teams %}<div class="team"><b>{{ t.name or 'Команда ' ~ t.idx }}</b>: {{ t.players|join(', ') }}</div>{% endfor %}
       <div class="muted">Вошли: {{ v.players|map(attribute='login')|join(', ') }}</div>
@@ -37,12 +39,12 @@
       {% if v.mole.done %}
         <p class="ok">{% if v.mole.done == 'skipped' %}Пропуск принят{% else %}Принято{% endif %}</p>
       {% else %}
-      <form class="mole-form" hx-post="{{ v.cmd_url }}/accuse" hx-target="#app" hx-swap="outerHTML">
+      <form class="mole-form" data-keep-state hx-post="{{ v.cmd_url }}/accuse" hx-target="#app" hx-swap="morph:outerHTML">
         <label>Вопрос раунда <select name="question" required>{% for q in v.mole.questions %}<option value="{{ q.num }}">№{{ q.num }}. {{ q.title }}</option>{% endfor %}</select></label>
         <label>Кто автор? <select name="suspect" required>{% for s in v.mole.suspects %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>
         <div class="row">
-          <button type="submit">Обвинить</button>
-          <button type="submit" formaction="{{ v.cmd_url }}/skip" formnovalidate>Пропустить, никого не обвиняю</button>
+          <button type="submit" class="primary">Обвинить</button>
+          <button type="submit" class="secondary" formaction="{{ v.cmd_url }}/skip" formnovalidate>Пропустить, никого не обвиняю</button>
         </div>
       </form>
       {% endif %}
@@ -77,7 +79,9 @@
 {% elif v.phase == 'RECAP' %}
   <section class="stage recap">
     <h1 class="huge">Разбор вопросов</h1>
-    {% for it in v.recap.entries %}
+    {# ТВ показывает только последние шаги: длинный разбор не должен давать скролл #}
+    {% set entries = v.recap.entries[-3:] if v.role == 'tv' else v.recap.entries %}
+    {% for it in entries %}
     <article class="recap-item">
       <div class="qhead"><span class="qnum">№{{ it.num }}</span><span class="muted">{{ it.title }}</span></div>
       <div class="answer-box"><h2>Эталон</h2><div class="answer">{{ it.answer_html|safe }}</div>
@@ -94,6 +98,7 @@
       {% endif %}
     </article>
     {% else %}<p class="muted">Шаг 1 из {{ v.recap.total }}</p>{% endfor %}
+    {% if v.role == 'tv' and v.recap.entries|length > 3 %}<p class="muted recap-more">…и ещё {{ v.recap.entries|length - 3 }} шаг(ов) раньше</p>{% endif %}
     {% if v.recap.summary %}
     <h2>Сводка обвинений</h2>
     <table class="scores"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>

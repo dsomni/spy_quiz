@@ -46,6 +46,7 @@ class Database:
     def __init__(self, path: str | Path):
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path  # data_dir/game.db: рядом лежат public/<event>/ с публичными картинками
         self.conn = sqlite3.connect(str(path), check_same_thread=False)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")

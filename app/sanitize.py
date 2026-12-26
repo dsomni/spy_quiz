@@ -48,7 +48,7 @@ class _Sanitizer(HTMLParser):
                 return
             s = f'<img src="{escape(src, True)}" alt="{escape(a.get("alt", ""), True)}'
             w = a.get("width", "")
-            s += f'" width="{w}">' if w.isdigit() else ">"
+            s += f'" width="{w}">' if w.isdigit() else '">'
             self.out.append(s)
             return
         if tag == "span":
