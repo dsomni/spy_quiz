@@ -2,9 +2,10 @@
 # scripts/dev.sh [PORT] — локальный запуск: uv sync + uvicorn с автоперезагрузкой
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# .env в корне (PORT, HOST_KEY, DATA_DIR, EVENTS_DIR, PUBLIC_URL, LOG_LEVEL); окружение важнее файла
+if [[ -f .env ]]; then set -a; source .env; set +a; fi
 PORT="${1:-${PORT:-8000}}"; export PORT
-export PUBLIC_URL="${PUBLIC_URL:-http://localhost:$PORT}"
 command -v uv >/dev/null || { echo "uv не найден: https://docs.astral.sh/uv/"; exit 1; }
 uv sync
-echo "Приложение: $PUBLIC_URL"
+echo "Порт: $PORT (адрес для QR приложение напечатает при старте)"
 exec uv run uvicorn app.main:app --host 0.0.0.0 --port "$PORT" --reload
