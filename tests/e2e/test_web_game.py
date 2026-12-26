@@ -204,8 +204,9 @@ def test_full_game_in_browser(world, server):
     expect(tv.locator(".lobby-teams")).to_contain_text("Синие", timeout=10000)
     assert tv.evaluate("() => document.getElementById('qr-join') === window.__qrJoin")
     assert tv.evaluate("() => document.getElementById('qr-join').naturalWidth") > 0
-    # две перерисовки (вход u5 и переименование) — узел QR пережил обе
-    assert stats(tv)["loads"] == 2 and stats(tv)["polls200"] == 2, stats(tv)
+    # минимум две перерисовки (вход u5, отклонение, переименование — часть может слиться в один
+    # опрос), и узел QR пережил их все
+    assert stats(tv)["loads"] >= 2 and stats(tv)["polls200"] >= 2, stats(tv)
     # --- перевыпуск QR ведущего: та же <img>, новый src ---
     old_src = tv.evaluate("() => document.getElementById('qr-host').src")
     tv.evaluate("() => { window.__qrHost = document.getElementById('qr-host'); }")
@@ -366,3 +367,44 @@ def test_smoke_firefox(world):
     wait_phase(tv, "Q_DISCUSS")
     expect(tv.locator(".timer-num")).to_have_text(re.compile(r"^\d+$"))
     shot(tv, "ff-tv-discuss")
+
+
+def test_answer_form_appears_for_captain_assigned_later(server, browser_type):
+    """Игрок открыл страницу в SETUP не-капитаном; капитаном его назначили позже.
+
+    Форма появляется без перезагрузки; текст предыдущего вопроса не переезжает на следующий.
+    """
+    world_reset(server)
+    phone_ctx = browser_type.new_context(**PHONE)
+    u3 = phone_ctx.new_page()
+    errors = []
+    u3.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+    u3.on("console", lambda m: errors.append(f"console: {m.text}") if m.type == "error" else None)
+    u3.goto(f"{server['base']}/e/mock/join")
+    u3.get_by_label("Ваш логин").fill("u3")
+    u3.get_by_role("button", name="Войти").click()
+    u3.wait_for_url("**/e/mock/p/u3")
+    host_ctx = browser_type.new_context(**HOST)
+    host_page = host_ctx.new_page()
+    host_page.goto(f"{server['base']}/e/mock/h/{current_slug(server)}")
+    host_page.evaluate(INSTRUMENT)
+    host = Host(host_page)
+    try:
+        assert u3.evaluate("() => document.getElementById('answer-form').hidden")  # есть, но скрыта
+        host.page.get_by_role("button", name="Капитан", exact=True).first.click()  # строка u3
+        u3.wait_for_function("() => document.getElementById('app').dataset.captain === '1'")
+        assert u3.evaluate("() => document.getElementById('answer-form').hidden")  # SETUP — скрыта
+        host.cmd("Начать игру")
+        host.cmd("Начать раунд")
+        u3.wait_for_function("() => !document.getElementById('answer-form').hidden")  # без reload
+        assert u3.evaluate("() => document.getElementById('app').dataset.question") == "1"
+        u3.locator("#answer-form textarea").fill("ответ u3 на вопрос 1")
+        host.cmd("Пропустить вопрос")
+        host.cmd(NEXT)
+        u3.wait_for_function("() => document.getElementById('app').dataset.question === '2'")
+        u3.wait_for_function("() => !document.getElementById('answer-form').hidden")
+        assert u3.locator("#answer-form textarea").input_value() == ""
+        assert not errors, errors
+    finally:
+        phone_ctx.close()
+        host_ctx.close()

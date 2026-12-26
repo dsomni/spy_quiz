@@ -13,7 +13,7 @@ from app.config import Settings
 from app.db import Database
 from app.fallback import ensure_fallback, kit_paths
 from app.fallback_html import Roster, build, public_view_of
-from app.service import create_mock_event, event_data, rules_text
+from app.service import PublishError, create_mock_event, event_data, rules_text
 
 ROOT = Path(__file__).resolve().parents[1]
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
@@ -207,3 +207,33 @@ def test_make_fallback_script(tmp_path):
     assert r.returncode == 1 and "не найдено" in r.stdout
     text = (out / "mock_game.html").read_text(encoding="utf-8")
     assert not ID_RE.search(text)
+
+
+def test_kit_images_have_no_exif(tmp_path, mock):
+    """Картинки в data: URI перекодируются как публичные копии: без EXIF и метаданных автора."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    from app.fallback_html import _data_uri
+
+    ev, data, rules, tmp, db = mock
+    src = tmp / "events" / "mock" / "assets" / "u1-1-q.jpg"
+    exif = Image.Exif()
+    exif[0x010E] = "Автор вопроса u1"
+    Image.new("RGB", (64, 48), (10, 200, 10)).save(src, "JPEG", exif=exif.tobytes())
+    assert Image.open(src).getexif()  # в исходнике EXIF есть
+    uri = _data_uri(src)
+    assert uri.startswith("data:image/jpeg;base64,")
+    raw = base64.b64decode(uri.split(",", 1)[1])
+    with Image.open(io.BytesIO(raw)) as copy:
+        assert copy.size == (64, 48) and not copy.getexif()
+    # анимированный GIF без метаданных копируется как есть, с комментарием — отклоняется
+    gif = src.with_name("anim.gif")
+    frames = [Image.new("RGB", (16, 16), (i * 50, 0, 0)) for i in range(2)]
+    frames[0].save(gif, save_all=True, append_images=frames[1:], duration=100)
+    assert _data_uri(gif).startswith("data:image/gif;base64,")
+    frames[0].save(gif, save_all=True, append_images=frames[1:], duration=100, comment=b"u1")
+    with pytest.raises(PublishError):
+        _data_uri(gif)

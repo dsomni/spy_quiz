@@ -101,7 +101,9 @@ def test_round_flow_tick_pause_adjust(world):
     assert not g.tick(T0 + 500 + q.time_sec - 20 - 1)
     assert g.tick(T0 + 500 + q.time_sec - 20) and g.phase == "Q_ANSWER"
     assert g.deadline_ts == T0 + 500 + q.time_sec - 20 + 10
-    assert g.tick(T0 + 500 + q.time_sec - 10) and g.phase == "Q_WAIT" and g.deadline_ts is None
+    assert not g.tick(T0 + 500 + q.time_sec - 10 + 1.9)  # запас 2 с для автоотправки
+    assert g.tick(T0 + 500 + q.time_sec - 10 + 2) and g.phase == "Q_WAIT"
+    assert g.deadline_ts is None
     with pytest.raises(RuleError, match="недопустимо"):
         host_command(db, g, "pause", {}, T0)  # окно ответа закрывается только таймером
     host_command(db, g, "next", {}, T0)
@@ -142,9 +144,11 @@ def test_captain_answer_rules(world):
     with pytest.raises(RuleError, match="истекло"):
         submit_answer(db, g, "u2", "поздно", T0 + 60 + 10 + 3)
     submit_answer(db, g, "u2", "вовремя", T0 + 60 + 10 + 1)  # не позже deadline + 2 с
-    g.tick(T0 + 70)
+    assert not g.tick(T0 + 70) and g.phase == "Q_ANSWER"  # фаза держится ещё запас
+    g.tick(T0 + 72)
+    assert g.phase == "Q_WAIT"
     with pytest.raises(RuleError, match="нельзя"):
-        submit_answer(db, g, "u2", "x", T0 + 71)
+        submit_answer(db, g, "u2", "x", T0 + 73)
 
 
 def test_mole_token_per_round_and_skip(world):
@@ -286,8 +290,9 @@ def test_pending_player_join_and_setup_commands(world):
     old = g.event["host_slug"]
     host_command(db, g, "regen_slug", {}, T0)
     assert g.event["host_slug"] != old and db.get_event("mock")["host_slug"] == g.event["host_slug"]
+    before = g.version
     host_command(db, g, "reset", {}, T0)
-    assert g.phase == "SETUP" and g.version == 0 and g.host_qr_visible
+    assert g.phase == "SETUP" and g.version == before + 1 and g.host_qr_visible  # версия монотонна
     assert Game.load(db, events, "mock").phase == "SETUP"
 
 
@@ -300,3 +305,46 @@ def test_rules_and_delete(world):
         delete_event(db, events, "mock")
     with pytest.raises(RuleError):
         event_dir(events, "../x")
+
+
+def test_answer_window_has_grace_after_deadline(world):
+    """Автоотправка приходит после дедлайна: запас 2 с, в течение которых фаза ещё Q_ANSWER."""
+    db, events, ev = world
+    g = started(world)
+    g.tick(T0 + 60)
+    deadline = g.deadline_ts
+    assert g.phase == "Q_ANSWER" and deadline == T0 + 70
+    assert not g.tick(deadline + 1.5) and g.phase == "Q_ANSWER"
+    submit_answer(db, g, "u2", "за полторы секунды после дедлайна", deadline + 1.5)
+    assert g.answers[(g.current_question().id, 2)] == "за полторы секунды после дедлайна"
+    assert g.tick(deadline + 2) and g.phase == "Q_WAIT"
+    with pytest.raises(RuleError, match="нельзя"):
+        submit_answer(db, g, "u2", "поздно", deadline + 2.5)
+
+
+def test_reset_keeps_version_monotonic(world):
+    """После сброса версия растёт: клиент со старым v не получит 304 на неактуальное состояние."""
+    db, events, ev = world
+    g = started(world)
+    first_game = {g.version}
+    for _ in range(3):
+        g.tick(T0 + 10_000)
+        host_command(db, g, "next", {}, T0)
+        first_game.add(g.version)
+    before = g.version
+    host_command(db, g, "reset", {}, T0)
+    assert g.phase == "SETUP" and g.version == before + 1 and g.host_qr_visible
+    assert Game.load(db, events, "mock").version == before + 1
+    second_game = {g.version}
+    host_command(db, g, "start_game", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    second_game |= {g.version}
+    assert second_game.isdisjoint(first_game) and min(second_game) > max(first_game)
+    # сброс из админки (service.reset_game): строка игры сохраняется с version + 1, а не теряется
+    from app.service import reset_game
+
+    v = Game.load(db, events, "mock").version
+    reset_game(db, "mock")
+    row = db.load_game("mock")
+    assert row["phase"] == "SETUP" and row["version"] == v + 1 and row["host_qr_visible"] == 1
+    assert Game.load(db, events, "mock").host_qr_visible

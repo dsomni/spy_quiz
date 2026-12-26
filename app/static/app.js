@@ -72,12 +72,27 @@
     syncAnswerForm();
   }
 
+  let lastQuestion = null;
+  let lastCaptain = null;
+
   function syncAnswerForm() {
     const form = document.getElementById('answer-form');
     const a = app();
     if (!form || !a) return;
     const phase = a.dataset.phase;
-    form.hidden = !(a.dataset.captain === '1' && (phase === 'Q_DISCUSS' || phase === 'Q_ANSWER'));
+    const captain = a.dataset.captain === '1';
+    form.hidden = !(captain && (phase === 'Q_DISCUSS' || phase === 'Q_ANSWER'));
+    const question = a.dataset.question || '';
+    // новый вопрос или новый капитан: берём серверный черновик команды, старый текст не «едет» дальше
+    if (question && (question !== lastQuestion || captain !== lastCaptain)) {
+      lastQuestion = question;
+      lastCaptain = captain;
+      const field = form.querySelector('textarea');
+      const draft = a.dataset.draft || '';
+      if (field && field.value !== draft) field.value = draft;
+      const st = document.getElementById('answer-status');
+      if (st) st.textContent = '';
+    }
   }
 
   function tick() {
@@ -95,7 +110,7 @@
       if (num && num.textContent !== String(secs)) num.textContent = secs;
       if (fill) fill.style.width = Math.min(1, left / total) * 100 + '%';
       el.classList.toggle('red', left <= 10);
-      if (!paused && left <= 0 && el.dataset.phase !== 'done') {
+      if (!paused && left <= 0.3 && el.dataset.phase !== 'done') { // чуть до дедлайна, один раз
         el.dataset.phase = 'done';
         autoSubmit();
       }

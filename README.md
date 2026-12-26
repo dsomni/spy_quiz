@@ -34,7 +34,7 @@ uv run playwright install chromium firefox                        # один р�
 | `HOST_KEY`  | случайный, `data/host_key`| ключ админа `/admin/{HOST_KEY}`; печатается в лог |
 | `DATA_DIR`  | `./data`                  | `game.db`, `host_key`, `public/<id>/` — публичные копии картинок |
 | `EVENTS_DIR`| `./events`                | папки мероприятий с `questions.json`, `assets/`, `fallback/` |
-| `PUBLIC_URL`| `http://localhost:$PORT`  | адрес для QR-кодов                                |
+| `PUBLIC_URL`| `http://<адрес-в-сети>:$PORT` | адрес для QR-кодов; без него — адрес в локальной сети |
 | `LOG_LEVEL` | `INFO`                    | `DEBUG` — лог каждого опроса `/frag` с phase и version |
 
 ### Docker
@@ -44,6 +44,12 @@ scripts/docker-up.sh 8080     # собрать и запустить на http:/
 scripts/docker-logs.sh        # логи (там же HOST_KEY и ссылки)
 scripts/docker-down.sh        # остановить; данные в ./data и ./events сохраняются
 ```
+
+Если `PUBLIC_URL` не задан, приложение берёт адрес компьютера в локальной сети (по UDP-сокету без
+отправки данных), и QR с ТВ открываются с телефонов. **В Docker это будет адрес контейнера**, поэтому
+в Docker `PUBLIC_URL` задавайте явно — адрес хоста в сети; `scripts/docker-up.sh` передаёт переменную
+из окружения, если она задана: `PUBLIC_URL=http://192.168.1.10:8080 scripts/docker-up.sh 8080`.
+Если адрес для QR оказался `localhost`/`127.0.0.1`, при старте печатается предупреждение.
 
 ## Ссылки и роли
 

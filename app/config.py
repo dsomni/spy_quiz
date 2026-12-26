@@ -1,10 +1,43 @@
 """Конфигурация из переменных окружения (раздел 3.2 ТЗ)."""
 
+import logging
 import os
 import secrets
+import socket
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger("spy_quiz")
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+def _lan_ip() -> str:
+    """Адрес в локальной сети (UDP-сокет без отправки данных); при ошибке — 127.0.0.1."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def warn_if_loopback(url: str, out=None) -> bool:
+    """QR с localhost/127.0.0.1 на телефонах ведут «на себя» — заметное предупреждение."""
+    host = url.split("//", 1)[-1].split(":", 1)[0].rstrip("/")
+    if host not in LOOPBACK and not host.startswith("127."):
+        return False
+    message = (
+        f"ВНИМАНИЕ: адрес для QR {url} доступен только на этом компьютере — телефоны не откроют "
+        "ссылку. Задайте PUBLIC_URL=http://<адрес-в-локальной-сети>:<порт>."
+    )
+    if out is None:
+        log.warning(message)
+    else:
+        print(message, file=out, flush=True)
+    return True
 
 
 @dataclass(frozen=True)
@@ -21,13 +54,20 @@ class Settings:
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
         env = os.environ if env is None else env
         port = int(env.get("PORT", "8000"))
-        public_url = env.get("PUBLIC_URL") or f"http://localhost:{port}"
+        explicit = env.get("PUBLIC_URL")
+        if explicit:
+            public_url = explicit.rstrip("/")
+        else:
+            public_url = (
+                f"http://{_lan_ip()}:{port}"  # адрес в локальной сети: телефоны открывают QR
+            )
+            warn_if_loopback(public_url)
         return cls(
             port=port,
             host_key=env.get("HOST_KEY") or None,
             data_dir=Path(env.get("DATA_DIR", "data")),
             events_dir=Path(env.get("EVENTS_DIR", "events")),
-            public_url=public_url.rstrip("/"),
+            public_url=public_url,
         )
 
     def host_key_file(self) -> Path:

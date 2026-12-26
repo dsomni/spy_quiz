@@ -9,39 +9,13 @@ from fastapi.templating import Jinja2Templates
 from . import scoring
 from .game import ANSWER_WINDOW, Game
 from .sanitize import sanitize_html
+from .textutil import md_to_html
 
 templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates")))
 templates.env.filters["safe_html"] = sanitize_html
 
 
-def _md_to_html(md: str) -> str:
-    """Минимальный Markdown правил: заголовки, списки, абзацы, жирный."""
-    import html
-    import re
-
-    out, in_list = [], False
-    for line in md.splitlines():
-        line = line.rstrip()
-        if not line:
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            continue
-        if line.startswith("# "):
-            out.append(f"<h2>{html.escape(line[2:])}</h2>")
-        elif line.startswith("- "):
-            if not in_list:
-                out.append("<ul>")
-                in_list = True
-            out.append(f"<li>{html.escape(line[2:])}</li>")
-        else:
-            out.append(f"<p>{html.escape(line)}</p>")
-    if in_list:
-        out.append("</ul>")
-    return re.sub(r"(\*\*[^*]+\*\*)", r"<b>\1</b>", "\n".join(out)).replace("**", "")
-
-
-templates.env.filters["md"] = _md_to_html
+templates.env.filters["md"] = md_to_html
 
 
 def image_urls(g: Game) -> dict[str, str]:
@@ -362,12 +336,9 @@ def build_view(
                 is_captain=p.is_captain,
                 status=p.status,
             )
-            if (
-                p.is_captain
-                and p.team is not None
-                and g.phase in ("Q_DISCUSS", "Q_ANSWER")
-                and g.current_question()
-            ):
+            if p.team is not None and g.phase in ("Q_DISCUSS", "Q_ANSWER") and g.current_question():
+                # черновик = сохранённый ответ команды: поле показывается только капитану,
+                # но капитаном могут назначить после открытия страницы
                 text = g.answers.get((g.current_question().id, p.team), "")
                 me["draft"] = text
                 me["submitted"] = bool(text)

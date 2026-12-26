@@ -11,6 +11,9 @@ from app.config import Settings
 from app.main import app
 
 SECRET_ANSWERS = ("3600", "Меркурий", "Оттава", "Кленовый лист", "нитроген")
+FORM_HIDDEN_RE = re.compile(
+    r'<form id="answer-form"[^>]*\bhidden'
+)  # форма есть у всех, скрыта не-капитанам
 
 
 @pytest.fixture
@@ -112,7 +115,7 @@ def test_full_mock_game_over_http(world):
         assert page.status_code == 200 and f"u{i}" in page.text
     captain = client.get("/e/mock/p/u1").text
     assert 'id="answer-form"' in captain and "капитан" in captain
-    assert 'id="answer-form"' not in client.get("/e/mock/p/u3").text
+    assert FORM_HIDDEN_RE.search(client.get("/e/mock/p/u3").text)  # не-капитану форма скрыта
     # ответ капитана до старта: статус отдельным фрагментом (без вложенного #app), ошибка видна
     r = client.post("/e/mock/p/u1/answer", data={"text": "x"})
     assert r.status_code == 200 and 'id="app"' not in r.text and "сейчас нельзя" in r.text
@@ -305,3 +308,33 @@ def test_admin_create_event_from_folder(world):
     assert "ny" not in page.split("<table")[1].split("</table>")[0]
     r = client.post("/admin/TESTKEY/create", data={"id": "nope"}, follow_redirects=False)
     assert r.status_code == 303 and "error=" in r.headers["location"]
+
+
+def test_answer_grace_after_deadline_over_http(world):
+    """Запрос автоотправки приходит после дедлайна: в пределах 2 с ответ принят, позже — нет."""
+    client, slug, db = world
+    for i in range(1, 5):
+        client.post("/e/mock/join", data={"login": f"u{i}"}, follow_redirects=False)
+    host_cmd(client, slug, "start_game")
+    host_cmd(client, slug, "start_round")
+    row = {k: v for k, v in dict(db.load_game("mock")).items() if k != "event_id"}
+    db.save_game("mock", **{**row, "phase": "Q_ANSWER", "deadline_ts": time.time() - 1.0})
+    r = client.post("/e/mock/p/u1/answer", data={"text": "перед самой сиреной"})
+    assert r.status_code == 200 and "Сохранено" in r.text, r.text
+    assert phase_of(client) == "Q_ANSWER"  # фаза визуально прежняя, таймер показывает 0
+    db.save_game("mock", **{**row, "phase": "Q_ANSWER", "deadline_ts": time.time() - 2.5})
+    r = client.post("/e/mock/p/u1/answer", data={"text": "поздно"})
+    assert "сейчас нельзя" in r.text and phase_of(client) == "Q_WAIT"
+
+
+def test_reset_bumps_version_so_pollers_refresh(world):
+    """Клиент, опрашивающий со старой версией, после сброса получает новое состояние, а не 304."""
+    client, slug, db = world
+    host_cmd(client, slug, "start_game")
+    old = db.load_game("mock")["version"]
+    host_cmd(client, slug, "reset")
+    new = db.load_game("mock")["version"]
+    assert new > old
+    assert client.get(f"/e/mock/tv/frag?v={old}").status_code == 200
+    assert phase_of(client) == "SETUP"
+    assert client.get(f"/e/mock/tv/frag?v={new}").status_code == 304
