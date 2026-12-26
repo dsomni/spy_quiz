@@ -1,4 +1,4 @@
-<div id="app" class="app" data-server-time="{{ v.server_time }}" data-phase="{{ v.phase }}" data-captain="{{ '1' if v.me.is_captain else '0' }}"
-     hx-get="{{ v.frag_url }}" hx-trigger="every 2s" hx-swap="outerHTML">
+<div id="app" class="app" data-server-time="{{ v.server_time }}" data-version="{{ v.version }}" data-phase="{{ v.phase }}" data-captain="{{ '1' if v.me.is_captain else '0' }}"
+     hx-get="{{ v.frag_url }}" hx-vals='{"v": "{{ v.version }}"}' hx-trigger="every 2s" hx-swap="outerHTML">
   {% include '_stage.html' %}
 </div>

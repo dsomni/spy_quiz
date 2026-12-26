@@ -83,6 +83,8 @@ def test_full_mock_game_over_http(world):
     tv = client.get("/e/mock/tv")
     assert tv.status_code == 200 and "Ведущий" in tv.text and "Игроки" in tv.text
     assert "qr/host.svg" in tv.text and "qr/join.svg" in tv.text
+    assert 'hx-vals=\'{"v": "0"}\'' in tv.text  # опрос передаёт версию -> 304, пока нет изменений
+    assert 'hx-trigger="every 2s"' in tv.text
     assert client.get("/e/mock/qr/host.svg").status_code == 200
     assert client.get("/e/mock/qr/join.svg").status_code == 200
     assert_no_secrets(tv.text)

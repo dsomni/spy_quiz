@@ -1,4 +1,4 @@
-<div id="app" class="app host-app" data-server-time="{{ v.server_time }}" data-phase="{{ v.phase }}"
-     hx-get="{{ v.frag_url }}" hx-trigger="every 2s" hx-swap="outerHTML">
+<div id="app" class="app host-app" data-server-time="{{ v.server_time }}" data-version="{{ v.version }}" data-phase="{{ v.phase }}"
+     hx-get="{{ v.frag_url }}" hx-vals='{"v": "{{ v.version }}"}' hx-trigger="every 2s" hx-swap="outerHTML">
   {% include '_host_stage.html' %}
 </div>
