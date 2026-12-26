@@ -225,7 +225,9 @@ def build_view(
             if p.team is not None or role == "host"
         ],
         "join_url": settings.join_url(event_id),
-        "qr_join_src": f"/e/{event_id}/qr/join.svg",
+        # ?s= меняется вместе с PUBLIC_URL: QR кэшируется 300 с, и после перезапуска с другим
+        # адресом ТВ не должен показывать старый код
+        "qr_join_src": f"/e/{event_id}/qr/join.svg?s={slug_tag(settings.join_url(event_id))}",
         "qr_host_src": None,
         "host_url": None,
         "error": error,
