@@ -104,7 +104,11 @@ class Game:
         return g
 
     def save(self, db: Database, bump: bool = True) -> None:
-        """Записывает состояние автомата; version растёт только на видимых другим изменениях."""
+        """Записывает состояние автомата; version растёт только на видимых другим изменениях.
+
+        version монотонна и не сбрасывается: по ней клиенты получают 304 на опросе, и возврат к 0
+        выдал бы 304 на устаревшее состояние после сброса игры.
+        """
         if bump:
             self.version += 1
         db.save_game(
@@ -275,7 +279,7 @@ def host_command(db: Database, g: Game, cmd: str, args: dict, now: float | None 
     if allowed is not None and g.phase not in allowed:
         raise RuleError(f"«{cmd}» недопустимо в фазе {g.phase}")
     handler(db, g, args, now)
-    g.save(db, bump=cmd != "reset")  # сброс возвращает версию к 0
+    g.save(db)  # версия монотонна: растёт и на сбросе (клиент со старым v не получит 304)
 
 
 def _int(args: dict, key: str) -> int:
@@ -406,7 +410,6 @@ def _reset(db: Database, g: Game, args: dict, now: float) -> None:
     g.deadline_ts = g.paused_left = g.auto_step_ts = None
     g.answers, g.marks, g.accusations, g.skips = {}, {}, [], set()
     g.host_qr_visible = True
-    g.version = 0
 
 
 # --- раунд ---

@@ -325,3 +325,16 @@ def test_answer_grace_after_deadline_over_http(world):
     db.save_game("mock", **{**row, "phase": "Q_ANSWER", "deadline_ts": time.time() - 2.5})
     r = client.post("/e/mock/p/u1/answer", data={"text": "поздно"})
     assert "сейчас нельзя" in r.text and phase_of(client) == "Q_WAIT"
+
+
+def test_reset_bumps_version_so_pollers_refresh(world):
+    """Клиент, опрашивающий со старой версией, после сброса получает новое состояние, а не 304."""
+    client, slug, db = world
+    host_cmd(client, slug, "start_game")
+    old = db.load_game("mock")["version"]
+    host_cmd(client, slug, "reset")
+    new = db.load_game("mock")["version"]
+    assert new > old
+    assert client.get(f"/e/mock/tv/frag?v={old}").status_code == 200
+    assert phase_of(client) == "SETUP"
+    assert client.get(f"/e/mock/tv/frag?v={new}").status_code == 304

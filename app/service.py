@@ -269,9 +269,12 @@ def regen_host_slug(db: Database, event_id: str) -> str:
 
 
 def reset_game(db: Database, event_id: str) -> None:
+    """Сброс из админки: как host_command("reset") — версия не обнуляется, а растёт."""
     if db.get_event(event_id) is None:
         raise RuleError("мероприятие не найдено")
+    old = (db.load_game(event_id) or {}).get("version") or 0
     db.clear_game(event_id)
+    db.save_game(event_id, phase="SETUP", step=0, host_qr_visible=1, version=old + 1)
 
 
 def delete_event(db: Database, events_dir: Path, event_id: str) -> None:
