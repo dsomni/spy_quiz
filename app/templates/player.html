@@ -9,13 +9,12 @@
 {% if v.me.status == 'pending' %}<div class="notice">Ведущий подтвердит вас в ближайшее время.</div>{% endif %}
 {% if v.me.status == 'active' and not v.me.team %}<div class="notice">Ожидайте распределения по командам.</div>{% endif %}
 {% include '_app_player.html' %}
-{% if v.me.is_captain %}
+{# Форма есть у каждого игрока (капитана назначают позже); видимость — через data-captain/data-phase на #app #}
 <form id="answer-form" class="answer-form" hidden autocomplete="off"
       hx-post="{{ v.cmd_url }}/answer" hx-target="#answer-status" hx-swap="innerHTML">
-  <textarea name="text" maxlength="300" placeholder="Ответ команды" rows="2" aria-label="Ответ команды">{{ v.me.draft }}</textarea>
+  <textarea name="text" maxlength="300" placeholder="Ответ команды" rows="2" aria-label="Ответ команды">{{ v.me.draft if v.me.is_captain else '' }}</textarea>
   <div class="row"><button type="submit">Отправить</button><span id="answer-status" class="muted" role="status"></span></div>
 </form>
-{% endif %}
 <dialog id="rules"><article>{{ v.rules_html|md|safe }}</article>
   <form method="dialog"><button>Закрыть</button></form></dialog>
 {% endblock %}

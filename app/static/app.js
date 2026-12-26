@@ -72,12 +72,24 @@
     syncAnswerForm();
   }
 
+  let lastQuestion = null;
+
   function syncAnswerForm() {
     const form = document.getElementById('answer-form');
     const a = app();
     if (!form || !a) return;
     const phase = a.dataset.phase;
     form.hidden = !(a.dataset.captain === '1' && (phase === 'Q_DISCUSS' || phase === 'Q_ANSWER'));
+    const question = a.dataset.question || '';
+    if (question && question !== lastQuestion) {
+      // новый вопрос: текст предыдущего не должен «поехать» на новый, берём серверный черновик
+      lastQuestion = question;
+      const field = form.querySelector('textarea');
+      const draft = a.dataset.draft || '';
+      if (field && field.value !== draft) field.value = draft;
+      const st = document.getElementById('answer-status');
+      if (st) st.textContent = '';
+    }
   }
 
   function tick() {

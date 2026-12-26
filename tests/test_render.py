@@ -12,6 +12,9 @@ from app.service import create_event
 
 T0 = 1_000_000.0
 SECRET = ("ANSWER-SECRET", "ACCEPT-SECRET", "COMMENT-SECRET")
+FORM_HIDDEN_RE = re.compile(
+    r'<form id="answer-form"[^>]*\bhidden'
+)  # форма есть у всех, скрыта не-капитанам
 
 
 class Clock:
@@ -214,7 +217,7 @@ def test_pending_player_and_mole_form(world):
     g = load(world)
     g.join(db, "Newbie")
     late = render(g, settings, "player", "player.html", login="newbie")
-    assert "подтвердит" in late and 'id="answer-form"' not in late
+    assert "подтвердит" in late and FORM_HIDDEN_RE.search(late)  # форма есть, но скрыта
     host = render(g, settings, "host", "_app_host.html")
     assert "Новые игроки" in host and "newbie" in host
     host_command(db, g, "approve_player", {"login": "newbie"}, T0)
@@ -247,3 +250,20 @@ def test_import_warnings_do_not_leak_text(world):
     g = load(world)
     html = render(g, settings, "host", "_app_host.html")
     assert "Предупреждения" not in html
+
+
+def test_answer_form_present_for_every_player_but_hidden(world):
+    """Форма ответа есть в DOM у всех игроков (скрыта у не-капитанов): капитана назначают позже."""
+    db, events, settings = world
+    g = load(world)
+    html = render(g, settings, "player", "player.html", login="u3")  # не капитан, фаза SETUP
+    assert 'id="answer-form"' in html and 'data-captain="0"' in html
+    assert FORM_HIDDEN_RE.search(html), "форма должна быть скрыта"
+    captain = render(g, settings, "player", "player.html", login="u1")
+    assert 'data-captain="1"' in captain and 'data-question=""' in captain
+    host_command(db, g, "start_game", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    submit_answer(db, g, "u1", "черновик 1", T0 + 1)
+    captain = render(g, settings, "player", "player.html", login="u1")
+    assert 'data-question="1"' in captain and "черновик 1" in captain  # черновик и для data-draft
+    assert 'data-draft="черновик 1"' in captain

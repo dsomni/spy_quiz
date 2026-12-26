@@ -362,12 +362,9 @@ def build_view(
                 is_captain=p.is_captain,
                 status=p.status,
             )
-            if (
-                p.is_captain
-                and p.team is not None
-                and g.phase in ("Q_DISCUSS", "Q_ANSWER")
-                and g.current_question()
-            ):
+            if p.team is not None and g.phase in ("Q_DISCUSS", "Q_ANSWER") and g.current_question():
+                # черновик = сохранённый ответ команды: поле показывается только капитану,
+                # но капитаном могут назначить после открытия страницы
                 text = g.answers.get((g.current_question().id, p.team), "")
                 me["draft"] = text
                 me["submitted"] = bool(text)

@@ -11,6 +11,9 @@ from app.config import Settings
 from app.main import app
 
 SECRET_ANSWERS = ("3600", "Меркурий", "Оттава", "Кленовый лист", "нитроген")
+FORM_HIDDEN_RE = re.compile(
+    r'<form id="answer-form"[^>]*\bhidden'
+)  # форма есть у всех, скрыта не-капитанам
 
 
 @pytest.fixture
@@ -112,7 +115,7 @@ def test_full_mock_game_over_http(world):
         assert page.status_code == 200 and f"u{i}" in page.text
     captain = client.get("/e/mock/p/u1").text
     assert 'id="answer-form"' in captain and "капитан" in captain
-    assert 'id="answer-form"' not in client.get("/e/mock/p/u3").text
+    assert FORM_HIDDEN_RE.search(client.get("/e/mock/p/u3").text)  # не-капитану форма скрыта
     # ответ капитана до старта: статус отдельным фрагментом (без вложенного #app), ошибка видна
     r = client.post("/e/mock/p/u1/answer", data={"text": "x"})
     assert r.status_code == 200 and 'id="app"' not in r.text and "сейчас нельзя" in r.text
