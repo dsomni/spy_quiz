@@ -18,7 +18,6 @@ Python 3.12, uv, FastAPI + uvicorn, Jinja2, sqlite3, ruff, pytest; openpyxl, pyt
 ```bash
 uv sync                                  # зависимости
 scripts/dev.sh [PORT]                    # Linux/macOS: PORT=8000 по умолчанию, автоперезагрузка
-./scripts/dev.ps1 -Port N                # Windows
 uv run ruff check . && uv run ruff format --check . && uv run pytest
 ```
 
