@@ -813,3 +813,77 @@ def test_kit_downloads_csv_and_json_totals(browser, kit, mock, tmp_path_factory)
         assert not errors, errors
     finally:
         context.close()
+
+
+def test_kit_totals_fit_tv_with_many_players(browser, tmp_path_factory, mock):
+    """8 игроков: итоги на ТВ (игроки — столбцы) влезают в 1920×1080 без скролла."""
+    ev, data, rules, base, _ = mock
+    players = [
+        {"login": f"p{i}", "team": 1 if i % 2 else 2, "captain": i in (1, 2)} for i in range(1, 9)
+    ]
+    path = build(
+        tmp_path_factory.mktemp("many") / "game.html",
+        ev,
+        data,
+        rules,
+        base / "events",
+        Roster(players, {1: "Команда 1", 2: "Команда 2"}, list(data.authors)),
+    )
+    snap = path.with_name("state.json")
+    marks = {f"q{n}|1": True for n in range(1, 9)} | {f"q{n}|2": False for n in range(1, 9)}
+    snap.write_text(
+        json.dumps(
+            {
+                "event_id": "mock",
+                "version": 1,
+                "generated_at": "x",
+                "phase": "TOTALS",
+                "round": 2,
+                "pos": 0,
+                "step": 16,
+                "teams": {"1": "Команда 1", "2": "Команда 2"},
+                "players": players,
+                "marks": marks,
+                "slips": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+    context = browser.new_context(viewport={"width": 1920, "height": 1080})
+    host, tv = context.new_page(), context.new_page()
+    errors = watch(host) + watch(tv)
+    try:
+        host.goto(path.as_uri())
+        tv.goto(path.as_uri() + "?tv")
+        _to_teams(host)
+        host.set_input_files("[data-load-state]", str(snap))
+        host.wait_for_function("() => SpyQuiz.state.phase === 'TOTALS'")
+        tv.wait_for_function("() => document.body.classList.contains('phase-totals')")
+        geo = tv.evaluate(
+            """() => {
+              const tbl = document.querySelector('#tv table.scores');
+              const ths = [...tbl.querySelectorAll('tr:first-child th')];
+              const last = ths[ths.length - 1];
+              const stage = document.querySelector('#tv .stage');
+              return {
+                right: Math.round(tbl.getBoundingClientRect().right), width: innerWidth,
+                cols: ths.length, lastTh: last.textContent,
+                lastRight: Math.round(last.getBoundingClientRect().right),
+                stageScroll: stage.scrollHeight, stageClient: stage.clientHeight,
+              };
+            }"""
+        )
+        assert geo["cols"] == 9 and geo["lastTh"].startswith("p8"), geo
+        assert geo["right"] <= geo["width"] and geo["lastRight"] <= geo["width"], geo
+        assert geo["stageScroll"] <= geo["stageClient"], geo  # без вертикального скролла
+        rows = tv.evaluate(
+            "() => [...document.querySelectorAll('#tv table tr th:first-child')]"
+            ".map((e) => e.textContent)"
+        )
+        assert rows == ["Игрок", "Командные", "Личные", "Обвинения", "Сумма"]
+        assert (
+            tv.evaluate("() => document.querySelectorAll('#tv td.win').length") >= 8
+        )  # победители подсвечены
+        assert not errors, errors
+    finally:
+        context.close()

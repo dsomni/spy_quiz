@@ -253,21 +253,31 @@ def test_full_mock_game_over_http(world):
     g = Game.load(db, config.settings.events_dir, "mock")
     s = g.scores()
     idx = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team is not None}
-    for login, i in idx.items():
-        row = re.search(
-            rf"<td>{login}</td><td>[^<]*</td><td>(-?\d+)</td><td>(-?\d+)</td><td>(-?\d+)</td><td><b>(-?\d+)</b>",
-            tv,
-        )
-        assert row, login
+    # на ТВ итоги транспонированы: игроки — столбцы, показатели — строки
+    header = tv.split("<tr><th>Игрок</th>", 1)[1].split("</tr>", 1)[0]
+    columns = re.findall(r"<th>(\w+)<small>", header)
+    assert set(columns) == set(idx), columns
+
+    def metric(label: str) -> list[int]:
+        row = tv.split(f"<th>{label}</th>", 1)[1].split("</tr>", 1)[0]  # tr class="total" у «Суммы»
+        return [int(x) for x in re.findall(r"<td[^>]*>(?:<b>)?(-?\d+)", row)]
+
+    team_row, personal_row, acc_row, total_row = (
+        metric("Командные"),
+        metric("Личные"),
+        metric("Обвинения"),
+        metric("Сумма"),
+    )
+    for col, login in enumerate(columns):
+        i = idx[login]
         player = g.player(login)
         assert player is not None and player.team is not None, login
-        team_pts, personal, acc, total = map(int, row.groups())
-        assert (team_pts, personal, acc, total) == (
+        assert (team_row[col], personal_row[col], acc_row[col], total_row[col]) == (
             s.team_total[player.team],
             s.personal[i],
             s.accusation[i],
             s.total[i],
-        )
+        ), login
     # u3 обвинил u1 по вопросу №5: +3, если автор u1, иначе −1
     q5, q_accused = g.data.by_num(5), g.data.by_num(q_num)
     assert q5 is not None and q_accused is not None

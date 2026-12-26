@@ -94,10 +94,18 @@
         return html + '</section>';
       }
       case 'TOTALS': {
+        // Игроки — столбцы, показатели — строки: с ростом числа игроков таблица растёт вправо
+        // медленнее, а шрифт уменьшается (--cols), чтобы всё влезало на ТВ без скролла.
         const t = v.totals;
+        const winners = new Set(t.winners);
+        const cell = (r, key) => '<td' + (winners.has(r.login) ? ' class="win"' : '') + '>' + r[key] + '</td>';
+        const header = '<tr><th>Игрок</th>' + t.rows.map((r) => '<th>' + esc(r.login) + '<small>' + esc(r.teamName) + '</small></th>').join('') + '</tr>';
         return '<section class="stage center totals"><h1 class="huge">Итоги</h1>' +
-          '<table class="scores"><tr><th>Игрок</th><th>Команда</th><th>Командные</th><th>Личные</th><th>Обвинения</th><th>Сумма</th></tr>' +
-          t.rows.map((r) => '<tr><td>' + esc(r.login) + '</td><td>' + esc(r.teamName) + '</td><td>' + r.teamPoints + '</td><td>' + r.personal + '</td><td>' + r.accusation + '</td><td><b>' + r.total + '</b></td></tr>').join('') + '</table>' +
+          '<table class="scores totals" style="--cols:' + (t.rows.length + 1) + '">' + header +
+          '<tr><th>Командные</th>' + t.rows.map((r) => cell(r, 'teamPoints')).join('') + '</tr>' +
+          '<tr><th>Личные</th>' + t.rows.map((r) => cell(r, 'personal')).join('') + '</tr>' +
+          '<tr><th>Обвинения</th>' + t.rows.map((r) => cell(r, 'accusation')).join('') + '</tr>' +
+          '<tr class="total"><th>Сумма</th>' + t.rows.map((r) => '<td' + (winners.has(r.login) ? ' class="win"' : '') + '><b>' + r.total + '</b></td>').join('') + '</tr></table>' +
           '<h2 class="winner">Победитель: ' + t.winners.map(esc).join(', ') + '</h2></section>';
       }
       default:
