@@ -1,8 +1,8 @@
 {% if v.error %}<div class="error">{{ v.error }}</div>{% endif %}
 {% if v.host.warnings %}<details class="warn"><summary>Предупреждения импорта</summary><ul>{% for w in v.host.warnings %}<li>{{ w.id }}: {{ w.problem }}</li>{% endfor %}</ul></details>{% endif %}
 <section class="host-stage">
-{% macro cmd(label, name, delta=none, on=none) -%}
-<form class="cmd" hx-post="{{ v.cmd_url }}/{{ name }}" hx-target="#app" hx-swap="morph:outerHTML">
+{% macro cmd(label, name, delta=none, on=none, confirm=none) -%}
+<form class="cmd" hx-post="{{ v.cmd_url }}/{{ name }}" hx-target="#app" hx-swap="morph:outerHTML"{% if confirm %} hx-confirm="{{ confirm }}"{% endif %}>
   {% if delta is not none %}<input type="hidden" name="delta" value="{{ delta }}">{% endif %}
   {% if on is not none %}<input type="hidden" name="on" value="{{ on }}">{% endif %}
   <button class="big">{{ label }}</button></form>
@@ -63,12 +63,17 @@
   {% set r = v.review %}
   <div class="qhead"><span class="qnum">№{{ r.num }}</span><span class="muted">{{ r.title }}</span></div>
   <div class="answer-box"><b>Эталон:</b> {{ r.answer_html|safe }} {% if r.comment_html|striptags|trim %}<div class="comment">{{ r.comment_html|safe }}</div>{% endif %}</div>
+  {% set incomplete = r.teams|selectattr('correct', 'none')|list %}
+  {% if incomplete %}
+  <p class="warn-inline" role="status">Очки по вопросу не засчитываются, пока не отмечены обе команды{% if incomplete|length == 1 %}: не отмечена команда {{ incomplete[0].name }}{% endif %}.</p>
+  {% endif %}
   {% for t in r.teams %}
   <div class="team-mark"><b>{{ t.name }}</b>: <span class="text">{{ t.answer or '—' }}</span>
+    {% if not t.answer and t.correct is none %}<span class="muted">нет ответа — отметьте «Неверно»</span>{% endif %}
     <form class="cmd inline" hx-post="{{ v.cmd_url }}/mark" hx-target="#app" hx-swap="morph:outerHTML"><input type="hidden" name="team" value="{{ t.idx }}"><input type="hidden" name="correct" value="1"><button class="{{ 'on' if t.correct is sameas true }}">Верно</button></form>
     <form class="cmd inline" hx-post="{{ v.cmd_url }}/mark" hx-target="#app" hx-swap="morph:outerHTML"><input type="hidden" name="team" value="{{ t.idx }}"><input type="hidden" name="correct" value="0"><button class="{{ 'on' if t.correct is sameas false }}">Неверно</button></form></div>
   {% endfor %}
-  <div class="row">{{ cmd('Назад', 'review_prev') }}{{ cmd('Дальше', 'review_next') }}</div>
+  <div class="row">{{ cmd('Назад', 'review_prev') }}{{ cmd('Дальше', 'review_next', confirm=('Не отмечены обе команды — очки по вопросу не засчитаются. Всё равно дальше?' if incomplete else none)) }}</div>
 {% elif v.phase == 'SCORES' %}
   <div class="host-question">{% include '_stage.html' %}</div>
   <div class="row">{{ cmd('Открыть раунд заново', 'reopen_round') }}{{ cmd('Следующий раунд' if v.round < v.rounds_total else 'К разбору', 'next_round') }}</div>
