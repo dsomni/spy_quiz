@@ -1,7 +1,7 @@
 """Резервная презентация events/<id>/fallback/<id>_game.pptx (раздел 10.1).
 
-Авторов нет ни на слайдах, ни в заметках, ни в свойствах файла. Таймеры — GIF через Pillow
-(один проход, 1 кадр/с, кэш по длительности), автопереходы — p:transition advTm.
+Авторов нет ни на слайдах, ни в заметках, ни в свойствах файла, ни в alt-тексте картинок. Таймеры —
+GIF через Pillow (один проход, 1 кадр/с, кэш по длительности), автопереходы — p:transition advTm.
 """
 
 import re
@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from lxml import etree
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
@@ -26,20 +26,30 @@ MUTED = RGBColor(0x6B, 0x72, 0x80)
 
 
 # ---------- GIF-таймер ----------
+def _font(size: int):
+    try:
+        return ImageFont.load_default(size=size)  # Pillow >= 10.1: масштабируемый шрифт
+    except TypeError:
+        return ImageFont.load_default()
+
+
 def timer_gif(seconds: int, cache_dir: Path) -> Path:
     """Обратный отсчёт цифрами и полосой; красный на последних 10 с; кэш по длительности."""
     cache_dir.mkdir(parents=True, exist_ok=True)
-    path = cache_dir / f"timer_{seconds}.gif"
+    path = cache_dir / f"timer2_{seconds}.gif"  # новое имя: старый кэш с мелкими цифрами не используется
     if path.is_file():
         return path
     w, h = 480, 160
+    font = _font(84)
     frames = []
     for left in range(seconds, -1, -1):
         img = Image.new("RGB", (w, h), (255, 255, 255))
         d = ImageDraw.Draw(img)
         red = left <= 10
         color = (200, 40, 40) if red else (40, 60, 90)
-        d.text((w // 2 - 60, 10), str(left).rjust(3), fill=color)
+        text = str(left)
+        x0, y0, x1, y1 = d.textbbox((0, 0), text, font=font)
+        d.text(((w - (x1 - x0)) // 2 - x0, (100 - (y1 - y0)) // 2 - y0), text, fill=color, font=font)
         d.rectangle((20, 110, w - 20, 140), outline=(200, 200, 200))
         frac = left / max(1, seconds)
         d.rectangle((22, 112, 22 + int((w - 44) * frac), 138), fill=color)
@@ -217,6 +227,14 @@ def _auto_advance(slide, seconds: float) -> None:
     transition.set("advClick", "1")
 
 
+def _anon(pic, name: str = "Рисунок"):
+    """Убирает имя файла (в нём логин автора) из name/descr картинки."""
+    c = pic._element.nvPicPr.cNvPr  # noqa: SLF001
+    c.set("descr", "")
+    c.set("name", name)
+    return pic
+
+
 def _picture(slide, path: Path | None, x, y, max_w, max_h):
     if path is None or not path.is_file():
         return
@@ -224,8 +242,10 @@ def _picture(slide, path: Path | None, x, y, max_w, max_h):
         iw, ih = im.size
     scale = min(max_w / iw, max_h / ih)
     w, h = iw * scale, ih * scale
-    slide.shapes.add_picture(
-        str(path), Inches(x + (max_w - w) / 2), Inches(y + (max_h - h) / 2), Inches(w), Inches(h)
+    _anon(
+        slide.shapes.add_picture(
+            str(path), Inches(x + (max_w - w) / 2), Inches(y + (max_h - h) / 2), Inches(w), Inches(h)
+        )
     )
 
 
@@ -274,21 +294,9 @@ def build(
         r.font.bold = is_head
         r.font.color.rgb = DARK
     s = _blank(prs)
-    _title(s, "Команды")
+    _title(s, "Команды", "Составы и капитаны — на листе «Команды» таблицы")
     for i, name in enumerate(team_names):
-        y = 1.8 + i * 2.3
-        _box(s, 0.7, y, 5, 0.6, f"{name}: игроки", size=22, bold=True)
-        _box(
-            s,
-            0.7,
-            y + 0.6,
-            5,
-            1.4,
-            "1. ____________   2. ____________\n3. ____________   4. ____________",
-            size=18,
-            color=MUTED,
-        )
-        _box(s, 6.7, y, 5.9, 0.6, "Капитан: ______________", size=22, bold=True)
+        _box(s, 0.7 + i * 6.3, 2.6, 5.8, 1.4, name, size=44, bold=True, align=PP_ALIGN.CENTER)
 
     # --- раунды ---
     for r, qs in enumerate(data.rounds, start=1):
@@ -301,7 +309,7 @@ def build(
             add_html_text(tb.text_frame, q.question_html, size=26)
             _picture(s, _asset(events_dir, eid, q.question_image), 8.3, 0.9, 4.5, 3.4)
             gif = timer_gif(q.time_sec, gif_dir)
-            s.shapes.add_picture(str(gif), Inches(9.0), Inches(4.5), Inches(3.6), Inches(1.2))
+            _anon(s.shapes.add_picture(str(gif), Inches(9.0), Inches(4.5), Inches(3.6), Inches(1.2)), "Таймер")
             _box(
                 s, 0.5, 5.9, 7.6, 0.8, f"Время на обсуждение: {q.time_sec} с", size=22, color=MUTED
             )
@@ -310,7 +318,7 @@ def build(
             _box(s, 0.5, 0.4, 12.3, 1.0, f"Вопрос №{q.num}. Запись ответов", size=32, bold=True)
             _box(s, 0.5, 1.5, 12.3, 0.8, "Капитаны, впишите ответ на листок", size=24, color=MUTED)
             gif = timer_gif(10, gif_dir)
-            s.shapes.add_picture(str(gif), Inches(4.9), Inches(2.6), Inches(3.6), Inches(1.2))
+            _anon(s.shapes.add_picture(str(gif), Inches(4.9), Inches(2.6), Inches(3.6), Inches(1.2)), "Таймер")
             _box(s, 0.5, 4.2, 12.3, 0.8, "10 секунд", size=28, bold=True, align=PP_ALIGN.CENTER)
             _auto_advance(s, 10)
         s = _blank(prs)
@@ -337,8 +345,6 @@ def build(
             tb = s.shapes.add_textbox(Inches(0.5), Inches(4.6), Inches(7.6), Inches(2.4))
             add_html_text(tb.text_frame, q.comment_html, size=16, color=MUTED)
             _picture(s, _asset(events_dir, eid, q.answer_image), 8.3, 0.9, 4.5, 3.0)
-            _box(s, 8.3, 4.2, 4.5, 0.5, f"{team_names[0]}: ____________", size=20, bold=True)
-            _box(s, 8.3, 5.0, 4.5, 0.5, f"{team_names[1]}: ____________", size=20, bold=True)
         s = _blank(prs)
         _title(s, f"Счёт раунда {r}", "Заполняет ведущий по таблице")
         rows, cols = 3, 3
