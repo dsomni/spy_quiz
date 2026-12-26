@@ -243,7 +243,14 @@ def test_public_view_has_no_authors_before_recap(browser, tmp_path_factory, mock
         assert found <= allow, (label, found, allow)
         tv_text = tv.inner_text("#tv")
         assert {m.group(0) for m in AUTHOR_LOGIN.finditer(tv_text)} <= allow, label
-        seen.add(host.evaluate("() => SpyQuiz.state.phase"))
+        phase = host.evaluate("() => SpyQuiz.state.phase")
+        seen.add(phase)
+        if phase in ("Q_DISCUSS", "REVIEW", "SCORES", "RECAP", "TOTALS"):  # без скролла на ТВ
+            bottom = tv.evaluate(
+                "() => Math.round(document.querySelector('#tv .stage')"
+                ".lastElementChild.getBoundingClientRect().bottom)"
+            )
+            assert bottom <= 1080, (label, bottom)
 
     def cmd(name, arg=None):
         host.evaluate("([n, a]) => SpyQuiz.cmd(n, a)", [name, arg or {}])

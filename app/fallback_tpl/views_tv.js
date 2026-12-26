@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const RECAP_SHOWN = 3; // длинный разбор: последние шаги, без скролла
+  const RECAP_SHOWN = 1; // ТВ показывает текущий шаг разбора (последний) — без скролла
 
   function timer(v) {
     if (!v.timer) return '';
@@ -71,10 +71,11 @@
         return '<section class="stage center"><h1 class="huge">Листки крота</h1><p class="big">Ведущий вскрывает листки. Разбор вопросов — сейчас.</p></section>';
       case 'RECAP': {
         const rc = v.recap;
-        const entries = rc.entries.slice(-RECAP_SHOWN);
-        let html = '<section class="stage recap"><h1 class="huge">Разбор вопросов</h1>';
+        const shown = rc.summary ? 1 : RECAP_SHOWN; // на финальном шаге место занимает сводка
+        const entries = rc.entries.slice(-shown);
+        let html = '<section class="stage recap"><h1 class="huge recap-title">Разбор вопросов</h1>';
         if (!entries.length) html += '<p class="muted">Шаг 1 из ' + rc.total + '</p>';
-        if (rc.entries.length > RECAP_SHOWN) html += '<p class="muted">…ранее ' + (rc.entries.length - RECAP_SHOWN) + ' шаг(ов)</p>';
+        if (rc.entries.length > shown) html += '<p class="muted">…ранее ' + (rc.entries.length - shown) + ' шаг(ов)</p>';
         for (const it of entries) {
           html += '<article class="recap-item"><div class="qhead"><span class="qnum">№' + it.num + '</span><span class="muted">' + esc(it.title) + '</span></div>' +
             '<div class="answer-box"><h2>Эталон</h2><div class="answer">' + it.answerHtml + '</div>' +
@@ -87,7 +88,7 @@
           html += '</article>';
         }
         if (rc.summary) {
-          html += '<h2>Сводка обвинений</h2><table class="scores"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>' +
+          html += '<h2 class="summary-title">Сводка обвинений</h2><table class="scores summary"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>' +
             rc.summary.map((r) => '<tr><td>' + esc(r.login) + '</td><td>' + r.correct + '</td><td>' + r.wrong + '</td><td>' + r.points + '</td></tr>').join('') + '</table>';
         }
         return html + '</section>';

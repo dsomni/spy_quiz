@@ -81,7 +81,19 @@ body.mode-tv .stage.review .qhead { grid-column:1 / -1; }
 body.mode-tv .stage.review .qtext { grid-column:1; font-size:3cqw; align-self:center; }
 body.mode-tv .stage.review .answer-box { grid-column:2; grid-row:2; align-self:center; max-height:100%; overflow:hidden; }
 body.mode-tv .stage.review .teams-answers { grid-column:1 / -1; }
-body.mode-tv .stage.recap { overflow:hidden; }
+body.mode-tv .stage.recap { overflow:hidden; gap:.6cqh; }
+body.mode-tv .recap-title { font-size:4.2cqw; margin:.1em 0 .2em; }
+body.mode-tv .recap-item { padding:.6cqh 0; }
+body.mode-tv .recap-item .answer-box { padding:.8cqh 1.2cqw; }
+body.mode-tv .recap-item .answer-box h2 { font-size:1.4cqw; margin-bottom:.2em; }
+body.mode-tv .recap-item .answer { font-size:2.2cqw; }
+body.mode-tv .recap-item .accepted, body.mode-tv .recap-item .comment { font-size:1.3cqw; margin-top:.2em; }
+body.mode-tv .recap-item .result { font-size:1.6cqw; }
+body.mode-tv .recap-item .reveal { font-size:2.4cqw; margin:.2em 0; }
+body.mode-tv .recap-item .accusations, body.mode-tv .recap-item .muted { font-size:1.7cqw; margin:.2em 0; }
+body.mode-tv .summary-title { font-size:2cqw; margin:.2em 0 0; }
+body.mode-tv .stage.recap table.scores { font-size:1.8cqw; margin:.2cqh auto; }
+body.mode-tv .stage.recap table.scores th, body.mode-tv .stage.recap table.scores td { padding:.12em .8em; }
 
 /* ---------- режим пульта ---------- */
 body.mode-host #tv { display:none; }
@@ -98,6 +110,9 @@ body.mode-host { padding:16px; }
 .mini-inner .stage { height:100%; }
 .mini-inner .team-card { padding:1cqh 1.2cqw; } .mini-inner .team-card ul { font-size:1.5cqw; }
 .mini-inner .big { font-size:2.2cqw; } .mini-inner .timer-note { font-size:1.6cqw; }
+.mini-inner .stage.totals table.scores { font-size:2.3cqw; } .mini-inner .stage.totals .winner { font-size:2.4cqw; }
+.mini-inner .stage.scores table.scores { font-size:2.6cqw; }
+.mini-inner .recap-title { font-size:4.2cqw; }
 .mini-inner .qtext { font-size:4.3cqw; font-weight:500; } .mini-inner .timer-num { font-size:9cqw; }
 .mini-inner .stage.question, .mini-inner .stage.review { display:grid; }
 .mini-inner .stage.rules .rules-body { font-size:2.4cqw; }
