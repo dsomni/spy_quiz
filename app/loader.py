@@ -25,6 +25,9 @@ class Question:
     question_image: str | None = None
     answer_image: str | None = None
     time_sec: int = DEFAULT_TIME
+    round: int = 0  # заполняется в service.build_rounds (сквозная нумерация и позиция в раунде)
+    pos: int = 0
+    num: int = 0
 
 
 @dataclass

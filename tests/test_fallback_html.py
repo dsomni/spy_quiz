@@ -696,3 +696,120 @@ def test_kit_requests_wake_lock_for_tv_and_host(browser, kit):
         assert not errors, errors
     finally:
         context.close()
+
+
+# ---------- 8. продолжить с места падения: загрузка снимка состояния из приложения ----------
+def _snapshot_from_game(mock, tmp_path):
+    """Игра через API приложения до MOLE раунда 2 с отметками и листками -> файл снимка."""
+    import json as jsonlib
+
+    from app.config import Settings
+    from app.game import Game, accuse, host_command, skip
+    from app.service import reset_game
+    from app.snapshot import write_snapshot
+
+    ev, data, rules, base, db = mock
+    settings = Settings(
+        port=8000,
+        host_key="K",
+        data_dir=tmp_path / "data",
+        events_dir=base / "events",
+        public_url="http://t",
+    )
+    reset_game(db, "mock")  # функцию можно вызывать повторно в одном тестовом модуле
+    g = Game.load(db, base / "events", "mock")
+    t0 = 1_000_000.0
+    g.clock = lambda: t0
+    host_command(db, g, "start_game", {}, t0)
+    host_command(db, g, "start_round", {}, t0)
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, t0)
+        host_command(db, g, "next", {}, t0)
+    host_command(db, g, "to_review", {}, t0)
+    for _ in g.round_questions():
+        host_command(db, g, "mark", {"team": 1, "correct": "1"}, t0)
+        host_command(db, g, "mark", {"team": 2, "correct": "0"}, t0)
+        host_command(db, g, "review_next", {}, t0)
+    host_command(db, g, "next_round", {}, t0)
+    host_command(db, g, "start_round", {}, t0)
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, t0)
+        host_command(db, g, "next", {}, t0)
+    accuse(db, g, "u1", g.round_questions()[0].num, "u3", t0)
+    skip(db, g, "u2", t0)
+    db.set_team("mock", 1, "Синие")  # название команды менялось в SETUP, в снимке оно актуальное
+    g.teams[1] = "Синие"
+    path = write_snapshot(settings, g)
+    assert path and g.phase == "MOLE"
+    return path, jsonlib.loads(path.read_text(encoding="utf-8"))
+
+
+def test_kit_loads_state_snapshot_and_matches_scores(browser, kit, mock, tmp_path_factory):
+    """После сбоя приложения ведущий загружает файл состояния: команды, отметки, очки те же."""
+    _, data, _, _, _ = mock
+    path, snap = _snapshot_from_game(mock, tmp_path_factory.mktemp("snap"))
+    _, page, errors = open_page(browser, kit)
+    try:
+        _to_teams(page)
+        # повреждённый JSON и чужой event_id отклоняются, состояние не меняется
+        broken = path.with_name("broken.json")
+        broken.write_text("{not json", encoding="utf-8")
+        page.set_input_files("[data-load-state]", str(broken))
+        page.wait_for_function(
+            "() => document.querySelector('[data-load-status]').textContent"
+            ".includes('Не удалось загрузить: файл не является')"
+        )
+        other = path.with_name("other.json")
+        other.write_text(json.dumps({**snap, "event_id": "another"}), encoding="utf-8")
+        page.set_input_files("[data-load-state]", str(other))
+        page.wait_for_function(
+            "() => document.querySelector('[data-load-status]').textContent.includes('«another»')"
+        )
+        assert page.evaluate(
+            "() => [SpyQuiz.state.phase, Object.keys(SpyQuiz.state.marks).length]"
+        ) == [
+            "TEAMS",
+            0,
+        ]
+        page.set_input_files("[data-load-state]", str(path))  # настоящий снимок
+        page.wait_for_function("() => SpyQuiz.state.phase === 'MOLE'")
+        state = page.evaluate("() => SpyQuiz.state")
+        assert state["round"] == 2 and state["teams"]["1"] == "Синие"
+        assert state["marks"] == snap["marks"] and state["slips"] == snap["slips"]
+        assert {p["login"]: (p["team"], p["captain"]) for p in state["players"]} == {
+            p["login"]: (p["team"], p["captain"]) for p in snap["players"]
+        }
+        want, idx = expected_scores(data, state)
+        got = page.evaluate("() => Scoring.compute(SpyQuiz.PUB, SpyQuiz.SEC, SpyQuiz.state)")
+        for login, i in idx.items():
+            assert got["total"][login] == want.total[i], login
+        best = max(want.total[j] for j in idx.values())
+        assert sorted(got["winners"]) == sorted(k for k, i in idx.items() if want.total[i] == best)
+        assert "Состояние загружено" in page.inner_text("#host")
+        assert not errors, errors
+    finally:
+        page.context.close()
+
+
+def test_kit_downloads_csv_and_json_totals(browser, kit, mock, tmp_path_factory):
+    path, _ = _snapshot_from_game(mock, tmp_path_factory.mktemp("snap2"))
+    snap = json.loads(path.read_text(encoding="utf-8"))
+    snap["phase"] = "TOTALS"
+    path.write_text(json.dumps(snap, ensure_ascii=False), encoding="utf-8")
+    context, page, errors = open_page(browser, kit, accept_downloads=True)
+    try:
+        _to_teams(page)
+        page.set_input_files("[data-load-state]", str(path))
+        page.wait_for_function("() => SpyQuiz.state.phase === 'TOTALS'")
+        with page.expect_download() as dl:
+            page.get_by_role("button", name="Скачать итоги (CSV)").click()
+        download = dl.value
+        target = tmp_path_factory.mktemp("dl") / download.suggested_filename
+        download.save_as(target)
+        text = target.read_text(encoding="utf-8")
+        assert text.startswith("\ufeff")  # Excel откроет кириллицу
+        assert '"Игрок";"Команда";"Командные";"Личные";"Обвинения";"Сумма"' in text
+        assert '"u1";"Синие";' in text and "Шпион" not in text
+        assert not errors, errors
+    finally:
+        context.close()

@@ -51,14 +51,15 @@ def test_html_kit_has_no_authors_outside_secret_block(mock):
     )
     text = path.read_text(encoding="utf-8")
     m = re.search(r'<script id="sec" type="application/json">(.*?)</script>', text, re.S)
+    assert m is not None
     sec = json.loads(base64.b64decode(m.group(1).strip()).decode("utf-8"))
     assert sorted(set(sec["authors"].values())) == sorted(AUTHORS)
     rest = text.replace(m.group(0), "")
     assert not leaks(rest), leaks(rest)  # всё вне #sec — без логинов авторов и id вопросов
     # сами данные #pub тоже чистые
-    pub = json.loads(
-        re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S).group(1)
-    )
+    pub_m = re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S)
+    assert pub_m is not None
+    pub = json.loads(pub_m.group(1))
     assert not ID_RE.search(json.dumps(pub, ensure_ascii=False))
     for key in pub:
         if key != "roster":

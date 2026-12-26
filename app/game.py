@@ -497,7 +497,7 @@ def _review_prev(db: Database, g: Game, args: dict, now: float) -> None:
 
 
 def _next_round(db: Database, g: Game, args: dict, now: float) -> None:
-    if g.round < g.rounds_total():
+    if g.round is not None and g.round < g.rounds_total():  # SCORES — раунд всегда задан
         g.round += 1
         g.pos, g.step, g.phase = None, 0, "READY"
     else:
@@ -623,11 +623,14 @@ def accuse(
         raise RuleError("подозреваемый должен быть из вашей команды")
     if not g.has_questions(s.login):
         raise RuleError("этот игрок не писал вопросы")
+    rnd = g.round
+    if rnd is None:  # MOLE всегда внутри раунда
+        raise RuleError("выбор крота закрыт")
     q = g.data.by_num(question_num)
-    if q is None or q.round != g.round:
+    if q is None or q.round != rnd:
         raise RuleError("вопрос не из этого раунда")
-    g.accusations.append(Accusation(g.round, login, q.id, s.login))
-    db.add_accusation(g.event["id"], g.round, login, q.id, s.login)
+    g.accusations.append(Accusation(rnd, login, q.id, s.login))
+    db.add_accusation(g.event["id"], rnd, login, q.id, s.login)
     g.save(db)
 
 
@@ -641,6 +644,9 @@ def skip(db: Database, g: Game, login: str, now: float | None = None) -> None:
         raise RuleError("вы уже обвинили в этом раунде")
     if g.skipped_this_round(login):
         raise RuleError("вы уже пропустили")
-    g.skips.add((g.round, login))
-    db.add_skip(g.event["id"], g.round, login)
+    rnd = g.round
+    if rnd is None:  # MOLE всегда внутри раунда
+        raise RuleError("выбор крота закрыт")
+    g.skips.add((rnd, login))
+    db.add_skip(g.event["id"], rnd, login)
     g.save(db)

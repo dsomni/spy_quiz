@@ -89,6 +89,7 @@ segno==1.6.6
     # via chgk-moles
 starlette==1.11.2
     # via fastapi
+ty==1.5.0
 typing-extensions==4.16.0
     # via
     #   anyio

@@ -85,11 +85,15 @@
   <div class="row">{{ cmd('Дальше', 'recap_next') }}{{ cmd('Авто: выкл' if v.recap.auto else 'Авто (шаг каждые 5 с)', 'recap_auto', on=('0' if v.recap.auto else '1')) }}</div>
 {% elif v.phase == 'TOTALS' %}
   <div class="host-question">{% include '_stage.html' %}</div>
+  <div class="row"><a class="btn" href="{{ v.cmd_url }}/../totals.csv" download>Скачать итоги (CSV)</a></div>
 {% endif %}
 </section>
 <div class="host-footer">
   {% if v.host.fallback_ready %}
   <a class="btn" href="{{ v.cmd_url }}/../fallback/game.html" download>Резервный комплект (HTML)</a>
+  {% if v.host.state_ready %}
+  <a class="btn" href="{{ v.cmd_url }}/../fallback/state.json" download>Файл состояния (JSON)</a>
+  {% endif %}
   {% endif %}
   <form class="cmd" hx-post="{{ v.cmd_url }}/../fallback" hx-confirm="Пересоздать резервный HTML-файл? Скачанную ранее копию придётся заменить." hx-target="#app" hx-swap="morph:outerHTML"><button class="btn">{{ 'Пересоздать комплект' if v.host.fallback_ready else 'Создать резервный комплект' }}</button></form>
   {% if v.phase != 'SETUP' %}<form class="cmd" hx-post="{{ v.cmd_url }}/reset" hx-confirm="Сбросить игру? Ответы, отметки и обвинения будут удалены." hx-target="#app" hx-swap="morph:outerHTML"><button class="danger">Сбросить игру</button></form>{% endif %}

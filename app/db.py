@@ -85,7 +85,9 @@ class Database:
             (event_id, name, host_slug, int(seed), int(min_per_author), int(is_mock)),
         )
         self.conn.commit()
-        return self.get_event(event_id)  # type: ignore[return-value]
+        ev = self.get_event(event_id)
+        assert ev is not None  # строка только что вставлена
+        return ev
 
     def update_event(self, event_id: str, **fields) -> None:
         allowed = {"name", "host_slug", "seed", "min_per_author", "is_mock"}

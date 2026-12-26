@@ -57,7 +57,7 @@ def lan_candidates() -> list[str]:
         add(_udp_source_ip(target))
     try:
         for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            add(info[4][0])
+            add(str(info[4][0]))
     except (OSError, UnicodeError):
         pass
     return found

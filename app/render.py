@@ -3,6 +3,7 @@
 import hashlib
 import time
 from pathlib import Path
+from typing import Any
 
 from fastapi.templating import Jinja2Templates
 
@@ -162,7 +163,7 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
 def _totals_view(g: Game) -> dict:
     s = g.scores()
     idx = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team is not None}
-    rows = []
+    rows: list[dict[str, Any]] = []
     for p in g.active_players():
         if p.login not in idx:
             continue
@@ -195,7 +196,7 @@ def build_view(
     now = g.clock() if now is None else now
     event_id = g.event["id"]
     urls = image_urls(g)
-    v: dict = {
+    v: dict[str, Any] = {
         "role": role,
         "event_id": event_id,
         "event_name": g.event["name"],
@@ -259,7 +260,7 @@ def build_view(
     if g.phase == "MOLE":
         ready, total = g.mole_counts()
         me = g.player(login) if role == "player" else None
-        v["mole"] = {
+        mole: dict[str, Any] = {
             "ready": ready,
             "total": total,
             "questions": [
@@ -270,18 +271,19 @@ def build_view(
             "done": None,
         }
         if me is not None and me.team is not None:
-            v["mole"]["suspects"] = [
+            mole["suspects"] = [
                 p.login
                 for p in g.team_players(me.team)
                 if p.login != me.login and g.has_questions(p.login)
             ]
-            v["mole"]["token_left"] = g.token_left(me.login)
+            mole["token_left"] = g.token_left(me.login)
             acc = g.accused_this_round(me.login)
-            v["mole"]["done"] = (
+            mole["done"] = (
                 {"accused": acc.suspect}
                 if acc
                 else ("skipped" if g.skipped_this_round(me.login) else None)
             )
+        v["mole"] = mole
     if g.phase == "REVIEW":
         q = g.review_question()
         if q is not None:
@@ -321,6 +323,9 @@ def build_view(
             "fallback_ready": (
                 settings.events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file(),
+            "state_ready": (
+                settings.events_dir / event_id / "fallback" / f"{event_id}_state.json"
+            ).is_file(),
         }
     if role == "player":
         p = g.player(login)
@@ -340,10 +345,11 @@ def build_view(
                 is_captain=p.is_captain,
                 status=p.status,
             )
-            if p.team is not None and g.phase in ("Q_DISCUSS", "Q_ANSWER") and g.current_question():
+            current = g.current_question()
+            if p.team is not None and g.phase in ("Q_DISCUSS", "Q_ANSWER") and current is not None:
                 # черновик = сохранённый ответ команды: поле показывается только капитану,
                 # но капитаном могут назначить после открытия страницы
-                text = g.answers.get((g.current_question().id, p.team), "")
+                text = g.answers.get((current.id, p.team), "")
                 me["draft"] = text
                 me["submitted"] = bool(text)
         v["me"] = me
