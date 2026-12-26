@@ -419,3 +419,55 @@ def test_state_snapshot_written_after_commands_and_served(world):
     assert client.get("/e/mock/h/wrong/fallback/state.json").status_code == 403
     host = client.get(f"/e/mock/h/{slug}").text
     assert "Файл состояния (JSON)" in host
+
+
+def test_totals_csv_matches_totals_view(world):
+    """totals.csv: UTF-8 с BOM, «;», колонки как в таблице итогов, без лишних данных."""
+    import csv
+    import io
+
+    from app.game import Game
+    from app.render import _totals_view
+
+    client, slug, db = world
+    for i in range(1, 5):
+        client.post("/e/mock/join", data={"login": f"u{i}"}, follow_redirects=False)
+    host_cmd(client, slug, "start_game")
+    host_cmd(client, slug, "start_round")
+    client.post("/e/mock/p/u1/answer", data={"text": "А"})
+    host_cmd(client, slug, "skip_question")
+    host_cmd(client, slug, "next")
+    for _ in range(3):
+        host_cmd(client, slug, "skip_question")
+        host_cmd(client, slug, "next")
+    host_cmd(client, slug, "to_review")
+    host_cmd(client, slug, "mark", team=1, correct="1")
+    host_cmd(client, slug, "mark", team=2, correct="0")
+    row = {k: v for k, v in dict(db.load_game("mock")).items() if k != "event_id"}
+    db.save_game("mock", **{**row, "phase": "TOTALS"})
+    r = client.get(f"/e/mock/h/{slug}/totals.csv")
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv") and "utf-8" in r.headers["content-type"]
+    assert r.headers["content-disposition"].endswith('.csv"')
+    text = r.content.decode("utf-8-sig")
+    rows = list(csv.reader(io.StringIO(text), delimiter=";"))
+    assert rows[0] == ["Игрок", "Команда", "Командные", "Личные", "Обвинения", "Сумма"]
+    g = Game.load(db, config.settings.events_dir, "mock")
+    expected = _totals_view(g)["rows"]
+    assert len(rows) - 1 == len(expected) == 4
+    for got, want in zip(rows[1:], expected, strict=True):
+        assert got == [
+            want["login"],
+            want["team_name"],
+            str(want["team_points"]),
+            str(want["personal"]),
+            str(want["accusation"]),
+            str(want["total"]),
+        ]
+    assert "3600" not in text and "u1-1" not in text  # ни ответов, ни id вопросов
+    assert client.get("/e/mock/h/wrong/totals.csv").status_code == 403
+    assert "Скачать итоги (CSV)" in client.get(f"/e/mock/h/{slug}").text
+    row = {k: v for k, v in dict(db.load_game("mock")).items() if k != "event_id"}
+    db.save_game("mock", **{**row, "phase": "READY"})
+    assert client.get(f"/e/mock/h/{slug}/totals.csv").status_code == 409
+    assert "Скачать итоги (CSV)" not in client.get(f"/e/mock/h/{slug}").text

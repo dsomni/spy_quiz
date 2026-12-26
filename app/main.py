@@ -318,6 +318,40 @@ def create_app() -> FastAPI:
             do_host, event_id, slug, cmd, form, v
         )  # LOCK и БД — вне event loop
 
+    @app.get("/e/{event_id}/h/{slug}/totals.csv")
+    def host_totals_csv(event_id: str, slug: str):
+        """Итоги таблицей: «;», UTF-8 с BOM (Excel открывает кириллицу); только данные таблицы."""
+        import csv
+        import io
+
+        from .render import _totals_view
+
+        with G.LOCK:
+            host_event(event_id, slug)
+            g = load_ticked(event_id)
+            if g.phase != "TOTALS":
+                raise HTTPException(409, "итоги ещё не подведены")
+            rows = _totals_view(g)["rows"]
+        buf = io.StringIO()
+        writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+        writer.writerow(["Игрок", "Команда", "Командные", "Личные", "Обвинения", "Сумма"])
+        for r in rows:
+            writer.writerow(
+                [
+                    r["login"],
+                    r["team_name"],
+                    r["team_points"],
+                    r["personal"],
+                    r["accusation"],
+                    r["total"],
+                ]
+            )
+        return Response(
+            content=b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{event_id}_totals.csv"'},
+        )
+
     @app.get("/e/{event_id}/h/{slug}/fallback/game.html")
     def host_fallback(event_id: str, slug: str):
         host_event(event_id, slug)
