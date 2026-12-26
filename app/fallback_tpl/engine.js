@@ -1,17 +1,29 @@
 /* Состояние, фазы, таймеры, сохранение в localStorage и синхронизация ТВ (BroadcastChannel + storage). */
 (function () {
   'use strict';
-  const PUB = JSON.parse(document.getElementById('pub').textContent);
+  const PUB_TEXT = document.getElementById('pub').textContent;
+  const PUB = JSON.parse(PUB_TEXT);
   const SEC = JSON.parse(new TextDecoder().decode(
     Uint8Array.from(atob(document.getElementById('sec').textContent.trim()), (c) => c.charCodeAt(0))
   ));
-  const KEY = 'spyquiz:' + PUB.event.id;
+  // ключ состояния включает хеш содержимого #pub: другой файл того же мероприятия (другие вопросы
+  // или состав) не подхватит старое состояние; кнопка «Сначала» остаётся для сброса вручную
+  function fnv1a(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, '0');
+  }
+  const KEY = 'spyquiz:' + PUB.event.id + ':' + fnv1a(PUB_TEXT);
   const TV = /[?&]tv(?:&|$|=)/.test(location.search);
   const ALL = [].concat.apply([], PUB.rounds);
   const ANSWER_WINDOW = 10;
   const RECAP_AUTO_MS = 5000;
   const AUTHORS = new Set(Object.values(SEC.authors));
-  const hasQuestions = (login) => AUTHORS.has(login);
+  const normalizeLogin = (login) => String(login ?? '').trim().toLowerCase();
+  const hasQuestions = (login) => AUTHORS.has(normalizeLogin(login));
   const now = () => Date.now();
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const textOf = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -30,7 +42,7 @@
       round: 0,
       pos: 0,
       teams: { 1: PUB.team_names[0], 2: PUB.team_names[1] },
-      players: PUB.roster.map((p) => ({ login: p.login, team: p.team, captain: !!p.captain })),
+      players: PUB.roster.map((p) => ({ login: normalizeLogin(p.login), team: p.team, captain: !!p.captain })),
       deadline: null,
       pausedLeft: null,
       marks: {},
@@ -47,7 +59,11 @@
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const s = JSON.parse(raw);
-        if (s && s.v === 1 && s.phase) return Object.assign(freshState(), s);
+        if (s && s.v === 1 && s.phase) {
+          const merged = Object.assign(freshState(), s);
+          merged.players = (Array.isArray(s.players) ? s.players : []).map((p) => ({ ...p, login: normalizeLogin(p.login) }));
+          return merged;
+        }
       }
     } catch (e) {
       /* повреждённое состояние — начинаем заново */
@@ -200,24 +216,25 @@
     },
     teamName(d) { const name = String(d.name || '').trim(); if (name) state.teams[Number(d.idx)] = name; },
     addPlayer(d) {
-      const login = String(d.login || '').trim();
+      const login = String(d.login || '').trim().toLowerCase();  // авторы в #sec — в нижнем регистре
       if (!login) return;
       if (state.players.some((p) => p.login === login)) return;
       state.players.push({ login, team: null, captain: false });
     },
     removePlayer(d) { state.players.splice(Number(d.i), 1); },
     mark(d) {
+      // кнопка передаёт явное значение (data-correct="1" | "0"); повторное нажатие на активную снимает
       const q = roundQuestions()[state.pos];
       if (!q || state.phase !== 'REVIEW') return;
       const key = q.key + '|' + d.team;
-      const cur = state.marks[key];
-      state.marks[key] = cur === undefined ? true : cur === true ? false : undefined;
-      if (state.marks[key] === undefined) delete state.marks[key];
+      const value = d.correct === '1';
+      if (state.marks[key] === value) delete state.marks[key];
+      else state.marks[key] = value;
     },
     slip(d) {
       const key = d.round + '|' + d.login;
       const cur = state.slips[key] || {};
-      if ('skip' in d) { state.slips[key] = d.skip ? { skip: true } : {}; }
+      if (typeof d.checked === 'boolean') { state.slips[key] = d.checked ? { skip: true } : {}; }
       else {
         const next = Object.assign({}, cur);
         delete next.skip;
@@ -420,13 +437,19 @@
     for (const a of b.attributes) if (a.name.startsWith('data-') && a.name !== 'data-cmd') data[a.name.slice(5)] = a.value;
     cmd(b.getAttribute('data-cmd'), data);
   });
+  // Контракт: data-* атрибуты -> data.<имя>; для <select>/<input> ещё data.value и data[<data-field>] = value;
+  // для чекбокса — data.checked (boolean). Команды читают только именованные поля.
   root.addEventListener('change', (e) => {
     const el = e.target.closest('[data-change]');
     if (!el) return;
     const data = {};
     for (const a of el.attributes) if (a.name.startsWith('data-') && a.name !== 'data-change') data[a.name.slice(5)] = a.value;
-    if (el.type === 'checkbox') data[el.getAttribute('data-change')] = el.checked;
-    else data.value = el.value;
+    if (el.type === 'checkbox') data.checked = el.checked;
+    else {
+      data.value = el.value;
+      const field = el.getAttribute('data-field');
+      if (field) data[field] = el.value;
+    }
     cmd(el.getAttribute('data-change'), data);
   });
   root.addEventListener('submit', (e) => {

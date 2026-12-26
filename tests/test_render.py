@@ -267,3 +267,27 @@ def test_answer_form_present_for_every_player_but_hidden(world):
     captain = render(g, settings, "player", "player.html", login="u1")
     assert 'data-question="1"' in captain and "черновик 1" in captain  # черновик и для data-draft
     assert 'data-draft="черновик 1"' in captain
+
+
+def test_host_review_warns_about_incomplete_marks(world):
+    """Неполные отметки: предупреждение, подсказка «нет ответа», подтверждение на «Дальше»."""
+    db, events, settings = world
+    g = load(world)
+    host_command(db, g, "start_game", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    submit_answer(db, g, "u1", "ответ синих", T0 + 1)  # команда 1 ответила, команда 2 — нет
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, T0)
+        host_command(db, g, "next", {}, T0)
+    host_command(db, g, "to_review", {}, T0)
+    assert g.phase == "REVIEW"
+    html = render(g, settings, "host", "_app_host.html")
+    assert "не засчитываются, пока не отмечены обе команды" in html
+    assert 'hx-confirm="Не отмечены обе команды' in html  # «Дальше» требует подтверждения
+    assert "нет ответа" in html and "Неверно" in html  # команда без ответа — подсказка
+    host_command(db, g, "mark", {"team": 1, "correct": "1"}, T0)
+    html = render(g, settings, "host", "_app_host.html")
+    assert "не засчитываются" in html  # всё ещё одна отметка
+    host_command(db, g, "mark", {"team": 2, "correct": "0"}, T0)
+    html = render(g, settings, "host", "_app_host.html")
+    assert "не засчитываются" not in html and 'hx-confirm="Не отмечены' not in html

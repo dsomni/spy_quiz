@@ -195,6 +195,7 @@ dialog article h2 { margin-top: 0.8em; }
 .host-question .answer { font-size: 1.1rem; }
 .team-mark { background: var(--panel); padding: 10px 14px; border-radius: 10px; margin: 8px 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .team-mark .text { flex: 1 1 200px; overflow-wrap: anywhere; }
+.warn-inline { color: var(--accent); font-weight: 600; margin: 6px 0; }
 .big-num { font-size: 2.6rem; font-weight: 800; margin: 0 0 8px; }
 .host-footer { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .btn { background: var(--panel-2); color: var(--text); padding: 10px 14px; border-radius: 10px; text-decoration: none; min-height: 48px; display: inline-flex; align-items: center; font-weight: 600; }

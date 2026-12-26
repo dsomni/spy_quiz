@@ -498,3 +498,153 @@ def test_mock_full_game_no_console_errors(browser_name, kit, pw):
         assert not errors, errors
     finally:
         b.close()
+
+
+# ---------- 7. пульт через настоящие элементы (select, checkbox, кнопки) ----------
+def _to_teams(page):
+    page.get_by_role("button", name="Начать показ").click()
+    page.get_by_role("button", name="Дальше: правила").click()
+    page.get_by_role("button", name="Дальше: команды").click()
+
+
+def _play_rounds_with_marks(page, data, click):
+    """Оба раунда: пропуски, проверка (команда 1 ✓, команда 2 ✗) — реальными кнопками."""
+    marks = {}
+    click("Начать игру")
+    click("Начать раунд")
+    for rnd in (1, 2):
+        if rnd == 2:
+            click("Следующий раунд")
+            click("Начать раунд")
+        for _ in range(4):
+            click("Пропустить вопрос")
+        click("К проверке")
+        for q in data.rounds[rnd - 1]:
+            click("✓ Верно", nth=0)
+            click("✗ Неверно", nth=1)
+            marks[f"q{q.num}|1"] = True
+            marks[f"q{q.num}|2"] = False
+            click("Дальше")
+    return marks
+
+
+def test_mark_buttons_set_explicit_values(browser, kit, mock):
+    """«✗ Неверно» на неотмеченной команде даёт false, «✓ Верно» — true, повторное снимает."""
+    _, data, _, _, _ = mock
+    _, page, errors = open_page(browser, kit)
+    click = lambda name, nth=0: page.get_by_role("button", name=name).nth(nth).click()  # noqa: E731
+    try:
+        _to_teams(page)
+        click("Начать игру")
+        click("Начать раунд")
+        for _ in range(4):
+            click("Пропустить вопрос")
+        click("К проверке")
+        first = data.rounds[0][0]
+        key = f"q{first.num}"
+        click("✗ Неверно", nth=0)
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|1']") is False
+        click("✓ Верно", nth=0)
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|1']") is True
+        click("✓ Верно", nth=0)
+        assert f"{key}|1" not in page.evaluate("() => Object.keys(SpyQuiz.state.marks)")
+        click("✗ Неверно", nth=0)
+        click("✗ Неверно", nth=0)  # повторное «✗» на активной кнопке снимает отметку
+        assert f"{key}|1" not in page.evaluate("() => Object.keys(SpyQuiz.state.marks)")
+        click("✗ Неверно", nth=1)
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|2']") is False
+        assert not errors, errors
+    finally:
+        page.context.close()
+
+
+def test_host_selects_and_checkboxes_change_state(browser, kit, mock):
+    """Команда через <select>, листки и «Пропуск» через элементы; итоги = compute_scores."""
+    _, data, _, _, _ = mock
+    _, page, errors = open_page(browser, kit, viewport={"width": 1400, "height": 1000})
+    click = lambda name, nth=0: page.get_by_role("button", name=name).nth(nth).click()  # noqa: E731
+    try:
+        _to_teams(page)
+        page.get_by_label("Команда игрока u4").select_option("1")
+        page.get_by_label("Капитан u3").check()
+        players = {p["login"]: p for p in page.evaluate("() => SpyQuiz.state.players")}
+        assert players["u4"]["team"] == 1 and players["u3"]["captain"] is True, players
+        page.get_by_label("Команда игрока u4").select_option("2")  # вернуть как было
+        page.get_by_label("Капитан u3").uncheck()  # капитан u3 снимает u1 — вернём
+        page.get_by_label("Капитан u1").check()
+        marks = _play_rounds_with_marks(page, data, click)
+        click("К листкам")
+        q1 = data.rounds[0][0].num
+        page.get_by_label("Вопрос для u1, раунд 1").select_option(str(q1))
+        page.get_by_label("Подозреваемый для u1, раунд 1").select_option("u3")
+        page.get_by_label("Пропуск u2, раунд 1").check()
+        slips = page.evaluate("() => SpyQuiz.state.slips")
+        assert slips["1|u1"] == {"q": q1, "suspect": "u3"} and slips["1|u2"] == {"skip": True}, (
+            slips
+        )
+        page.get_by_label("Пропуск u2, раунд 1").uncheck()
+        assert "1|u2" not in page.evaluate("() => SpyQuiz.state.slips")
+        assert page.evaluate("() => SpyQuiz.state.slips['1|u1']") == {"q": q1, "suspect": "u3"}
+        click("К разбору")
+        for _ in range(17):
+            click("Дальше")
+        assert page.evaluate("() => SpyQuiz.state.phase") == "TOTALS"
+        state = page.evaluate("() => SpyQuiz.state")
+        assert state["marks"] == marks and state["slips"] == {"1|u1": {"q": q1, "suspect": "u3"}}
+        want, idx = expected_scores(data, state)
+        got = page.evaluate("() => SpyQuiz.view.totals")
+        assert {r["login"]: r["total"] for r in got["rows"]} == {
+            k: want.total[i] for k, i in idx.items()
+        }
+        best = max(want.total[j] for j in idx.values())
+        assert sorted(got["winners"]) == sorted(k for k, i in idx.items() if want.total[i] == best)
+        assert not errors, errors
+    finally:
+        page.context.close()
+
+
+def test_state_key_depends_on_pub_content(browser, kit, tmp_path_factory, mock):
+    """Два файла одного мероприятия с разными данными не делят состояние в localStorage."""
+    other = kit_with_roster(tmp_path_factory.mktemp("key2"), mock, DISTINCT_ROSTER)
+    context = browser.new_context()  # общий localStorage для file:// в Chromium
+    a, b = context.new_page(), context.new_page()
+    try:
+        a.goto(kit.as_uri())
+        b.goto(other.as_uri())
+        for pg in (a, b):
+            pg.wait_for_function("() => !!window.SpyQuiz")
+        a.evaluate("() => SpyQuiz.cmd('start')")
+        keys = a.evaluate("() => Object.keys(localStorage)")
+        assert len(keys) == 1 and keys[0].startswith("spyquiz:mock:"), keys
+        assert a.evaluate("() => SpyQuiz.KEY") != b.evaluate("() => SpyQuiz.KEY")
+        b.reload()  # состояние первого файла не должно подтянуться во второй
+        b.wait_for_function("() => !!window.SpyQuiz")
+        assert b.evaluate("() => SpyQuiz.state.phase") == "SETUP"
+        assert a.evaluate("() => SpyQuiz.state.phase") == "TITLE"
+    finally:
+        context.close()
+
+
+def test_added_login_is_normalized_to_lowercase(browser, tmp_path_factory, mock):
+    """«U1» при добавлении становится u1 и считается автором (авторы в #sec в нижнем регистре)."""
+    path = kit_with_roster(tmp_path_factory.mktemp("login"), mock, DISTINCT_ROSTER)
+    _, page, errors = open_page(browser, path)
+    try:
+        page.get_by_role("button", name="Начать показ").click()
+        page.get_by_role("button", name="Дальше: правила").click()
+        page.get_by_role("button", name="Дальше: команды").click()
+        assert page.get_by_text("Нет игроков с вопросами").count() == 1
+        page.get_by_label("Новый игрок").fill(" U1 ")
+        page.get_by_role("button", name="Добавить игрока").click()
+        assert page.evaluate("() => SpyQuiz.state.players.map((p) => p.login)") == [
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "u1",
+        ]
+        page.get_by_label("Команда игрока u1").select_option("1")
+        assert page.get_by_text("Проверки: ОК").count() == 1  # u1 — автор, обвинения возможны
+        assert not errors, errors
+    finally:
+        page.context.close()

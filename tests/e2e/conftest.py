@@ -61,6 +61,8 @@ def server(tmp_path_factory):
         "PUBLIC_URL": f"http://127.0.0.1:{port}",
         "LOG_LEVEL": "DEBUG",
     }
+    ARTIFACTS.mkdir(parents=True, exist_ok=True)
+    log_file = open(ARTIFACTS / "server.log", "a", encoding="utf-8")  # noqa: SIM115 — закрывается в finally
     proc = subprocess.Popen(
         [
             sys.executable,
@@ -74,8 +76,8 @@ def server(tmp_path_factory):
         ],
         cwd=ROOT,
         env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
     )
     base = f"http://127.0.0.1:{port}"
     try:
@@ -106,6 +108,7 @@ def server(tmp_path_factory):
             proc.wait(timeout=10)
         except subprocess.TimeoutExpired:
             proc.kill()
+        log_file.close()
 
 
 @pytest.fixture

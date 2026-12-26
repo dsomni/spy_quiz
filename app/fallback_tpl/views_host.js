@@ -9,7 +9,7 @@
     RECAP: 'Разбор', TOTALS: 'Итоги',
   };
   const PUB = window.SpyQuiz.PUB, SEC = window.SpyQuiz.SEC;
-  const authors = new Set(Object.values(SEC.authors));
+  const authors = new Set(Object.values(SEC.authors).map((a) => String(a).toLowerCase()));
   const ALL = [].concat.apply([], PUB.rounds);
 
   const btn = (label, cmd, extra, cls) => '<button class="' + (cls || '') + '" data-cmd="' + cmd + '"' + (extra || '') + '>' + label + '</button>';
@@ -66,7 +66,7 @@
       state.players.map((p, i) => {
         const sel = (t) => '<option value="' + t + '"' + (p.team === t ? ' selected' : '') + '>' + esc(state.teams[t]) + '</option>';
         return '<tr><td>' + esc(p.login) + (authors.has(p.login) ? '' : ' <span class="tag">без вопросов</span>') + '</td>' +
-          '<td><select data-change="team" data-i="' + i + '" aria-label="Команда игрока ' + esc(p.login) + '"><option value="">—</option>' + sel(1) + sel(2) + '</select></td>' +
+          '<td><select data-change="team" data-field="team" data-i="' + i + '" aria-label="Команда игрока ' + esc(p.login) + '"><option value="">—</option>' + sel(1) + sel(2) + '</select></td>' +
           '<td><input type="checkbox" data-change="captain" data-i="' + i + '"' + (p.captain ? ' checked' : '') + (p.team ? '' : ' disabled') + ' aria-label="Капитан ' + esc(p.login) + '"></td>' +
           '<td>' + btn('Удалить', 'removePlayer', ' data-i="' + i + '"', 'danger small') + '</td></tr>';
       }).join('') + '</table>';
@@ -83,8 +83,8 @@
     html += '<div class="marks">' + [1, 2].map((t) => {
       const m = marks[t];
       return '<div class="team-mark"><b>' + esc(view.teams[t]) + '</b>' +
-        btn('✓ Верно', 'mark', ' data-team="' + t + '"', 'mark-btn' + (m === true ? ' on' : '')) +
-        btn('✗ Неверно', 'mark', ' data-team="' + t + '"', 'mark-btn' + (m === false ? ' on' : '')) +
+        btn('✓ Верно', 'mark', ' data-team="' + t + '" data-correct="1"', 'mark-btn' + (m === true ? ' on' : '')) +
+        btn('✗ Неверно', 'mark', ' data-team="' + t + '" data-correct="0"', 'mark-btn' + (m === false ? ' on' : '')) +
         '<span class="muted">' + (m === undefined ? 'не отмечено' : m ? 'засчитано' : 'не засчитано') + '</span></div>';
     }).join('') + '</div></div>';
     return html;
@@ -106,7 +106,7 @@
         html += '<tr class="' + (invalid ? 'invalid' : '') + '"><td>' + esc(p.login) + '</td><td>' + esc(state.teams[p.team]) + '</td>' +
           '<td>' + opts(qs.map((q) => ({ value: q.num, label: '№' + q.num + '. ' + textOf(q.question_html).slice(0, 40) })), slip.q, 'q') + '</td>' +
           '<td>' + opts(mates.map((m) => ({ value: m.login, label: m.login })), slip.suspect, 'suspect') + '</td>' +
-          '<td><input type="checkbox" data-change="slip" data-round="' + r + '" data-login="' + esc(p.login) + '" data-skip="1"' + (slip.skip ? ' checked' : '') + ' aria-label="Пропуск ' + esc(p.login) + ', раунд ' + r + '"' + (mates.length ? '' : ' disabled') + '></td></tr>';
+          '<td><input type="checkbox" data-change="slip" data-round="' + r + '" data-login="' + esc(p.login) + '" data-field="skip"' + (slip.skip ? ' checked' : '') + ' aria-label="Пропуск ' + esc(p.login) + ', раунд ' + r + '"' + (mates.length ? '' : ' disabled') + '></td></tr>';
       }
       html += '</table>';
     }
