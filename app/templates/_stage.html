@@ -25,10 +25,17 @@
       {% if v.phase == 'Q_WAIT' %}<span class="tag">Ответы приняты</span>{% endif %}
     </div>
     {% include '_timer.html' %}
+    {% if v.phase == 'Q_DISCUSS' or v.role == 'host' %}
+    {# текст и картинка вопроса — только во время обсуждения (ведущему видны всегда) #}
     <div class="qbody">
       <div class="qtext">{{ v.question.html|safe }}</div>
       {% if v.question.image %}<img class="qimg" src="{{ v.question.image }}" alt="">{% endif %}
     </div>
+    {% elif v.phase == 'Q_ANSWER' %}
+    <div class="qbody"><p class="waiting big muted">Капитаны записывают ответ на листок</p></div>
+    {% else %}
+    <div class="qbody"><p class="waiting big muted">Ответы приняты — ждём ведущего</p></div>
+    {% endif %}
   </section>
 {% elif v.phase == 'MOLE' %}
   <section class="stage mole">
@@ -79,8 +86,14 @@
 {% elif v.phase == 'RECAP' %}
   <section class="stage recap">
     <h1 class="huge">Разбор вопросов</h1>
-    {# ТВ показывает только последние шаги: длинный разбор не должен давать скролл #}
-    {% set entries = v.recap.entries[-3:] if v.role == 'tv' else v.recap.entries %}
+    {% if v.recap.summary %}
+    {# последний шаг — сводка обвинений отдельным экраном (без вопроса) #}
+    <h2>Сводка обвинений</h2>
+    <table class="scores"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>
+      {% for r in v.recap.summary %}<tr><td>{{ r.login }}</td><td>{{ r.correct }}</td><td>{{ r.wrong }}</td><td>{{ r.points }}</td></tr>{% endfor %}</table>
+    {% else %}
+    {# один вопрос — один экран: на ТВ нет скролла, на телефоне неудобно #}
+    {% set entries = v.recap.entries[-1:] %}
     {% for it in entries %}
     <article class="recap-item">
       <div class="qhead"><span class="qnum">№{{ it.num }}</span><span class="muted">{{ it.title }}</span></div>
@@ -98,11 +111,6 @@
       {% endif %}
     </article>
     {% else %}<p class="muted">Шаг 1 из {{ v.recap.total }}</p>{% endfor %}
-    {% if v.role == 'tv' and v.recap.entries|length > 3 %}<p class="muted recap-more">…и ещё {{ v.recap.entries|length - 3 }} шаг(ов) раньше</p>{% endif %}
-    {% if v.recap.summary %}
-    <h2>Сводка обвинений</h2>
-    <table class="scores"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>
-      {% for r in v.recap.summary %}<tr><td>{{ r.login }}</td><td>{{ r.correct }}</td><td>{{ r.wrong }}</td><td>{{ r.points }}</td></tr>{% endfor %}</table>
     {% endif %}
   </section>
 {% elif v.phase == 'TOTALS' %}

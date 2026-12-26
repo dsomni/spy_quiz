@@ -341,7 +341,7 @@ def test_full_game_in_browser(world, server):
     host.cmd("Авто (шаг каждые 5 с)")
     expect(world["host_page"].get_by_role("button", name="Авто: выкл")).to_be_visible()
     host.cmd("Авто: выкл")
-    for _ in range(15):  # 16 шагов разбора (2 на вопрос) + переход к итогам
+    for _ in range(16):  # 17 шагов разбора (2 на вопрос + сводка) и переход к итогам
         host.cmd("Дальше")
     wait_phase(tv, "TOTALS")
     shot(tv, "tv-14-totals")
