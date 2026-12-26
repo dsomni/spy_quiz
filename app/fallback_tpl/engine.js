@@ -1,11 +1,22 @@
 /* Состояние, фазы, таймеры, сохранение в localStorage и синхронизация ТВ (BroadcastChannel + storage). */
 (function () {
   'use strict';
-  const PUB = JSON.parse(document.getElementById('pub').textContent);
+  const PUB_TEXT = document.getElementById('pub').textContent;
+  const PUB = JSON.parse(PUB_TEXT);
   const SEC = JSON.parse(new TextDecoder().decode(
     Uint8Array.from(atob(document.getElementById('sec').textContent.trim()), (c) => c.charCodeAt(0))
   ));
-  const KEY = 'spyquiz:' + PUB.event.id;
+  // ключ состояния включает хеш содержимого #pub: другой файл того же мероприятия (другие вопросы
+  // или состав) не подхватит старое состояние; кнопка «Сначала» остаётся для сброса вручную
+  function fnv1a(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, '0');
+  }
+  const KEY = 'spyquiz:' + PUB.event.id + ':' + fnv1a(PUB_TEXT);
   const TV = /[?&]tv(?:&|$|=)/.test(location.search);
   const ALL = [].concat.apply([], PUB.rounds);
   const ANSWER_WINDOW = 10;

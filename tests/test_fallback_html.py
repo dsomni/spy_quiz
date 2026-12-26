@@ -601,3 +601,25 @@ def test_host_selects_and_checkboxes_change_state(browser, kit, mock):
         assert not errors, errors
     finally:
         page.context.close()
+
+
+def test_state_key_depends_on_pub_content(browser, kit, tmp_path_factory, mock):
+    """Два файла одного мероприятия с разными данными не делят состояние в localStorage."""
+    other = kit_with_roster(tmp_path_factory.mktemp("key2"), mock, DISTINCT_ROSTER)
+    context = browser.new_context()  # общий localStorage для file:// в Chromium
+    a, b = context.new_page(), context.new_page()
+    try:
+        a.goto(kit.as_uri())
+        b.goto(other.as_uri())
+        for pg in (a, b):
+            pg.wait_for_function("() => !!window.SpyQuiz")
+        a.evaluate("() => SpyQuiz.cmd('start')")
+        keys = a.evaluate("() => Object.keys(localStorage)")
+        assert len(keys) == 1 and keys[0].startswith("spyquiz:mock:"), keys
+        assert a.evaluate("() => SpyQuiz.KEY") != b.evaluate("() => SpyQuiz.KEY")
+        b.reload()  # состояние первого файла не должно подтянуться во второй
+        b.wait_for_function("() => !!window.SpyQuiz")
+        assert b.evaluate("() => SpyQuiz.state.phase") == "SETUP"
+        assert a.evaluate("() => SpyQuiz.state.phase") == "TITLE"
+    finally:
+        context.close()
