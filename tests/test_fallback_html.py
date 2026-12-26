@@ -299,7 +299,7 @@ def test_public_view_has_no_authors_before_recap(browser, tmp_path_factory, mock
         host.evaluate("(s) => { Object.assign(SpyQuiz.state.slips, s); }", slips)
         cmd("next")
         check("recap0", set())
-        total = 2 * len(data.questions)
+        total = 2 * len(data.questions) + 1  # последний шаг — сводка
         for step in range(1, total + 1):
             cmd("next")
             allowed = {
@@ -360,7 +360,7 @@ def test_offline_full_game_by_buttons(browser, kit):
         click("К листкам")
         page.get_by_label("Пропуск u1, раунд 1").check()
         click("К разбору")
-        for _ in range(17):
+        for _ in range(18):  # 2 шага на вопрос + сводка + переход к итогам
             click("Дальше")
         assert page.evaluate("() => SpyQuiz.state.phase") == "TOTALS"
         assert "Победитель" in page.inner_text(".mini").title()  # h2 на пульте — uppercase
@@ -489,7 +489,7 @@ def test_mock_full_game_no_console_errors(browser_name, kit, pw):
             " s.slips['2|u2'] = {q: 5, suspect: 'u4'}; }"
         )
         cmd("next")
-        for _ in range(17):
+        for _ in range(18):
             cmd("next")
         host.wait_for_timeout(300)
         assert host.evaluate("() => SpyQuiz.state.phase") == "TOTALS"
@@ -586,7 +586,7 @@ def test_host_selects_and_checkboxes_change_state(browser, kit, mock):
         assert "1|u2" not in page.evaluate("() => SpyQuiz.state.slips")
         assert page.evaluate("() => SpyQuiz.state.slips['1|u1']") == {"q": q1, "suspect": "u3"}
         click("К разбору")
-        for _ in range(17):
+        for _ in range(18):  # 2 шага на вопрос + сводка + переход к итогам
             click("Дальше")
         assert page.evaluate("() => SpyQuiz.state.phase") == "TOTALS"
         state = page.evaluate("() => SpyQuiz.state")
@@ -810,6 +810,86 @@ def test_kit_downloads_csv_and_json_totals(browser, kit, mock, tmp_path_factory)
         assert text.startswith("\ufeff")  # Excel откроет кириллицу
         assert '"Игрок";"Команда";"Командные";"Личные";"Обвинения";"Сумма"' in text
         assert '"u1";"Синие";' in text and "Шпион" not in text
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def test_kit_hides_question_during_answer_entry(browser, kit):
+    """На ТВ kit во время записи ответа (10 с) нет текста и картинки вопроса — только таймер."""
+    context = browser.new_context(viewport={"width": 1920, "height": 1080})
+    page = context.new_page()
+    page.clock.install()
+    errors = watch(page)
+    host, tv = page, context.new_page()
+    try:
+        host.goto(kit.as_uri())
+        tv.goto(kit.as_uri() + "?tv")
+        host.wait_for_function("() => !!window.SpyQuiz")
+        for c in ("start", "next", "next", "next", "next"):
+            host.evaluate("(n) => SpyQuiz.cmd(n)", c)
+        tv.wait_for_function("() => document.querySelectorAll('#tv .qtext').length === 1")
+        host.clock.fast_forward(60_000)
+        tv.wait_for_function("() => document.body.classList.contains('phase-q_answer')")
+        assert tv.evaluate("() => document.querySelectorAll('#tv .qtext, #tv .qimg').length") == 0
+        assert (
+            "Запись ответа" in tv.inner_text("#tv") and tv.inner_text("[data-timer-num]").isdigit()
+        )
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def test_kit_recap_summary_is_separate_last_step(browser, kit, mock):
+    """Разбор kit: один вопрос на экран, сводка обвинений — отдельный последний шаг (2N+1)."""
+    _, data, _, _, _ = mock
+    context = browser.new_context(viewport={"width": 1920, "height": 1080})
+    host, tv = context.new_page(), context.new_page()
+    errors = watch(host) + watch(tv)
+    try:
+        host.goto(kit.as_uri())
+        tv.goto(kit.as_uri() + "?tv")
+        host.wait_for_function("() => !!window.SpyQuiz")
+        cmd = lambda name, arg=None: host.evaluate(  # noqa: E731
+            "([n, a]) => SpyQuiz.cmd(n, a)", [name, arg or {}]
+        )
+        for c in ("start", "next", "next", "next", "next"):
+            cmd(c)
+        for rnd in (1, 2):
+            if rnd == 2:
+                cmd("next")
+                cmd("next")
+            for _ in range(4):
+                cmd("skip")
+            cmd("next")
+            for _ in range(4):
+                cmd("mark", {"team": "1"})
+                cmd("mark", {"team": "2"})
+                cmd("next")
+        cmd("next")  # SLIPS
+        host.evaluate("() => { SpyQuiz.state.slips['1|u1'] = {q: 1, suspect: 'u3'}; }")
+        cmd("next")  # RECAP, шаг 0
+        total = 2 * len(data.questions) + 1
+        assert host.evaluate("() => SpyQuiz.view.recap.total") == total == 17
+        for _ in range(1, total):
+            cmd("next")
+            tv.wait_for_function("() => document.querySelectorAll('#tv .recap-item').length === 1")
+            assert "Сводка обвинений" not in tv.inner_text("#tv")
+        assert (
+            tv.evaluate("() => document.querySelectorAll('#tv .recap-item').length") == 1
+        )  # вопрос 8
+        cmd("next")  # шаг 17 — сводка
+        tv.wait_for_function(
+            "() => document.getElementById('tv').textContent.includes('Сводка обвинений')"
+        )
+        assert tv.evaluate("() => document.querySelectorAll('#tv .recap-item').length") == 0
+        assert "Эталон" not in tv.inner_text("#tv") and "u1" in tv.inner_text("#tv")
+        view = host.evaluate("() => SpyQuiz.view.recap")
+        assert (
+            view["step"] == 17 and view["summary"] and all(e["level"] >= 1 for e in view["entries"])
+        )
+        cmd("next")
+        assert host.evaluate("() => SpyQuiz.state.phase") == "TOTALS"
         assert not errors, errors
     finally:
         context.close()

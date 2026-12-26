@@ -130,7 +130,7 @@
     }
   }
   function recapTotal() {
-    return 2 * ALL.length;
+    return 2 * ALL.length + 1;  // последний шаг — сводка обвинений отдельным экраном
   }
   function recapNext() {
     if (state.recap.step < recapTotal()) {

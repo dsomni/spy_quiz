@@ -45,9 +45,13 @@
       case 'Q_DISCUSS':
       case 'Q_ANSWER': {
         const q = v.question || { num: '?', html: '', image: '' };
-        const tag = v.phase === 'Q_ANSWER' ? '<span class="tag">Запись ответа — 10 с</span>' : '';
-        return '<section class="stage question">' + qhead(v, 'Вопрос №' + q.num) + tag + timer(v) +
-          '<div class="qbody"><div class="qtext">' + q.html + '</div>' + (q.image ? '<img class="qimg" src="' + q.image + '" alt="">' : '') + '</div></section>';
+        const answering = v.phase === 'Q_ANSWER';
+        const tag = answering ? '<span class="tag">Запись ответа — 10 с</span>' : '';
+        // текст и картинка вопроса — только во время обсуждения: при записи ответа их нет
+        const body = answering
+          ? '<div class="qbody"><p class="big muted">Капитаны записывают ответ на листок</p></div>'
+          : '<div class="qbody"><div class="qtext">' + q.html + '</div>' + (q.image ? '<img class="qimg" src="' + q.image + '" alt="">' : '') + '</div>';
+        return '<section class="stage question">' + qhead(v, 'Вопрос №' + q.num) + tag + timer(v) + body + '</section>';
       }
       case 'MOLE':
         return '<section class="stage center mole"><h1 class="huge">Выбор крота</h1>' +
@@ -71,7 +75,13 @@
         return '<section class="stage center"><h1 class="huge">Листки крота</h1><p class="big">Ведущий вскрывает листки. Разбор вопросов — сейчас.</p></section>';
       case 'RECAP': {
         const rc = v.recap;
-        const shown = rc.summary ? 1 : RECAP_SHOWN; // на финальном шаге место занимает сводка
+        if (rc.summary) {
+          // последний шаг — сводка обвинений отдельным экраном, без вопроса
+          return '<section class="stage recap"><h1 class="huge recap-title">Сводка обвинений</h1>' +
+            '<table class="scores summary"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>' +
+            rc.summary.map((r) => '<tr><td>' + esc(r.login) + '</td><td>' + r.correct + '</td><td>' + r.wrong + '</td><td>' + r.points + '</td></tr>').join('') + '</table></section>';
+        }
+        const shown = RECAP_SHOWN; // один вопрос — один экран
         const entries = rc.entries.slice(-shown);
         let html = '<section class="stage recap"><h1 class="huge recap-title">Разбор вопросов</h1>';
         if (!entries.length) html += '<p class="muted">Шаг 1 из ' + rc.total + '</p>';
@@ -86,10 +96,6 @@
             html += it.accusations.length ? '<ul class="accusations">' + it.accusations.map((a) => '<li>' + esc(a.accuser) + ' → ' + esc(a.suspect) + ': ' + (a.correct ? 'верно' : 'неверно') + ', обвинителю ' + a.accuserPoints + ', автору ' + a.authorPoints + '</li>').join('') + '</ul>' : '<p class="muted">Обвинений не было</p>';
           }
           html += '</article>';
-        }
-        if (rc.summary) {
-          html += '<h2 class="summary-title">Сводка обвинений</h2><table class="scores summary"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>' +
-            rc.summary.map((r) => '<tr><td>' + esc(r.login) + '</td><td>' + r.correct + '</td><td>' + r.wrong + '</td><td>' + r.points + '</td></tr>').join('') + '</table>';
         }
         return html + '</section>';
       }
