@@ -12,6 +12,7 @@ import base64
 import html
 import json
 import re
+from datetime import datetime
 from pathlib import Path
 
 from .sanitize import sanitize_html
@@ -41,14 +42,20 @@ class Roster:
         teams = db.list_teams(event_id) if db is not None else {}
         return cls(players, teams, list(data.authors))
 
+    @staticmethod
+    def _is_active(p: dict) -> bool:
+        return p.get("status", "active") == "active"
+
     def names(self) -> list[str]:
         return [self.teams.get(1) or "Команда 1", self.teams.get(2) or "Команда 2"]
 
     def rows(self) -> list[dict]:
-        if not self.players:
+        """Активные игроки (pending не попадают: их ещё не подтвердил ведущий)."""
+        players = [p for p in self.players if self._is_active(p)]
+        if not players:
             return [{"login": a, "team": None, "captain": False} for a in self.authors]
         rows = []
-        for p in self.players:
+        for p in players:
             team = p.get("team")
             captain = p.get("is_captain", p.get("captain"))
             rows.append(
@@ -114,6 +121,7 @@ def public_data(event: dict, data: EventData, rules: str, events_dir: Path, rost
         rounds.append([_question(q, image_dir, urls) for q in rnd])
     return {
         "event": {"id": event["id"], "name": event["name"]},
+        "generated_at": datetime.now().strftime("%d.%m.%Y %H:%M"),  # когда собран комплект
         "rules_html": md_to_html(rules),
         "team_names": roster.names(),
         "roster": roster.rows(),

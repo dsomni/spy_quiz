@@ -1,5 +1,6 @@
 """Резервный комплект — один HTML: самодостаточный файл, данные без авторов, интеграция."""
 
+import json
 import re
 import subprocess
 import sys
@@ -237,3 +238,47 @@ def test_kit_images_have_no_exif(tmp_path, mock):
     frames[0].save(gif, save_all=True, append_images=frames[1:], duration=100, comment=b"u1")
     with pytest.raises(PublishError):
         _data_uri(gif)
+
+
+def _pub_of(text: str) -> dict:
+    m = re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S)
+    return json.loads(m.group(1))
+
+
+def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
+    """Скачивание всегда пересобирает комплект: состав и капитаны актуальные, есть generated_at."""
+    settings = Settings(
+        port=8000,
+        host_key="K",
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://t",
+    )
+    monkeypatch.setattr(config, "settings", settings)
+    from app.main import app
+
+    with TestClient(app) as client:
+        client.post("/admin/K/mock", data={"id": "mock"}, follow_redirects=False)
+        db = app.state.db
+        slug = db.get_event("mock")["host_slug"]
+        first = client.get(f"/e/mock/h/{slug}/fallback/game.html").text
+        pub = _pub_of(first)
+        assert {p["login"]: p["team"] for p in pub["roster"]} == {
+            "u1": 1,
+            "u2": 2,
+            "u3": 1,
+            "u4": 2,
+        }
+        assert pub["generated_at"]
+        db.upsert_player("mock", "u3", team=2, is_captain=False, status="active")  # смена команды
+        db.set_team("mock", 1, "Синие")
+        second = client.get(f"/e/mock/h/{slug}/fallback/game.html").text
+        pub2 = _pub_of(second)
+        assert {p["login"]: p["team"] for p in pub2["roster"]}["u3"] == 2
+        assert pub2["team_names"][0] == "Синие" and "Синие" in second
+        # pending-игрок в ростер не попадает
+        db.upsert_player("mock", "u5", team=None, is_captain=False, status="pending")
+        third = client.get("/admin/K/mock/fallback/game.html").text
+        roster = _pub_of(third)["roster"]
+        assert "u5" not in {p["login"] for p in roster} and len(roster) == 4
+        assert "Сгенерирован:" in third

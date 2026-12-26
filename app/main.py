@@ -265,9 +265,8 @@ def create_app() -> FastAPI:
         from .fallback import ensure_fallback
 
         path = settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
-        if not path.is_file():
-            with G.LOCK:
-                ensure_fallback(settings(), event(event_id), db())
+        with G.LOCK:  # всегда пересобираем: состав, капитаны и вопросы — актуальные
+            ensure_fallback(settings(), event(event_id), db(), force=True)
         return FileResponse(path, filename=f"{event_id}_game.html", media_type="text/html")
 
     @app.get("/admin/{key}/{event_id}/fallback/game.html")

@@ -60,7 +60,7 @@
   }
 
   function teams(state) {
-    let html = '<div class="teams-editor"><div class="team-names">' + [1, 2].map((t) =>
+    let html = '<div class="teams-editor"><p class="muted generated">Сгенерирован: ' + esc(PUB.generated_at || "—") + '</p><div class="team-names">' + [1, 2].map((t) =>
       '<form class="cmd" data-form="teamName"><input type="hidden" name="idx" value="' + t + '"><input name="name" value="' + esc(state.teams[t]) + '" aria-label="Название команды ' + t + '"><button>Сохранить</button></form>').join('') + '</div>';
     html += '<table class="roster"><tr><th>Логин</th><th>Команда</th><th>Капитан</th><th></th></tr>' +
       state.players.map((p, i) => {
