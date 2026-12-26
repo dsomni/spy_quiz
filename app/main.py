@@ -49,6 +49,11 @@ def create_app() -> FastAPI:
             )
         app.state.settings = settings
         app.state.db = Database(settings.data_dir / "game.db")
+        # публичные копии картинок (токены вместо имён с логинами авторов)
+        public_dir = settings.data_dir / "public"
+        public_dir.mkdir(parents=True, exist_ok=True)
+        app.router.routes = [r for r in app.router.routes if getattr(r, "name", "") != "public"]
+        app.mount("/public", StaticFiles(directory=str(public_dir)), name="public")
         print(f"Админка: {settings.public_url}/admin/{settings.host_key}", flush=True)
         try:
             yield
@@ -365,27 +370,6 @@ def create_app() -> FastAPI:
     def qr_host(event_id: str):
         ev = event(event_id)
         return qr_svg_response(service.host_url(settings().public_url, event_id, ev["host_slug"]))
-
-    @app.get("/e/{event_id}/img/{num}/{kind}")
-    def image(event_id: str, num: int, kind: str):
-        with G.LOCK:
-            g = G.Game.load(db(), settings().events_dir, event_id)
-            q = g.data.by_num(num)
-            rel = None
-            if q is not None and kind in ("q", "a"):
-                rel = q.question_image if kind == "q" else q.answer_image
-            target = service.asset_path(settings().events_dir, event_id, rel) if rel else None
-            if target is None or not target.is_file():
-                raise HTTPException(404)
-            return FileResponse(target)
-
-    @app.get("/e/{event_id}/assets/{path:path}")
-    def assets(event_id: str, path: str):
-        event(event_id)
-        target = service.asset_path(settings().events_dir, event_id, path)
-        if target is None or not target.is_file():
-            raise HTTPException(404)
-        return FileResponse(target)
 
     return app
 

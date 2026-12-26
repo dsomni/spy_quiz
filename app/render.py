@@ -45,26 +45,19 @@ templates.env.filters["md"] = _md_to_html
 
 
 def image_urls(g: Game) -> dict[str, str]:
-    """Карта «файл из assets/ -> публичный адрес».
+    """Карта «файл из assets/ -> публичный адрес» (data/public/<id>/map.json).
 
-    Имена файлов с логинами авторов наружу не идут.
+    Исходные имена файлов содержат логин автора; наружу уходят только адреса со случайным токеном.
     """
-    out: dict[str, str] = {}
-    for q in g.data.questions:
-        for rel in (q.question_image, q.answer_image):
-            if rel:
-                out[rel] = (
-                    f"/e/{g.event['id']}/img/{q.num}/{'q' if rel == q.question_image else 'a'}"
-                )
-    return out
+    return dict(getattr(g, "public_images", None) or {})
 
 
 def html_with_images(g: Game, html: str, urls: dict[str, str]) -> str:
     import re
 
     def repl(m: re.Match) -> str:
-        rel = m.group(1)
-        return f'src="{urls.get(rel, "/static/none.png")}"'
+        url = urls.get(m.group(1))
+        return f'src="{url}"' if url else ""  # отклонённая картинка не показывается вовсе
 
     return re.sub(r'src="(assets/[^"]+)"', repl, sanitize_html(html))
 
