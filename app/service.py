@@ -1,5 +1,6 @@
 """Мероприятия: создание, чтение questions.json с раундами по seed, сброс, мок, ссылки."""
 
+import io
 import json
 import random
 import re
@@ -87,6 +88,7 @@ def clean_image_bytes(src: Path) -> tuple[bytes, str]:
                 "transparency",
                 "background",
                 "disposal",
+                "disposal_method",
                 "version",
                 "palette",
             }
@@ -106,8 +108,6 @@ def clean_image_bytes(src: Path) -> tuple[bytes, str]:
         ext, options = _RASTER[fmt]
         if fmt == "JPEG" and im.mode not in ("RGB", "L"):
             im = im.convert("RGB")
-        import io
-
         buf = io.BytesIO()
         im.save(buf, fmt, **options)
         return buf.getvalue(), ext
