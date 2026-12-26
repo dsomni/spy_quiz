@@ -623,3 +623,28 @@ def test_state_key_depends_on_pub_content(browser, kit, tmp_path_factory, mock):
         assert a.evaluate("() => SpyQuiz.state.phase") == "TITLE"
     finally:
         context.close()
+
+
+def test_added_login_is_normalized_to_lowercase(browser, tmp_path_factory, mock):
+    """«U1» при добавлении становится u1 и считается автором (авторы в #sec в нижнем регистре)."""
+    path = kit_with_roster(tmp_path_factory.mktemp("login"), mock, DISTINCT_ROSTER)
+    _, page, errors = open_page(browser, path)
+    try:
+        page.get_by_role("button", name="Начать показ").click()
+        page.get_by_role("button", name="Дальше: правила").click()
+        page.get_by_role("button", name="Дальше: команды").click()
+        assert page.get_by_text("Нет игроков с вопросами").count() == 1
+        page.get_by_label("Новый игрок").fill(" U1 ")
+        page.get_by_role("button", name="Добавить игрока").click()
+        assert page.evaluate("() => SpyQuiz.state.players.map((p) => p.login)") == [
+            "p1",
+            "p2",
+            "p3",
+            "p4",
+            "u1",
+        ]
+        page.get_by_label("Команда игрока u1").select_option("1")
+        assert page.get_by_text("Проверки: ОК").count() == 1  # u1 — автор, обвинения возможны
+        assert not errors, errors
+    finally:
+        page.context.close()

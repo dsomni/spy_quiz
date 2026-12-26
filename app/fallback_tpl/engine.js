@@ -22,7 +22,8 @@
   const ANSWER_WINDOW = 10;
   const RECAP_AUTO_MS = 5000;
   const AUTHORS = new Set(Object.values(SEC.authors));
-  const hasQuestions = (login) => AUTHORS.has(login);
+  const normalizeLogin = (login) => String(login ?? '').trim().toLowerCase();
+  const hasQuestions = (login) => AUTHORS.has(normalizeLogin(login));
   const now = () => Date.now();
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const textOf = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -41,7 +42,7 @@
       round: 0,
       pos: 0,
       teams: { 1: PUB.team_names[0], 2: PUB.team_names[1] },
-      players: PUB.roster.map((p) => ({ login: p.login, team: p.team, captain: !!p.captain })),
+      players: PUB.roster.map((p) => ({ login: normalizeLogin(p.login), team: p.team, captain: !!p.captain })),
       deadline: null,
       pausedLeft: null,
       marks: {},
@@ -58,7 +59,11 @@
       const raw = localStorage.getItem(KEY);
       if (raw) {
         const s = JSON.parse(raw);
-        if (s && s.v === 1 && s.phase) return Object.assign(freshState(), s);
+        if (s && s.v === 1 && s.phase) {
+          const merged = Object.assign(freshState(), s);
+          merged.players = (Array.isArray(s.players) ? s.players : []).map((p) => ({ ...p, login: normalizeLogin(p.login) }));
+          return merged;
+        }
       }
     } catch (e) {
       /* повреждённое состояние — начинаем заново */
@@ -211,7 +216,7 @@
     },
     teamName(d) { const name = String(d.name || '').trim(); if (name) state.teams[Number(d.idx)] = name; },
     addPlayer(d) {
-      const login = String(d.login || '').trim();
+      const login = String(d.login || '').trim().toLowerCase();  // авторы в #sec — в нижнем регистре
       if (!login) return;
       if (state.players.some((p) => p.login === login)) return;
       state.players.push({ login, team: null, captain: false });

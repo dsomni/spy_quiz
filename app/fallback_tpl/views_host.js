@@ -9,7 +9,7 @@
     RECAP: 'Разбор', TOTALS: 'Итоги',
   };
   const PUB = window.SpyQuiz.PUB, SEC = window.SpyQuiz.SEC;
-  const authors = new Set(Object.values(SEC.authors));
+  const authors = new Set(Object.values(SEC.authors).map((a) => String(a).toLowerCase()));
   const ALL = [].concat.apply([], PUB.rounds);
 
   const btn = (label, cmd, extra, cls) => '<button class="' + (cls || '') + '" data-cmd="' + cmd + '"' + (extra || '') + '>' + label + '</button>';
