@@ -11,13 +11,12 @@
 import base64
 import html
 import json
-import mimetypes
 import re
 from pathlib import Path
 
-from .render import _md_to_html
 from .sanitize import sanitize_html
-from .service import EventData
+from .service import EventData, clean_image_bytes
+from .textutil import md_to_html
 
 TPL_DIR = Path(__file__).with_name("fallback_tpl")
 SIZE_WARN = 25 * 1024 * 1024  # предупреждаем, если файл больше 25 МБ
@@ -62,9 +61,22 @@ class Roster:
         return rows
 
 
+_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+
+
 def _data_uri(path: Path) -> str:
-    mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-    return f"data:{mime};base64," + base64.b64encode(path.read_bytes()).decode("ascii")
+    """Картинка как data: URI — с той же очисткой метаданных, что у публичных копий (без EXIF)."""
+    data, ext = clean_image_bytes(path)
+    return f"data:{_MIME.get(ext, 'application/octet-stream')};base64," + base64.b64encode(
+        data
+    ).decode("ascii")
 
 
 def _html_with_images(html: str, image_dir: Path, urls: dict[str, str]) -> str:
@@ -102,7 +114,7 @@ def public_data(event: dict, data: EventData, rules: str, events_dir: Path, rost
         rounds.append([_question(q, image_dir, urls) for q in rnd])
     return {
         "event": {"id": event["id"], "name": event["name"]},
-        "rules_html": _md_to_html(rules),
+        "rules_html": md_to_html(rules),
         "team_names": roster.names(),
         "roster": roster.rows(),
         "rounds": rounds,

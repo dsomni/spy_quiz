@@ -57,60 +57,68 @@ _KEEP_INFO = (
 )  # остальное (exif, icc_profile, comment, xmp) в публичную копию не попадает
 
 
-def _publish_copy(src: Path, public_dir: Path, token: str) -> str:
-    """Копирует картинку в public_dir/<token>.<ext>; возвращает имя файла.
+_RASTER = {
+    "JPEG": (".jpg", {"quality": 92, "optimize": True}),
+    "PNG": (".png", {}),
+    "GIF": (".gif", {}),
+    "WEBP": (".webp", {"quality": 90}),
+}
 
-    Растровые файлы перекодируются Pillow без метаданных. Анимированный GIF и SVG копируются
-    как есть, только если в них нет метаданных автора; иначе PublishError.
+
+def clean_image_bytes(src: Path) -> tuple[bytes, str]:
+    """Байты картинки без метаданных автора и её расширение.
+
+    Растровые файлы перекодируются Pillow (EXIF, ICC, комментарии не переносятся).
+    Анимированный GIF и SVG копируются как есть, только если в них нет метаданных автора.
     """
     from PIL import Image
 
-    public_dir.mkdir(parents=True, exist_ok=True)
     suffix = src.suffix.lower()
     if suffix == ".svg":
         text = src.read_text(encoding="utf-8", errors="replace")
         if _SVG_AUTHOR_HINTS.search(text):
             raise PublishError("SVG содержит metadata/title/desc — уберите метаданные автора")
-        name = f"{token}.svg"
-        shutil.copyfile(src, public_dir / name)
-        return name
+        return src.read_bytes(), ".svg"
     with Image.open(src) as im:
         if getattr(im, "n_frames", 1) > 1:
-            suspicious = {
-                k: v
-                for k, v in im.info.items()
-                if k
-                not in (
-                    "duration",
-                    "loop",
-                    "transparency",
-                    "background",
-                    "disposal",
-                    "disposal_method",
-                    "version",
-                    "palette",
-                )
+            boring = {
+                "duration",
+                "loop",
+                "transparency",
+                "background",
+                "disposal",
+                "version",
+                "palette",
             }
+            suspicious = {k: v for k, v in im.info.items() if k not in boring}
             if suspicious:
                 raise PublishError(
                     "анимированный GIF с метаданными — пересохраните без комментариев/EXIF"
                 )
-            name = f"{token}.gif"
-            shutil.copyfile(src, public_dir / name)
-            return name
+            return src.read_bytes(), ".gif"
         fmt = (im.format or "").upper()
-        if fmt not in ("PNG", "JPEG", "GIF", "WEBP"):
+        if fmt not in _RASTER:
             raise PublishError(f"формат {fmt or suffix} не поддерживается")
         im.load()
         keep = {k: im.info[k] for k in _KEEP_INFO if k in im.info}
         im.info.clear()
         im.info.update(keep)
-        ext = {"JPEG": ".jpg", "PNG": ".png", "GIF": ".gif", "WEBP": ".webp"}[fmt]
-        name = f"{token}{ext}"
+        ext, options = _RASTER[fmt]
         if fmt == "JPEG" and im.mode not in ("RGB", "L"):
             im = im.convert("RGB")
-        options = {"JPEG": {"quality": 92, "optimize": True}, "WEBP": {"quality": 90}}.get(fmt, {})
-        im.save(public_dir / name, fmt, **options)
+        import io
+
+        buf = io.BytesIO()
+        im.save(buf, fmt, **options)
+        return buf.getvalue(), ext
+
+
+def _publish_copy(src: Path, public_dir: Path, token: str) -> str:
+    """Копирует картинку в public_dir/<token>.<ext> без метаданных; возвращает имя файла."""
+    public_dir.mkdir(parents=True, exist_ok=True)
+    data, ext = clean_image_bytes(src)
+    name = f"{token}{ext}"
+    (public_dir / name).write_bytes(data)
     return name
 
 

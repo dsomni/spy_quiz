@@ -11,6 +11,7 @@ import segno
 from fastapi import FastAPI, Form, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from . import config, service
 from . import game as G
@@ -291,9 +292,9 @@ def create_app() -> FastAPI:
     @app.post("/e/{event_id}/h/{slug}/cmd/{cmd}")
     async def host_cmd(event_id: str, slug: str, cmd: str, request: Request, v: int = -1):
         form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
-        if cmd == "reset":
-            pass
-        return do_host(event_id, slug, cmd, form, v)
+        return await run_in_threadpool(
+            do_host, event_id, slug, cmd, form, v
+        )  # LOCK и БД — вне event loop
 
     @app.get("/e/{event_id}/h/{slug}/fallback/game.html")
     def host_fallback(event_id: str, slug: str):
@@ -349,11 +350,12 @@ def create_app() -> FastAPI:
     @app.post("/e/{event_id}/p/{login}/answer")
     async def player_answer(event_id: str, login: str, request: Request, v: int = -1):
         form = await request.form()
-        return do_player(event_id, login, "answer", dict(form), v)
+        return await run_in_threadpool(do_player, event_id, login, "answer", dict(form), v)
 
     @app.post("/e/{event_id}/p/{login}/accuse")
     async def player_accuse(event_id: str, login: str, request: Request, v: int = -1):
-        return do_player(event_id, login, "accuse", dict(await request.form()), v)
+        form = await request.form()
+        return await run_in_threadpool(do_player, event_id, login, "accuse", dict(form), v)
 
     @app.post("/e/{event_id}/p/{login}/skip")
     def player_skip(event_id: str, login: str, v: int = -1):
