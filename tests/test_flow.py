@@ -308,3 +308,20 @@ def test_admin_create_event_from_folder(world):
     assert "ny" not in page.split("<table")[1].split("</table>")[0]
     r = client.post("/admin/TESTKEY/create", data={"id": "nope"}, follow_redirects=False)
     assert r.status_code == 303 and "error=" in r.headers["location"]
+
+
+def test_answer_grace_after_deadline_over_http(world):
+    """Запрос автоотправки приходит после дедлайна: в пределах 2 с ответ принят, позже — нет."""
+    client, slug, db = world
+    for i in range(1, 5):
+        client.post("/e/mock/join", data={"login": f"u{i}"}, follow_redirects=False)
+    host_cmd(client, slug, "start_game")
+    host_cmd(client, slug, "start_round")
+    row = {k: v for k, v in dict(db.load_game("mock")).items() if k != "event_id"}
+    db.save_game("mock", **{**row, "phase": "Q_ANSWER", "deadline_ts": time.time() - 1.0})
+    r = client.post("/e/mock/p/u1/answer", data={"text": "перед самой сиреной"})
+    assert r.status_code == 200 and "Сохранено" in r.text, r.text
+    assert phase_of(client) == "Q_ANSWER"  # фаза визуально прежняя, таймер показывает 0
+    db.save_game("mock", **{**row, "phase": "Q_ANSWER", "deadline_ts": time.time() - 2.5})
+    r = client.post("/e/mock/p/u1/answer", data={"text": "поздно"})
+    assert "сейчас нельзя" in r.text and phase_of(client) == "Q_WAIT"

@@ -222,7 +222,9 @@ class Game:
             self.phase = "Q_ANSWER"
             self.deadline_ts = self.deadline_ts + ANSWER_WINDOW
             changed = True
-        if self.phase == "Q_ANSWER" and self.deadline_ts and now >= self.deadline_ts:
+        # окно ответа держится ещё ANSWER_GRACE после дедлайна: автоотправка в браузере срабатывает
+        # на дедлайне, и без запаса запрос приходит уже в Q_WAIT
+        if self.phase == "Q_ANSWER" and self.deadline_ts and now >= self.deadline_ts + ANSWER_GRACE:
             self.phase = "Q_WAIT"
             self.deadline_ts = None
             changed = True

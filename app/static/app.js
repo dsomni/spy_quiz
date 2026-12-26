@@ -107,7 +107,7 @@
       if (num && num.textContent !== String(secs)) num.textContent = secs;
       if (fill) fill.style.width = Math.min(1, left / total) * 100 + '%';
       el.classList.toggle('red', left <= 10);
-      if (!paused && left <= 0 && el.dataset.phase !== 'done') {
+      if (!paused && left <= 0.3 && el.dataset.phase !== 'done') { // чуть до дедлайна, один раз
         el.dataset.phase = 'done';
         autoSubmit();
       }

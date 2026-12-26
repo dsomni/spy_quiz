@@ -101,7 +101,9 @@ def test_round_flow_tick_pause_adjust(world):
     assert not g.tick(T0 + 500 + q.time_sec - 20 - 1)
     assert g.tick(T0 + 500 + q.time_sec - 20) and g.phase == "Q_ANSWER"
     assert g.deadline_ts == T0 + 500 + q.time_sec - 20 + 10
-    assert g.tick(T0 + 500 + q.time_sec - 10) and g.phase == "Q_WAIT" and g.deadline_ts is None
+    assert not g.tick(T0 + 500 + q.time_sec - 10 + 1.9)  # запас 2 с для автоотправки
+    assert g.tick(T0 + 500 + q.time_sec - 10 + 2) and g.phase == "Q_WAIT"
+    assert g.deadline_ts is None
     with pytest.raises(RuleError, match="недопустимо"):
         host_command(db, g, "pause", {}, T0)  # окно ответа закрывается только таймером
     host_command(db, g, "next", {}, T0)
@@ -142,9 +144,11 @@ def test_captain_answer_rules(world):
     with pytest.raises(RuleError, match="истекло"):
         submit_answer(db, g, "u2", "поздно", T0 + 60 + 10 + 3)
     submit_answer(db, g, "u2", "вовремя", T0 + 60 + 10 + 1)  # не позже deadline + 2 с
-    g.tick(T0 + 70)
+    assert not g.tick(T0 + 70) and g.phase == "Q_ANSWER"  # фаза держится ещё запас
+    g.tick(T0 + 72)
+    assert g.phase == "Q_WAIT"
     with pytest.raises(RuleError, match="нельзя"):
-        submit_answer(db, g, "u2", "x", T0 + 71)
+        submit_answer(db, g, "u2", "x", T0 + 73)
 
 
 def test_mole_token_per_round_and_skip(world):
@@ -300,3 +304,18 @@ def test_rules_and_delete(world):
         delete_event(db, events, "mock")
     with pytest.raises(RuleError):
         event_dir(events, "../x")
+
+
+def test_answer_window_has_grace_after_deadline(world):
+    """Автоотправка приходит после дедлайна: запас 2 с, в течение которых фаза ещё Q_ANSWER."""
+    db, events, ev = world
+    g = started(world)
+    g.tick(T0 + 60)
+    deadline = g.deadline_ts
+    assert g.phase == "Q_ANSWER" and deadline == T0 + 70
+    assert not g.tick(deadline + 1.5) and g.phase == "Q_ANSWER"
+    submit_answer(db, g, "u2", "за полторы секунды после дедлайна", deadline + 1.5)
+    assert g.answers[(g.current_question().id, 2)] == "за полторы секунды после дедлайна"
+    assert g.tick(deadline + 2) and g.phase == "Q_WAIT"
+    with pytest.raises(RuleError, match="нельзя"):
+        submit_answer(db, g, "u2", "поздно", deadline + 2.5)
