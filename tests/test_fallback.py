@@ -240,12 +240,12 @@ def test_pptx_mock_slides_and_no_authors(mock):
     assert sorted(set(a for a in question_slides if a != 10.0)) == sorted(
         {q.time_sec for q in data.questions}
     )
-    # GIF-таймеры кэшируются по длительности
-    gifs = sorted(p.name for p in gif_dir.glob("timer_*.gif"))
-    assert "timer_10.gif" in gifs and "timer_30.gif" in gifs and "timer_60.gif" in gifs
+    # GIF-таймеры кэшируются по длительности (timer2_ — крупный шрифт, Pillow >= 10.1)
+    gifs = sorted(p.name for p in gif_dir.glob("timer*.gif"))
+    assert "timer2_10.gif" in gifs and "timer2_30.gif" in gifs and "timer2_60.gif" in gifs
     from PIL import Image
 
-    with Image.open(gif_dir / "timer_10.gif") as im:
+    with Image.open(gif_dir / "timer2_10.gif") as im:
         assert im.n_frames == 11  # 10, 9, …, 0 — один кадр в секунду
 
 

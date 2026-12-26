@@ -257,6 +257,16 @@ def test_full_mock_game_over_http(world):
     assert db.get_event("mock") is None
 
 
+def test_qr_is_standalone_svg_with_xmlns(world):
+    """QR отдаётся как SVG-файл с xmlns — иначе <img src=…svg> его не рисует."""
+    client, slug, db = world
+    for kind in ("join", "host"):
+        r = client.get(f"/e/mock/qr/{kind}.svg")
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("image/svg+xml")
+        assert 'xmlns="http://www.w3.org/2000/svg"' in r.text, kind
+
+
 def test_regenerate_host_slug_invalidates_old_link(world):
     client, slug, db = world
     html = host_cmd(client, slug, "regen_slug")

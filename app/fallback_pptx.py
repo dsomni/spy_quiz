@@ -36,7 +36,9 @@ def _font(size: int):
 def timer_gif(seconds: int, cache_dir: Path) -> Path:
     """Обратный отсчёт цифрами и полосой; красный на последних 10 с; кэш по длительности."""
     cache_dir.mkdir(parents=True, exist_ok=True)
-    path = cache_dir / f"timer2_{seconds}.gif"  # новое имя: старый кэш с мелкими цифрами не используется
+    path = (
+        cache_dir / f"timer2_{seconds}.gif"
+    )  # новое имя: старый кэш с мелкими цифрами не используется
     if path.is_file():
         return path
     w, h = 480, 160
@@ -49,7 +51,9 @@ def timer_gif(seconds: int, cache_dir: Path) -> Path:
         color = (200, 40, 40) if red else (40, 60, 90)
         text = str(left)
         x0, y0, x1, y1 = d.textbbox((0, 0), text, font=font)
-        d.text(((w - (x1 - x0)) // 2 - x0, (100 - (y1 - y0)) // 2 - y0), text, fill=color, font=font)
+        d.text(
+            ((w - (x1 - x0)) // 2 - x0, (100 - (y1 - y0)) // 2 - y0), text, fill=color, font=font
+        )
         d.rectangle((20, 110, w - 20, 140), outline=(200, 200, 200))
         frac = left / max(1, seconds)
         d.rectangle((22, 112, 22 + int((w - 44) * frac), 138), fill=color)
@@ -244,7 +248,11 @@ def _picture(slide, path: Path | None, x, y, max_w, max_h):
     w, h = iw * scale, ih * scale
     _anon(
         slide.shapes.add_picture(
-            str(path), Inches(x + (max_w - w) / 2), Inches(y + (max_h - h) / 2), Inches(w), Inches(h)
+            str(path),
+            Inches(x + (max_w - w) / 2),
+            Inches(y + (max_h - h) / 2),
+            Inches(w),
+            Inches(h),
         )
     )
 
@@ -309,7 +317,10 @@ def build(
             add_html_text(tb.text_frame, q.question_html, size=26)
             _picture(s, _asset(events_dir, eid, q.question_image), 8.3, 0.9, 4.5, 3.4)
             gif = timer_gif(q.time_sec, gif_dir)
-            _anon(s.shapes.add_picture(str(gif), Inches(9.0), Inches(4.5), Inches(3.6), Inches(1.2)), "Таймер")
+            _anon(
+                s.shapes.add_picture(str(gif), Inches(9.0), Inches(4.5), Inches(3.6), Inches(1.2)),
+                "Таймер",
+            )
             _box(
                 s, 0.5, 5.9, 7.6, 0.8, f"Время на обсуждение: {q.time_sec} с", size=22, color=MUTED
             )
@@ -318,7 +329,10 @@ def build(
             _box(s, 0.5, 0.4, 12.3, 1.0, f"Вопрос №{q.num}. Запись ответов", size=32, bold=True)
             _box(s, 0.5, 1.5, 12.3, 0.8, "Капитаны, впишите ответ на листок", size=24, color=MUTED)
             gif = timer_gif(10, gif_dir)
-            _anon(s.shapes.add_picture(str(gif), Inches(4.9), Inches(2.6), Inches(3.6), Inches(1.2)), "Таймер")
+            _anon(
+                s.shapes.add_picture(str(gif), Inches(4.9), Inches(2.6), Inches(3.6), Inches(1.2)),
+                "Таймер",
+            )
             _box(s, 0.5, 4.2, 12.3, 0.8, "10 секунд", size=28, bold=True, align=PP_ALIGN.CENTER)
             _auto_advance(s, 10)
         s = _blank(prs)

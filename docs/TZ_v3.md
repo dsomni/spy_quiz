@@ -42,7 +42,7 @@ if v["deadline_ts"] or v["paused"]:
 2.1. **Нативный таймер** вместо GIF: полоса-прямоугольник (`shape_id` берём из `shape.shape_id`) с анимацией выхода Wipe длительностью `time_sec`, старт автоматический при показе слайда. Структура `p:sld`: `cSld`, `clrMapOvr`, `p:transition`, `p:timing` (порядок обязателен). Скелет — сверить с эталоном, сохранённым в PowerPoint (слайд с одной анимацией Wipe-exit «После предыдущего» → `unzip` → скопировать `p:timing` в `tests/data/timer_reference.xml`):
 
 ```python
-TIMING = '''<p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:tnLst><p:par>
+TIMING = """<p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:tnLst><p:par>
 <p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>
 <p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>
 <p:par><p:cTn id="3" fill="hold"><p:stCondLst><p:cond delay="indefinite"/>
@@ -58,7 +58,7 @@ TIMING = '''<p:timing xmlns:p="http://schemas.openxmlformats.org/presentationml/
 </p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par>
 </p:childTnLst></p:cTn><p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst>
 <p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>
-</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>'''
+</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"""
 ```
 
 Цифры: крупный текст состояния таймера: N+1 текстовых блоков («60»…«0») в одной позиции; каждый блок скрыт на старте и заданы `p:set visibility=visible` в момент `k·1000` мс и `hidden` в `(k+1)·1000` мс (красный цвет на последних 10 с). Если такая схема ненадёжна — оставить статичный «60 с» + полосу. GIF удалить из презентации, модуль `timer_gif` оставить только если есть тесты.

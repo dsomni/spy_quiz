@@ -98,9 +98,7 @@ def build(
     ctrl["B13"] = '=IF(AND(B8>0,B9>0,B10=1,B11=1,B12=0),"OK","ПРОВЕРЬТЕ")'
     ctrl.conditional_formatting.add(
         "B13",
-        CellIsRule(
-            operator="equal", formula=['"OK"'], fill=PatternFill("solid", fgColor="C6EFCE")
-        ),
+        CellIsRule(operator="equal", formula=['"OK"'], fill=PatternFill("solid", fgColor="C6EFCE")),
     )
     ctrl.conditional_formatting.add(
         "B13",
