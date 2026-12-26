@@ -556,3 +556,48 @@ def test_mark_buttons_set_explicit_values(browser, kit, mock):
         assert not errors, errors
     finally:
         page.context.close()
+
+
+def test_host_selects_and_checkboxes_change_state(browser, kit, mock):
+    """Команда через <select>, листки и «Пропуск» через элементы; итоги = compute_scores."""
+    _, data, _, _, _ = mock
+    _, page, errors = open_page(browser, kit, viewport={"width": 1400, "height": 1000})
+    click = lambda name, nth=0: page.get_by_role("button", name=name).nth(nth).click()  # noqa: E731
+    try:
+        _to_teams(page)
+        page.get_by_label("Команда игрока u4").select_option("1")
+        page.get_by_label("Капитан u3").check()
+        players = {p["login"]: p for p in page.evaluate("() => SpyQuiz.state.players")}
+        assert players["u4"]["team"] == 1 and players["u3"]["captain"] is True, players
+        page.get_by_label("Команда игрока u4").select_option("2")  # вернуть как было
+        page.get_by_label("Капитан u3").uncheck()  # капитан u3 снимает u1 — вернём
+        page.get_by_label("Капитан u1").check()
+        marks = _play_rounds_with_marks(page, data, click)
+        click("К листкам")
+        q1 = data.rounds[0][0].num
+        page.get_by_label("Вопрос для u1, раунд 1").select_option(str(q1))
+        page.get_by_label("Подозреваемый для u1, раунд 1").select_option("u3")
+        page.get_by_label("Пропуск u2, раунд 1").check()
+        slips = page.evaluate("() => SpyQuiz.state.slips")
+        assert slips["1|u1"] == {"q": q1, "suspect": "u3"} and slips["1|u2"] == {"skip": True}, (
+            slips
+        )
+        page.get_by_label("Пропуск u2, раунд 1").uncheck()
+        assert "1|u2" not in page.evaluate("() => SpyQuiz.state.slips")
+        assert page.evaluate("() => SpyQuiz.state.slips['1|u1']") == {"q": q1, "suspect": "u3"}
+        click("К разбору")
+        for _ in range(17):
+            click("Дальше")
+        assert page.evaluate("() => SpyQuiz.state.phase") == "TOTALS"
+        state = page.evaluate("() => SpyQuiz.state")
+        assert state["marks"] == marks and state["slips"] == {"1|u1": {"q": q1, "suspect": "u3"}}
+        want, idx = expected_scores(data, state)
+        got = page.evaluate("() => SpyQuiz.view.totals")
+        assert {r["login"]: r["total"] for r in got["rows"]} == {
+            k: want.total[i] for k, i in idx.items()
+        }
+        best = max(want.total[j] for j in idx.values())
+        assert sorted(got["winners"]) == sorted(k for k, i in idx.items() if want.total[i] == best)
+        assert not errors, errors
+    finally:
+        page.context.close()

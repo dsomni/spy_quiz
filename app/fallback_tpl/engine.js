@@ -218,7 +218,7 @@
     slip(d) {
       const key = d.round + '|' + d.login;
       const cur = state.slips[key] || {};
-      if ('skip' in d) { state.slips[key] = d.skip ? { skip: true } : {}; }
+      if (typeof d.checked === 'boolean') { state.slips[key] = d.checked ? { skip: true } : {}; }
       else {
         const next = Object.assign({}, cur);
         delete next.skip;
@@ -421,13 +421,19 @@
     for (const a of b.attributes) if (a.name.startsWith('data-') && a.name !== 'data-cmd') data[a.name.slice(5)] = a.value;
     cmd(b.getAttribute('data-cmd'), data);
   });
+  // Контракт: data-* атрибуты -> data.<имя>; для <select>/<input> ещё data.value и data[<data-field>] = value;
+  // для чекбокса — data.checked (boolean). Команды читают только именованные поля.
   root.addEventListener('change', (e) => {
     const el = e.target.closest('[data-change]');
     if (!el) return;
     const data = {};
     for (const a of el.attributes) if (a.name.startsWith('data-') && a.name !== 'data-change') data[a.name.slice(5)] = a.value;
-    if (el.type === 'checkbox') data[el.getAttribute('data-change')] = el.checked;
-    else data.value = el.value;
+    if (el.type === 'checkbox') data.checked = el.checked;
+    else {
+      data.value = el.value;
+      const field = el.getAttribute('data-field');
+      if (field) data[field] = el.value;
+    }
     cmd(el.getAttribute('data-change'), data);
   });
   root.addEventListener('submit', (e) => {
