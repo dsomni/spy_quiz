@@ -451,3 +451,42 @@ def test_host_selects_follow_server_and_typed_text_survives(server, browser_type
         assert not errors, errors
     finally:
         host_ctx.close()
+
+
+WAKE_STUB = """
+(() => {
+  window.__wake = [];
+  Object.defineProperty(navigator, 'wakeLock', {
+    configurable: true,
+    value: {
+      request: async (kind) => {
+        window.__wake.push(kind + '@' + document.visibilityState);
+        return { release() {} };
+      },
+    },
+  });
+})();
+"""
+
+
+def test_wake_lock_requested_on_tv_and_player(server, browser_type):
+    """Экран не гаснет: Wake Lock запрашивается при загрузке и при возвращении вкладки."""
+    world_reset(server)
+    ctx = browser_type.new_context(**TV)
+    ctx.add_init_script(WAKE_STUB)
+    tv = ctx.new_page()
+    tv.goto(f"{server['base']}/e/mock/tv")
+    tv.wait_for_function("() => window.__wake && window.__wake.length >= 1")
+    assert tv.evaluate("() => window.__wake[0]") == "screen@visible"
+    for state in ("hidden", "visible"):
+        tv.evaluate(
+            "([s]) => { Object.defineProperty(document, 'visibilityState', { configurable: true,"
+            " value: s }); document.dispatchEvent(new Event('visibilitychange')); }",
+            [state],
+        )
+    tv.wait_for_function("() => window.__wake.length >= 2")
+    assert tv.evaluate("() => window.__wake[1]") == "screen@visible"
+    phone = ctx.new_page()
+    phone.goto(f"{server['base']}/e/mock/p/u1")
+    phone.wait_for_function("() => window.__wake && window.__wake.length >= 1")
+    ctx.close()

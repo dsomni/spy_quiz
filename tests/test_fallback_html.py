@@ -674,3 +674,25 @@ def test_kit_warns_about_authors_not_in_game(browser, kit, tmp_path_factory, moc
         assert page2.get_by_text("Проверки: ОК").count() == 1
     finally:
         page2.context.close()
+
+
+def test_kit_requests_wake_lock_for_tv_and_host(browser, kit):
+    """Wake Lock в kit: запрос при загрузке и при возврате вкладки; без API — работает."""
+    context = browser.new_context(viewport={"width": 1280, "height": 800})
+    context.add_init_script(
+        "window.__wake = []; Object.defineProperty(navigator, 'wakeLock', { configurable: true,"
+        " value: { request: async (k) => { window.__wake.push(k); return { release() {} }; } } });"
+    )
+    host, tv = context.new_page(), context.new_page()
+    errors = watch(host) + watch(tv)
+    try:
+        host.goto(kit.as_uri())
+        tv.goto(kit.as_uri() + "?tv")
+        for pg in (host, tv):
+            pg.wait_for_function("() => window.__wake.length >= 1")
+            assert pg.evaluate("() => window.__wake[0]") == "screen"
+            pg.evaluate("() => document.dispatchEvent(new Event('visibilitychange'))")
+            pg.wait_for_function("() => window.__wake.length >= 2")
+        assert not errors, errors
+    finally:
+        context.close()

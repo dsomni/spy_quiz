@@ -160,6 +160,21 @@
     visualViewport.addEventListener('scroll', keyboardOffset);
   }
 
+  // Screen Wake Lock: экран ТВ/телефона не гаснет, пока открыта страница. Отсутствие API и ошибки
+  // (например, разряженная батарея) молча игнорируем; после возврата вкладки запрос повторяем.
+  async function requestWakeLock() {
+    try {
+      if (!('wakeLock' in navigator)) return;
+      await navigator.wakeLock.request('screen');
+    } catch (e) {
+      /* не критично */
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') requestWakeLock();
+  });
+  requestWakeLock();
+
   window.addEventListener('DOMContentLoaded', () => {
     readOffset();
     tick();

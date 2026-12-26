@@ -492,9 +492,23 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
+  // Screen Wake Lock для пульта и ТВ-окна: экран не гаснет во время игры; отсутствие API и ошибки
+  // молча игнорируем, после возврата вкладки запрос повторяем
+  async function requestWakeLock() {
+    try {
+      if (!('wakeLock' in navigator)) return;
+      await navigator.wakeLock.request('screen');
+    } catch (e) {
+      /* не критично */
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') requestWakeLock();
+  });
   function init() {
     render();
     tick();
     setInterval(tick, 200);
+    requestWakeLock();
   }
 })();
