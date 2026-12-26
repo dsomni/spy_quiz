@@ -36,3 +36,22 @@ def test_generated_host_key_is_persisted(tmp_path):
     assert key and s.resolve_host_key() == key and (tmp_path / "host_key").is_file()
     fixed = Settings(port=1, host_key="k", data_dir=tmp_path, events_dir=tmp_path, public_url="u")
     assert fixed.resolve_host_key() == "k"
+
+
+def test_dotenv_file_is_loaded_and_real_env_wins(tmp_path, monkeypatch):
+    """Переменные берутся из .env; уже заданные в окружении не перезаписываются."""
+    for key in ("PORT", "PUBLIC_URL", "DATA_DIR", "HOST_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("PORT", "7000")  # окружение важнее файла
+    monkeypatch.setenv("EVENTS_DIR", str(tmp_path / "ev"))
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        '# комментарий\nPORT=9001\nPUBLIC_URL="http://from-dotenv:9001"\nDATA_DIR=./tmpdata\n',
+        encoding="utf-8",
+    )
+    assert config.load_env(env_file) is True
+    s = Settings.from_env()
+    assert s.port == 7000  # из окружения
+    assert s.public_url == "http://from-dotenv:9001"
+    assert str(s.data_dir) == "tmpdata"
+    assert config.load_env(tmp_path / "missing.env") is False

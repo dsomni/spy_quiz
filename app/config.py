@@ -1,4 +1,4 @@
-"""Конфигурация из переменных окружения (раздел 3.2 ТЗ)."""
+"""Конфигурация из переменных окружения (раздел 3.2 ТЗ) и файла .env в корне репозитория."""
 
 import logging
 import os
@@ -8,7 +8,20 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
 log = logging.getLogger("spy_quiz")
+
+
+def load_env(path: Path | None = None) -> bool:
+    """Переменные из .env в корне репозитория (файл в .gitignore, образец — .env.example).
+
+    Реальное окружение важнее файла (override=False): Docker и CI задают переменные поверх.
+    """
+    return load_dotenv(path or ROOT / ".env", override=False)
+
+
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
@@ -91,6 +104,7 @@ class Settings:
         return f"{self.public_url}/e/{event_id}/join"
 
 
+load_env()
 settings = Settings.from_env()
 
 
