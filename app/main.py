@@ -1,5 +1,6 @@
 """FastAPI-приложение: пути-роли, опрос HTML-фрагментов, POST-команды, QR, статика (дизайн v2.1)."""
 
+import io
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,6 +17,19 @@ from .render import build_view, render_fragment, templates
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 STATIC_DIR = Path(__file__).resolve().with_name("static")
+
+
+def qr_svg_response(url: str) -> Response:
+    """QR как самостоятельный SVG-файл (с xmlns), чтобы он рисовался в <img src=...>."""
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(
+        buf, kind="svg", scale=10, border=2, dark="#121826", light="#ffffff"
+    )
+    return Response(
+        content=buf.getvalue(),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 
 def create_app() -> FastAPI:
@@ -315,16 +329,12 @@ def create_app() -> FastAPI:
     @app.get("/e/{event_id}/qr/join.svg")
     def qr_join(event_id: str):
         event(event_id)
-        url = settings().join_url(event_id)
-        svg = segno.make(url, error="m").svg_inline(border=2, dark="#121826")  # type: ignore[call-arg]
-        return Response(content=svg[svg.index("<svg") :], media_type="image/svg+xml")
+        return qr_svg_response(settings().join_url(event_id))
 
     @app.get("/e/{event_id}/qr/host.svg")
     def qr_host(event_id: str):
         ev = event(event_id)
-        url = service.host_url(settings().public_url, event_id, ev["host_slug"])
-        svg = segno.make(url, error="m").svg_inline(border=2, dark="#121826")  # type: ignore[call-arg]
-        return Response(content=svg[svg.index("<svg") :], media_type="image/svg+xml")
+        return qr_svg_response(service.host_url(settings().public_url, event_id, ev["host_slug"]))
 
     @app.get("/e/{event_id}/img/{num}/{kind}")
     def image(event_id: str, num: int, kind: str):

@@ -23,7 +23,6 @@
       const total = parseFloat(el.dataset.total || '10');
       const paused = el.dataset.paused === '1';
       let left = paused ? parseFloat(el.dataset.left || '0') : deadline - now;
-      if (paused && left) { left -= 0; }
       left = Math.max(0, left);
       const secs = Math.ceil(left);
       el.querySelector('.timer-num').textContent = secs;
@@ -52,6 +51,7 @@
   document.body.addEventListener('htmx:afterSwap', function (e) {
     if (e.target && e.target.id === 'app') {
       readOffset();
+      tick(); // сразу, до отрисовки: иначе на кадр виден «--» и таймер «мигает»
       const st = document.getElementById('answer-status');
       if (st) st.textContent = '';
     }
