@@ -1,6 +1,8 @@
 """FastAPI-приложение: пути-роли, опрос HTML-фрагментов, POST-команды, QR, статика (дизайн v2.1)."""
 
 import io
+import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,8 +17,8 @@ from .config import get_settings
 from .db import Database
 from .render import build_view, render_fragment, templates
 
-STATIC_DIR = Path(__file__).resolve().parent.parent / "app" / "static"
 STATIC_DIR = Path(__file__).resolve().with_name("static")
+log = logging.getLogger("spy_quiz")  # /frag: phase+version; LOG_LEVEL=DEBUG — каждый опрос
 
 
 def qr_svg_response(url: str) -> Response:
@@ -28,7 +30,7 @@ def qr_svg_response(url: str) -> Response:
     return Response(
         content=buf.getvalue(),
         media_type="image/svg+xml",
-        headers={"Cache-Control": "no-cache"},
+        headers={"Cache-Control": "public, max-age=300"},
     )
 
 
@@ -40,6 +42,11 @@ def create_app() -> FastAPI:
             from dataclasses import replace
 
             settings = replace(settings, host_key=settings.resolve_host_key())
+        if not logging.getLogger().handlers:  # uvicorn не настраивает корневой логгер
+            logging.basicConfig(
+                level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+                format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+            )
         app.state.settings = settings
         app.state.db = Database(settings.data_dir / "game.db")
         print(f"Админка: {settings.public_url}/admin/{settings.host_key}", flush=True)
@@ -75,8 +82,21 @@ def create_app() -> FastAPI:
         return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
     def fragment(v: dict, template: str, version: int | None) -> Response:
-        """304, если версия не изменилась, иначе HTML-фрагмент."""
-        if version is not None and version == v["version"]:
+        """304, если версия не изменилась, иначе HTML-фрагмент.
+
+        Каждый опрос логируется с phase+version (DEBUG): версия должна расти только на реальных
+        изменениях, иначе клиенты перерисовываются впустую.
+        """
+        same = version is not None and version == v["version"]
+        log.debug(
+            "frag %s phase=%s version=%s client_v=%s -> %s",
+            template,
+            v["phase"],
+            v["version"],
+            version,
+            "304" if same else "200",
+        )
+        if same:
             return Response(status_code=304)
         return HTMLResponse(render_fragment(template, v), headers={"Cache-Control": "no-store"})
 
@@ -85,6 +105,14 @@ def create_app() -> FastAPI:
         g = G.Game.load(db(), settings().events_dir, event_id)
         if g.tick():
             g.save(db(), bump=False)  # tick уже увеличил версию
+            log.info(
+                "tick %s: phase=%s round=%s pos=%s version=%s",
+                event_id,
+                g.phase,
+                g.round,
+                g.pos,
+                g.version,
+            )
         return g
 
     def do_host(event_id: str, slug: str, cmd: str, args: dict, v_param: int | None) -> Response:
@@ -117,10 +145,12 @@ def create_app() -> FastAPI:
                     G.skip(db(), g, login)
             except (service.RuleError, ValueError) as e:
                 error = str(e)
+            if action == "answer":
+                # ответ капитана не меняет версию: только статус, без перерисовки приложения
+                html = render_fragment("_answer_status.html", {"error": error})
+                return HTMLResponse(html, headers={"Cache-Control": "no-store"})
             v = build_view(g, "player", settings(), login=login, error=error)
-            return fragment(
-                v, "_app_player.html", v_param if (error is None and action != "answer") else None
-            )
+            return fragment(v, "_app_player.html", v_param if error is None else None)
 
     # ---------- админка ----------
     @app.get("/admin/{key}", response_class=HTMLResponse)

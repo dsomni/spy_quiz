@@ -101,10 +101,11 @@ def check(html, g, phase, role):
         q = g.review_question()
         assert q.answer_html in html or "Эталон" in html, (phase, role)
     elif phase == "RECAP":
-        revealed = {q.id for i, q in enumerate(g.data.questions) if g.step - 2 * i >= 1}
+        revealed = [q for i, q in enumerate(g.data.questions) if g.step - 2 * i >= 1]
+        shown = revealed[-3:] if role == "tv" else revealed  # ТВ показывает последние шаги
         for q in g.data.questions:
             marker = re.sub(r"<[^>]+>", "", q.answer_html).strip()
-            assert (marker in html) == (q.id in revealed), (phase, role, q.id)
+            assert (marker in html) == (q in shown), (phase, role, q.id)
     else:
         for q in g.data.questions:
             marker = re.sub(r"<[^>]+>", "", q.answer_html).strip()

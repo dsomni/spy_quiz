@@ -1,19 +1,83 @@
-/* Таймер по data-deadline со смещением часов сервера; автоотправка ответа капитана; поле не перерисовывается. */
+/* ЧГК с кротами: таймер по дедлайну сервера, 304 без перерисовки, morph без потери состояния полей,
+   автоотправка ответа капитана в конце окна. */
 (function () {
-  let offset = 0;
-  let app = null;
+  'use strict';
+
+  const app = () => document.getElementById('app');
+  let offset = 0; // серверное время − локальное, секунды
+  let submittedAt = 0;
+
+  if (window.htmx) {
+    htmx.config.defaultSettleDelay = 0; // morph не нуждается в задержке на CSS-переходы
+  }
+
+  // 304 Not Modified: ничего не меняем (иначе htmx подставил бы пустой ответ)
+  document.body.addEventListener('htmx:beforeSwap', function (e) {
+    if (e.detail.xhr && e.detail.xhr.status === 304) {
+      e.detail.shouldSwap = false;
+      e.detail.isError = false;
+    }
+  });
+
+  // Morph: поля ввода внутри #app не трогаем — выбор в <select> и набранный текст переживают опрос.
+  if (window.Idiomorph && Idiomorph.morph) {
+    const origMorph = Idiomorph.morph;
+    const noop = function () {};
+    Idiomorph.morph = function (target, content, config) {
+      // idiomorph не ищет пару за предком активного элемента: после клика по кнопке внутри
+      // удаляемого блока (например «Отклонить») формы сдвигались. Фокус с кнопки снимаем.
+      const active = document.activeElement;
+      if (active && active.tagName === 'BUTTON' && active.closest && active.closest('#app') === target) {
+        active.blur();
+      }
+      const user = (config && config.callbacks) || {};
+      const userBefore = user.beforeNodeMorphed;
+      const keepControl = function (oldNode) {
+        return !(
+          oldNode instanceof Element &&
+          oldNode.closest('#app') &&
+          oldNode.matches('select, textarea, input:not([type="hidden"])')
+        );
+      };
+      const callbacks = Object.assign(
+        {
+          beforeNodeAdded: noop,
+          afterNodeAdded: noop,
+          afterNodeMorphed: noop,
+          beforeNodeRemoved: noop,
+          afterNodeRemoved: noop,
+          beforeAttributeUpdated: noop,
+        },
+        user,
+        {
+          beforeNodeMorphed: function (oldNode, newNode) {
+            if (userBefore && userBefore(oldNode, newNode) === false) return false;
+            return keepControl(oldNode);
+          },
+        }
+      );
+      return origMorph(
+        target,
+        content,
+        Object.assign({}, config, { ignoreActiveValue: true, callbacks })
+      );
+    };
+  }
 
   function readOffset() {
-    app = document.getElementById('app');
-    if (app && app.dataset.serverTime) offset = parseFloat(app.dataset.serverTime) - Date.now() / 1000;
+    const a = app();
+    if (a && a.dataset.serverTime) {
+      offset = parseFloat(a.dataset.serverTime) - Date.now() / 1000;
+    }
     syncAnswerForm();
   }
 
   function syncAnswerForm() {
     const form = document.getElementById('answer-form');
-    if (!form || !app) return;
-    const phase = app.dataset.phase;
-    form.hidden = !(app.dataset.captain === '1' && (phase === 'Q_DISCUSS' || phase === 'Q_ANSWER'));
+    const a = app();
+    if (!form || !a) return;
+    const phase = a.dataset.phase;
+    form.hidden = !(a.dataset.captain === '1' && (phase === 'Q_DISCUSS' || phase === 'Q_ANSWER'));
   }
 
   function tick() {
@@ -23,10 +87,13 @@
       const total = parseFloat(el.dataset.total || '10');
       const paused = el.dataset.paused === '1';
       let left = paused ? parseFloat(el.dataset.left || '0') : deadline - now;
+      if (Number.isNaN(left)) left = 0;
       left = Math.max(0, left);
       const secs = Math.ceil(left);
-      el.querySelector('.timer-num').textContent = secs;
-      el.querySelector('.timer-fill').style.width = (Math.min(1, left / total) * 100) + '%';
+      const num = el.querySelector('.timer-num');
+      const fill = el.querySelector('.timer-fill');
+      if (num && num.textContent !== String(secs)) num.textContent = secs;
+      if (fill) fill.style.width = Math.min(1, left / total) * 100 + '%';
       el.classList.toggle('red', left <= 10);
       if (!paused && left <= 0 && el.dataset.phase !== 'done') {
         el.dataset.phase = 'done';
@@ -35,32 +102,51 @@
     });
   }
 
-  let submittedAt = 0;
   function autoSubmit() {
     const form = document.getElementById('answer-form');
     if (!form || form.hidden) return;
     const text = form.querySelector('textarea').value.trim();
     if (!text) return;
-    const phase = app && app.dataset.phase;
+    const a = app();
+    const phase = a && a.dataset.phase;
     if (phase !== 'Q_ANSWER' && phase !== 'Q_DISCUSS') return;
     if (Date.now() - submittedAt < 1500) return;
     submittedAt = Date.now();
     form.requestSubmit();
   }
 
-  document.body.addEventListener('htmx:afterSwap', function (e) {
-    if (e.target && e.target.id === 'app') {
-      readOffset();
-      tick(); // сразу, до отрисовки: иначе на кадр виден «--» и таймер «мигает»
-      const st = document.getElementById('answer-status');
-      if (st) st.textContent = '';
-    }
-  });
+  function afterSwap(e) {
+    const t = e.target;
+    if (!t || t.id !== 'app') return;
+    readOffset();
+    tick(); // синхронно, до отрисовки кадра: цифры таймера сразу корректны
+    const st = document.getElementById('answer-status');
+    if (st) st.textContent = '';
+  }
+
+  document.body.addEventListener('htmx:afterSwap', afterSwap);
+  document.body.addEventListener('htmx:load', afterSwap); // morph-расширение шлёт htmx:load, а не afterSwap
   document.body.addEventListener('htmx:afterRequest', function (e) {
-    if (e.detail.elt.id === 'answer-form') {
+    if (e.detail.elt && e.detail.elt.id === 'answer-form') {
       const st = document.getElementById('answer-status');
-      if (st) st.textContent = e.detail.successful ? 'Сохранено' : 'Не отправлено';
+      if (st && !e.detail.successful) st.textContent = 'Не отправлено';
     }
   });
-  window.addEventListener('DOMContentLoaded', () => { readOffset(); tick(); setInterval(tick, 250); });
+
+  // Экранная клавиатура на телефонах: прижимаем форму ответа к видимой нижней границе
+  function keyboardOffset() {
+    const vv = window.visualViewport;
+    const kb = vv ? Math.max(0, window.innerHeight - vv.height - (vv.offsetTop || 0)) : 0;
+    document.documentElement.style.setProperty('--keyboard', kb + 'px');
+  }
+  if (window.visualViewport) {
+    visualViewport.addEventListener('resize', keyboardOffset);
+    visualViewport.addEventListener('scroll', keyboardOffset);
+  }
+
+  window.addEventListener('DOMContentLoaded', () => {
+    readOffset();
+    tick();
+    setInterval(tick, 250);
+  });
 })();
