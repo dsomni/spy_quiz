@@ -9,6 +9,9 @@
 {%- endmacro %}
 {% if v.phase == 'SETUP' %}
   <h1>Лобби</h1>
+  {% if v.host.missing_authors %}
+  <p class="warn-inline" role="status">Авторы не в игре: {% for a in v.host.missing_authors %}<b>{{ a }}</b>{{ ", " if not loop.last }}{% endfor %} — их вопросы играют, но личные очки и обвинения по ним невозможны. Добавьте игрока и распределите его по команде.</p>
+  {% endif %}
   <div class="qr-row">
     {% if v.qr_host_src %}<div><img class="qr-mini qr" id="qr-host" src="{{ v.qr_host_src }}" alt="QR ведущего"><div class="muted url">{{ v.host_url }}</div></div>{% endif %}
     <div><img class="qr-mini qr" id="qr-join" src="{{ v.qr_join_src }}" alt="QR игроков"><div class="muted url">{{ v.join_url }}</div></div>
@@ -25,10 +28,10 @@
   {% endif %}
   <h2>Команды</h2>
   <form class="cmd teams-form" hx-post="{{ v.cmd_url }}/set_team_name" hx-target="#app" hx-swap="morph:outerHTML">
-    <input name="name" aria-label="Название команды 1" value="{{ v.teams[0].name if v.teams else '' }}" placeholder="Команда 1"><input type="hidden" name="team" value="1"><button>Сохранить</button>
+    <input name="name" data-keep aria-label="Название команды 1" value="{{ v.teams[0].name if v.teams else '' }}" placeholder="Команда 1"><input type="hidden" name="team" value="1"><button>Сохранить</button>
   </form>
   <form class="cmd teams-form" hx-post="{{ v.cmd_url }}/set_team_name" hx-target="#app" hx-swap="morph:outerHTML">
-    <input name="name" aria-label="Название команды 2" value="{{ v.teams[1].name if v.teams|length > 1 else '' }}" placeholder="Команда 2"><input type="hidden" name="team" value="2"><button>Сохранить</button>
+    <input name="name" data-keep aria-label="Название команды 2" value="{{ v.teams[1].name if v.teams|length > 1 else '' }}" placeholder="Команда 2"><input type="hidden" name="team" value="2"><button>Сохранить</button>
   </form>
   <table class="roster">
     {% for p in v.players %}
@@ -39,7 +42,7 @@
     {% endfor %}
   </table>
   <div class="row">{{ cmd('Разбросать случайно', 'draw_teams') }}</div>
-  <form class="cmd" hx-post="{{ v.cmd_url }}/add_player" hx-target="#app" hx-swap="morph:outerHTML"><input name="login" aria-label="Логин нового игрока" placeholder="логин нового игрока"><button>Добавить игрока</button></form>
+  <form class="cmd" hx-post="{{ v.cmd_url }}/add_player" hx-target="#app" hx-swap="morph:outerHTML"><input name="login" data-keep aria-label="Логин нового игрока" placeholder="логин нового игрока"><button>Добавить игрока</button></form>
   {{ cmd('Начать игру', 'start_game') }}
 {% elif v.phase == 'READY' %}
   <h1>Раунд {{ v.round }} из {{ v.rounds_total }}</h1>

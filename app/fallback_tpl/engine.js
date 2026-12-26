@@ -161,6 +161,15 @@
     for (const t of [1, 2]) if (!String(s.teams[t] || '').trim()) problems.push('Нет названия у команды ' + t);
     return problems;
   }
+  /* Предупреждения (не блокируют старт): авторы без активного игрока в команде — их вопросы играют,
+     но личные очки и обвинения по ним невозможны */
+  function warnings(s) {
+    const inTeams = new Set(s.players.filter((p) => p.team === 1 || p.team === 2).map((p) => normalizeLogin(p.login)));
+    const missing = [...AUTHORS].filter((a) => !inTeams.has(a)).sort();
+    return missing.length
+      ? ['Авторы не в игре: ' + missing.join(', ') + ' — их вопросы играют, но личные очки и обвинения по ним невозможны']
+      : [];
+  }
   function startGame(force) {
     if (!force && checks(state).length) return;
     state.round = 1;
@@ -382,7 +391,7 @@
       document.getElementById('tv').innerHTML = ViewsTv.render(view);
       document.body.className = 'mode-tv phase-' + state.phase.toLowerCase();
     } else {
-      document.getElementById('host').innerHTML = ViewsHost.render(state, view, checks(state));
+      document.getElementById('host').innerHTML = ViewsHost.render(state, view, checks(state), warnings(state));
       document.body.className = 'mode-host phase-' + state.phase.toLowerCase();
     }
     document.title = PUB.event.name + ' — ' + (TV ? 'ТВ' : 'пульт');
@@ -476,16 +485,30 @@
   }
   if (channel && TV) { try { channel.postMessage({ type: 'hello' }); } catch (e) { /* ignore */ } }
 
-  window.SpyQuiz = { PUB, SEC, KEY, TV, CMDS, cmd, publicView, checks, render, tick, now,
+  window.SpyQuiz = { PUB, SEC, KEY, TV, CMDS, cmd, publicView, checks, warnings, render, tick, now,
     get state() { return state; },
     get view() { return view; },  // последнее публичное представление (на ТВ — полученное от пульта)
     set state(s) { state = s; save(); } };
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
+  // Screen Wake Lock для пульта и ТВ-окна: экран не гаснет во время игры; отсутствие API и ошибки
+  // молча игнорируем, после возврата вкладки запрос повторяем
+  async function requestWakeLock() {
+    try {
+      if (!('wakeLock' in navigator)) return;
+      await navigator.wakeLock.request('screen');
+    } catch (e) {
+      /* не критично */
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') requestWakeLock();
+  });
   function init() {
     render();
     tick();
     setInterval(tick, 200);
+    requestWakeLock();
   }
 })();

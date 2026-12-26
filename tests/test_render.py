@@ -1,6 +1,7 @@
 """Утечки в HTML: в каждой фазе и роли нет автора, эталона, чужих обвинений и QR после скрытия."""
 
 import re
+from dataclasses import replace
 
 import pytest
 
@@ -291,3 +292,34 @@ def test_host_review_warns_about_incomplete_marks(world):
     host_command(db, g, "mark", {"team": 2, "correct": "0"}, T0)
     html = render(g, settings, "host", "_app_host.html")
     assert "не засчитываются" not in html and 'hx-confirm="Не отмечены' not in html
+
+
+def test_join_qr_url_changes_with_public_url(world):
+    """QR игроков кэшируется 300 с: адрес должен меняться вместе с PUBLIC_URL, иначе после
+    перезапуска с другим адресом ТВ показывает старый QR."""
+    db, events, settings = world
+    g = load(world)
+    first = build_view(g, "tv", settings)["qr_join_src"]
+    other = replace(settings, public_url="http://192.168.1.7:8000")
+    second = build_view(g, "tv", other)["qr_join_src"]
+    assert first.startswith("/e/ev/qr/join.svg?s=") and first != second
+    assert build_view(g, "tv", settings)["qr_join_src"] == first  # стабильный для того же адреса
+
+
+def test_host_warns_about_authors_not_in_game(world):
+    """Автор без активного игрока в команде: его вопросы идут, но очки и обвинения невозможны —
+    пульт предупреждает (старт не блокируется)."""
+    db, events, settings = world
+    g = load(world)
+    assert "Авторы не в игре" not in render(g, settings, "host", "_app_host.html")
+    g.player("u3").team = None  # автор без команды
+    html = render(g, settings, "host", "_app_host.html")
+    assert "Авторы не в игре" in html and "<b>u3</b>" in html
+    assert "u1" not in html.split("Авторы не в игре")[1].split("</p>")[0]
+    g.player("u3").team = 1
+    g.player("u2").status = "pending"  # автор ожидает подтверждения
+    html = render(g, settings, "host", "_app_host.html")
+    assert "Авторы не в игре" in html and "<b>u2</b>" in html
+    assert "u3" not in html.split("Авторы не в игре")[1].split("</p>")[0]
+    # игрок без вопросов (u4) в список не попадает
+    assert "<b>u4</b>" not in html

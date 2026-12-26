@@ -32,12 +32,13 @@
       }
       const user = (config && config.callbacks) || {};
       const userBefore = user.beforeNodeMorphed;
+      // Не трогаем только то, что пользователь редактирует прямо сейчас (сфокусированный элемент),
+      // и элементы с data-keep (выбор в <select> формы крота переживает опрос). Остальные поля и
+      // списки обновляются с сервера — иначе после «Разбросать случайно» списки показывают старое.
       const keepControl = function (oldNode) {
-        return !(
-          oldNode instanceof Element &&
-          oldNode.closest('#app') &&
-          oldNode.matches('select, textarea, input:not([type="hidden"])')
-        );
+        if (!(oldNode instanceof Element) || !oldNode.closest('#app')) return true;
+        if (oldNode.hasAttribute('data-keep')) return false;
+        return oldNode !== document.activeElement;
       };
       const callbacks = Object.assign(
         {
@@ -158,6 +159,21 @@
     visualViewport.addEventListener('resize', keyboardOffset);
     visualViewport.addEventListener('scroll', keyboardOffset);
   }
+
+  // Screen Wake Lock: экран ТВ/телефона не гаснет, пока открыта страница. Отсутствие API и ошибки
+  // (например, разряженная батарея) молча игнорируем; после возврата вкладки запрос повторяем.
+  async function requestWakeLock() {
+    try {
+      if (!('wakeLock' in navigator)) return;
+      await navigator.wakeLock.request('screen');
+    } catch (e) {
+      /* не критично */
+    }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') requestWakeLock();
+  });
+  requestWakeLock();
 
   window.addEventListener('DOMContentLoaded', () => {
     readOffset();

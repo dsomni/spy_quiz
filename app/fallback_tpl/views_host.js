@@ -132,13 +132,19 @@
       '<div hidden id="csv-data">' + esc(csv) + '</div><div hidden id="json-data">' + esc(json) + '</div>';
   }
 
-  function render(state, view, problems) {
+  function warnList(warns) {
+    return warns && warns.length
+      ? '<div class="checks warn"><b>Предупреждения:</b><ul>' + warns.map((w) => '<li>' + esc(w) + '</li>').join('') + '</ul></div>'
+      : '';
+  }
+
+  function render(state, view, problems, warns) {
     let html = '<header class="hhead"><div><h1>' + esc(view.eventName) + '</h1><span class="muted">' + (PHASE_LABEL[state.phase] || state.phase) + '</span></div>' +
       '<div class="row">' + btn('Открыть ТВ (T)', 'openTv') + btn('Во весь экран (F)', 'fullscreen') + btn('Сначала', 'reset', '', 'danger') + '</div></header>';
     html += '<div class="host-grid"><section class="panel mini"><h2>Сейчас на ТВ</h2><div class="mini-frame"><div class="mini-inner">' + window.ViewsTv.render(view) + '</div></div></section>';
     html += '<section class="panel"><h2>Управление</h2>' + controls(state, view, problems) +
       '<div class="keys">' + key('Space/→', 'дальше') + key('←', 'назад') + key('P', 'пауза') + key('+/−', '±30 с') + key('T', 'ТВ') + key('F', 'экран') + '</div>' +
-      (state.phase === 'TEAMS' ? checks(problems) : '') + '</section>';
+      (state.phase === 'TEAMS' ? checks(problems) + warnList(warns) : '') + '</section>';
     const d = data(state, view);
     if (d) html += '<section class="panel data"><h2>Данные</h2>' + d + '</section>';
     html += '</div>';

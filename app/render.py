@@ -225,7 +225,9 @@ def build_view(
             if p.team is not None or role == "host"
         ],
         "join_url": settings.join_url(event_id),
-        "qr_join_src": f"/e/{event_id}/qr/join.svg",
+        # ?s= меняется вместе с PUBLIC_URL: QR кэшируется 300 с, и после перезапуска с другим
+        # адресом ТВ не должен показывать старый код
+        "qr_join_src": f"/e/{event_id}/qr/join.svg?s={slug_tag(settings.join_url(event_id))}",
         "qr_host_src": None,
         "host_url": None,
         "error": error,
@@ -307,7 +309,9 @@ def build_view(
     if g.phase == "TOTALS":
         v["totals"] = _totals_view(g)
     if role == "host":
+        in_teams = {p.login for p in g.active_players() if p.team in g.teams}
         v["host"] = {
+            "missing_authors": [a for a in g.data.authors if a not in in_teams],
             "pending": [p.login for p in g.pending_players()],
             "without_team": [p.login for p in g.active_players() if p.team is None],
             "warnings": g.data.warnings,

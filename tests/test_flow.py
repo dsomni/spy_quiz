@@ -179,7 +179,7 @@ def test_full_mock_game_over_http(world):
     assert (
         "<select" in p and "u3" in p and "u2" not in p.split("Кто автор?")[1].split("</select>")[0]
     )
-    q_num = int(re.search(r'name="question" required><option value="(\d+)"', p).group(1))
+    q_num = int(re.search(r'name="question"[^>]*><option value="(\d+)"', p).group(1))
     r = client.post("/e/mock/p/u1/accuse", data={"question": q_num, "suspect": "u2"})
     assert "вашей команды" in r.text
     r = client.post("/e/mock/p/u1/accuse", data={"question": q_num, "suspect": "u3"})

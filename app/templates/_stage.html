@@ -40,8 +40,8 @@
         <p class="ok">{% if v.mole.done == 'skipped' %}Пропуск принят{% else %}Принято{% endif %}</p>
       {% else %}
       <form class="mole-form" data-keep-state hx-post="{{ v.cmd_url }}/accuse" hx-target="#app" hx-swap="morph:outerHTML">
-        <label>Вопрос раунда <select name="question" required>{% for q in v.mole.questions %}<option value="{{ q.num }}">№{{ q.num }}. {{ q.title }}</option>{% endfor %}</select></label>
-        <label>Кто автор? <select name="suspect" required>{% for s in v.mole.suspects %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>
+        <label>Вопрос раунда <select name="question" data-keep required>{% for q in v.mole.questions %}<option value="{{ q.num }}">№{{ q.num }}. {{ q.title }}</option>{% endfor %}</select></label>
+        <label>Кто автор? <select name="suspect" data-keep required>{% for s in v.mole.suspects %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>
         <div class="row">
           <button type="submit" class="primary">Обвинить</button>
           <button type="submit" class="secondary" formaction="{{ v.cmd_url }}/skip" formnovalidate>Пропустить, никого не обвиняю</button>
