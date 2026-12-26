@@ -3,6 +3,7 @@
 import io
 import logging
 import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -11,8 +12,8 @@ from fastapi import FastAPI, Form, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import config, service
 from . import game as G
-from . import service
 from .config import get_settings
 from .db import Database
 from .render import build_view, render_fragment, templates
@@ -54,6 +55,8 @@ def create_app() -> FastAPI:
         public_dir.mkdir(parents=True, exist_ok=True)
         app.router.routes = [r for r in app.router.routes if getattr(r, "name", "") != "public"]
         app.mount("/public", StaticFiles(directory=str(public_dir)), name="public")
+        print(f"Адрес для QR (PUBLIC_URL): {settings.public_url}", flush=True)
+        config.warn_if_loopback(settings.public_url, out=sys.stdout)
         print(f"Админка: {settings.public_url}/admin/{settings.host_key}", flush=True)
         try:
             yield

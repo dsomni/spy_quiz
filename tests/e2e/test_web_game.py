@@ -204,8 +204,9 @@ def test_full_game_in_browser(world, server):
     expect(tv.locator(".lobby-teams")).to_contain_text("Синие", timeout=10000)
     assert tv.evaluate("() => document.getElementById('qr-join') === window.__qrJoin")
     assert tv.evaluate("() => document.getElementById('qr-join').naturalWidth") > 0
-    # две перерисовки (вход u5 и переименование) — узел QR пережил обе
-    assert stats(tv)["loads"] == 2 and stats(tv)["polls200"] == 2, stats(tv)
+    # минимум две перерисовки (вход u5, отклонение, переименование — часть может слиться в один
+    # опрос), и узел QR пережил их все
+    assert stats(tv)["loads"] >= 2 and stats(tv)["polls200"] >= 2, stats(tv)
     # --- перевыпуск QR ведущего: та же <img>, новый src ---
     old_src = tv.evaluate("() => document.getElementById('qr-host').src")
     tv.evaluate("() => { window.__qrHost = document.getElementById('qr-host'); }")
