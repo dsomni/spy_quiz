@@ -1,0 +1,123 @@
+/* Резервный комплект: тёмная тема как в приложении.
+   Экран ТВ свёрстан в контейнерных единицах (cqw/cqh) — та же вёрстка служит миниатюрой на пульте. */
+:root { --bg:#121826; --panel:#1c2536; --panel-2:#243049; --line:#2b3650; --text:#e8ecf4; --muted:#9aa5b8; --accent:#f0b429; --accent-ink:#1a1400; --danger:#ef5a5f; --ok:#3fb950; --bar:#4c8dff; --radius:14px; }
+* { box-sizing:border-box; }
+html, body { margin:0; background:var(--bg); color:var(--text); }
+body { font:18px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif; -webkit-text-size-adjust:100%; }
+img { max-width:100%; }
+h1, h2, h3 { line-height:1.15; margin:0 0 0.4em; }
+button, select, input { font:inherit; }
+button { font-weight:700; background:var(--accent); color:var(--accent-ink); border:0; border-radius:10px; padding:10px 18px; min-height:48px; cursor:pointer; }
+button:hover { filter:brightness(1.08); }
+button.primary { font-size:1.2rem; padding:12px 28px; }
+button.danger { background:var(--danger); color:#fff; }
+button.small { min-height:36px; padding:4px 12px; }
+button.on { outline:3px solid var(--text); }
+button:disabled { opacity:.45; cursor:not-allowed; }
+.center { text-align:center; }
+.muted { color:var(--muted); }
+.big { font-size:1.25rem; }
+.tag { background:var(--panel-2); padding:.15em .7em; border-radius:1em; font-size:.9rem; }
+.qhead { display:flex; gap:12px 16px; align-items:baseline; flex-wrap:wrap; color:var(--muted); }
+.qnum { font-weight:800; color:var(--accent); }
+.qbody { display:grid; grid-template-columns:minmax(0,2fr) minmax(0,1fr); gap:2cqw; align-items:start; }
+.qbody:not(:has(.qimg)) { grid-template-columns:1fr; }
+.qtext { line-height:1.3; overflow-wrap:anywhere; }
+.qtext p { margin:0 0 .5em; } .qtext ul, .qtext ol { margin:0 0 .5em 1.1em; padding:0; }
+.qimg { max-width:100%; max-height:56cqh; border-radius:10px; }
+.timer { text-align:right; }
+.timer-num { font-weight:800; line-height:1; font-variant-numeric:tabular-nums; }
+.timer-bar { background:var(--panel-2); border-radius:1em; overflow:hidden; margin-top:.8cqh; height:1.6cqh; }
+.timer-fill { height:100%; width:100%; background:var(--bar); }
+.timer.red .timer-num { color:var(--danger); } .timer.red .timer-fill { background:var(--danger); }
+.timer-note { min-height:1.2em; color:var(--muted); }
+.stage { display:flex; flex-direction:column; gap:1.6cqh; padding:3cqh 3cqw; }
+.stage > p { margin:0; }
+.teams-grid { display:grid; grid-template-columns:1fr 1fr; gap:2cqw; width:min(100%,1400px); }
+.team-card { background:var(--panel); border-radius:var(--radius); padding:1.4cqh 1.6cqw; text-align:left; }
+.team-card h2 { font-size:2cqw; }
+.team-card ul { margin:0; padding-left:1.2em; font-size:1.6cqw; }
+.answer-box { background:var(--panel); border-radius:var(--radius); padding:1.4cqh 1.6cqw; }
+.answer { font-weight:700; font-size:3.2cqw; } .accepted, .comment { color:var(--muted); margin-top:.5em; font-size:1.4cqw; }
+.teams-answers { display:grid; grid-template-columns:1fr 1fr; gap:1cqw; }
+.team-answer { background:var(--panel); padding:1.2cqh 5cqw 1.2cqh 1.5cqw; border-radius:var(--radius); font-size:2.4cqw; position:relative; min-height:5.6cqh; }
+.mark { position:absolute; top:.8cqh; right:1.4cqw; font-size:3cqw; font-weight:800; } .mark.yes { color:var(--ok); } .mark.no { color:var(--danger); }
+table.scores { border-collapse:collapse; margin:.8cqh auto; font-size:3.4cqw; font-variant-numeric:tabular-nums; }
+table.scores th, table.scores td { padding:.25em .8em; border-bottom:1px solid var(--line); text-align:center; white-space:nowrap; }
+table.scores th:first-child, table.scores td:first-child { text-align:left; }
+table.scores .total td { font-weight:800; border-top:3px solid var(--accent); }
+.winner { color:var(--accent); font-size:3.2cqw; }
+.recap-item { border-top:2px solid var(--line); padding:1cqh 0; }
+.recap-item .answer { font-size:2.6cqw; }
+.result { display:flex; gap:1.5em; color:var(--muted); flex-wrap:wrap; font-size:1.8cqw; } .reveal { font-size:2.6cqw; margin:.4em 0; } .accusations { font-size:2.1cqw; }
+.rules-body { max-width:1400px; margin:0 auto; font-size:2.4cqw; line-height:1.35; } .rules-body h2 { margin-top:.8em; }
+.huge { font-weight:800; margin:.2em 0; font-size:7cqw; }
+.event { font-weight:800; font-size:4.5cqw; }
+.qnum { font-size:2cqw; } .tag { font-size:1.3cqw; }
+
+/* ---------- режим ТВ: контейнер = экран, без скролла в вопросах, счёте и итогах ---------- */
+body.mode-tv #host { display:none; }
+#tv { container-type:size; }
+body.mode-tv #tv { height:100vh; height:100dvh; overflow:hidden; }
+body.mode-tv .stage { height:100%; }
+body.mode-tv .stage.center, body.mode-tv .stage.mole, body.mode-tv .stage.scores, body.mode-tv .stage.totals, body.mode-tv .stage.lobby { justify-content:center; align-items:center; }
+body.mode-tv .stage.rules { overflow-y:auto; justify-content:flex-start; }
+body.mode-tv .qtext { font-size:max(40px,4.3cqw); font-weight:500; line-height:1.25; }
+body.mode-tv .timer-num { font-size:max(96px,9cqw); }
+body.mode-tv .timer-note { font-size:1.6cqw; }
+body.mode-tv .big { max-width:60ch; font-size:2.6cqw; }
+body.mode-tv .stage.totals table.scores { font-size:2.7cqw; }
+body.mode-tv .stage.review, body.mode-tv .stage.question { display:grid; }
+body.mode-tv .stage.question { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto minmax(0,1fr); }
+body.mode-tv .stage.question .qhead { grid-column:1; grid-row:1; align-self:center; }
+body.mode-tv .stage.question .tag { grid-column:1; grid-row:1; align-self:end; }
+body.mode-tv .stage.question .timer { display:contents; }
+body.mode-tv .stage.question .timer-num { grid-column:2; grid-row:1; justify-self:end; }
+body.mode-tv .stage.question .timer-bar { grid-column:1 / -1; grid-row:2; margin-top:1cqh; }
+body.mode-tv .stage.question .timer-note { grid-column:1; grid-row:1; align-self:end; }
+body.mode-tv .stage.question .qbody { grid-column:1 / -1; grid-row:3; align-self:center; }
+body.mode-tv .stage.review { grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto; }
+body.mode-tv .stage.review .qhead { grid-column:1 / -1; }
+body.mode-tv .stage.review .qtext { grid-column:1; font-size:3cqw; align-self:center; }
+body.mode-tv .stage.review .answer-box { grid-column:2; grid-row:2; align-self:center; max-height:100%; overflow:hidden; }
+body.mode-tv .stage.review .teams-answers { grid-column:1 / -1; }
+body.mode-tv .stage.recap { overflow:hidden; }
+
+/* ---------- режим пульта ---------- */
+body.mode-host #tv { display:none; }
+body.mode-host { padding:16px; }
+.hhead { display:flex; justify-content:space-between; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:12px; }
+.hhead h1 { font-size:1.5rem; margin:0; }
+.row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.host-grid { display:grid; grid-template-columns:minmax(360px,1fr) minmax(320px,1fr); gap:16px; align-items:start; }
+.host-grid .data { grid-column:1 / -1; }
+.panel { background:var(--panel); border-radius:var(--radius); padding:14px 16px; }
+.panel h2 { font-size:1.1rem; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-bottom:8px; }
+.mini-frame { position:relative; width:100%; aspect-ratio:16/9; background:var(--bg); border-radius:8px; overflow:hidden; }
+.mini-inner { position:absolute; inset:0; container-type:size; }
+.mini-inner .stage { height:100%; }
+.mini-inner .team-card { padding:1cqh 1.2cqw; } .mini-inner .team-card ul { font-size:1.5cqw; }
+.mini-inner .big { font-size:2.2cqw; } .mini-inner .timer-note { font-size:1.6cqw; }
+.mini-inner .qtext { font-size:4.3cqw; font-weight:500; } .mini-inner .timer-num { font-size:9cqw; }
+.mini-inner .stage.question, .mini-inner .stage.review { display:grid; }
+.mini-inner .stage.rules .rules-body { font-size:2.4cqw; }
+.controls { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+.keys { display:flex; gap:14px; flex-wrap:wrap; color:var(--muted); font-size:.95rem; margin-top:12px; }
+.key { background:var(--panel-2); border-radius:6px; padding:0 .5em; font-weight:700; color:var(--text); }
+.warn-inline { color:var(--accent); font-size:.95rem; }
+.checks { margin-top:12px; padding:8px 12px; border-radius:10px; } .checks.ok { background:#12361d; color:#9fe3ab; } .checks.bad { background:#3b1518; color:#ffb3b6; } .checks ul { margin:4px 0 0; padding-left:1.2em; }
+.team-names { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
+.cmd { display:inline-flex; gap:6px; align-items:center; flex-wrap:wrap; }
+input, select { background:#0e1420; color:var(--text); border:1px solid var(--line); border-radius:10px; padding:8px 10px; min-height:44px; min-width:0; max-width:100%; }
+input[type="checkbox"] { min-height:0; width:22px; height:22px; }
+table.roster, table.slips-table { border-collapse:collapse; width:100%; margin:8px 0; }
+table.roster th, table.roster td, table.slips-table th, table.slips-table td { padding:6px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
+table.slips-table select { width:100%; }
+tr.invalid td { background:#3b1518; }
+.big-num { font-size:2rem; font-weight:800; margin:0 0 8px; }
+.marks .team-mark { display:flex; gap:10px; align-items:center; flex-wrap:wrap; background:var(--bg); padding:8px 12px; border-radius:10px; margin:8px 0; }
+.downloads { display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+.review-data { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:16px; }
+.review-data .answer { font-size:1.4rem; } .review-data .accepted, .review-data .comment { font-size:1rem; }
+@media (max-width: 900px) { .host-grid, .review-data { grid-template-columns:1fr; } }
+@media print { .hhead, .controls, .keys, .mini, .downloads, button { display:none !important; } body.mode-host { background:#fff; color:#000; } .panel { background:none; } }

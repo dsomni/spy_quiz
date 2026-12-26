@@ -14,8 +14,8 @@
         <code class="muted">{{ e.host_url }}</code></td>
     <td class="row">
       <form method="post" action="/admin/{{ v.key }}/{{ e.id }}/reset"><button>Сбросить</button></form>
-      <form method="post" action="/admin/{{ v.key }}/{{ e.id }}/fallback">{% if e.fallback %}<button class="btn">Резервный комплект</button>{% else %}<button>Создать комплект</button>{% endif %}</form>
-      {% if e.fallback %}<a class="btn" href="/admin/{{ v.key }}/{{ e.id }}/fallback/game.pptx">pptx</a> <a class="btn" href="/admin/{{ v.key }}/{{ e.id }}/fallback/scores.xlsx">xlsx</a>{% endif %}
+      <form method="post" action="/admin/{{ v.key }}/{{ e.id }}/fallback">{% if e.fallback %}<button class="btn">Пересоздать комплект</button>{% else %}<button>Создать комплект</button>{% endif %}</form>
+      {% if e.fallback %}<a class="btn" href="/admin/{{ v.key }}/{{ e.id }}/fallback/game.html">Резервный комплект (HTML)</a>{% endif %}
       <form method="post" action="/admin/{{ v.key }}/{{ e.id }}/delete" onsubmit="return confirm('Удалить мероприятие {{ e.id }}?')"><button class="danger">Удалить</button></form>
     </td>
   </tr>

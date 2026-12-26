@@ -1,93 +1,22 @@
-"""Резервный комплект (раздел 10): xlsx после пересчёта LibreOffice равен compute_scores; pptx — 36 слайдов."""  # noqa: E501
+"""Резервный комплект — один HTML: самодостаточный файл, данные без авторов, интеграция."""
 
-import random
-import shutil
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from openpyxl import load_workbook
+from fastapi.testclient import TestClient
 
-from app import scoring
+from app import config
+from app.config import Settings
 from app.db import Database
-from app.fallback_xlsx import build as build_xlsx
+from app.fallback import ensure_fallback, kit_paths
+from app.fallback_html import Roster, build, public_view_of
 from app.service import create_mock_event, event_data, rules_text
 
-pytest.importorskip("openpyxl")
-
-RECALC_PROFILE = """<?xml version='1.0' encoding='UTF-8'?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema">
-<item oor:path="/org.openoffice.Office.Calc/Formula/Load">
-<prop oor:name="OOXMLRecalcMode" oor:op="fuse"><value>0</value></prop></item>
-</oor:items>"""
-
-
-def soffice_available() -> bool:
-    return shutil.which("soffice") is not None
-
-
-def docker_available() -> bool:
-    try:
-        out = subprocess.run(
-            ["docker", "image", "ls", "-q", "lo-calc"], capture_output=True, text=True, timeout=20
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return bool(out.stdout.strip())
-
-
-def _write_profile(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(RECALC_PROFILE, encoding="utf-8")
-
-
-def _recalc_docker(path: Path, out_dir: Path) -> bool:
-    if not docker_available():
-        return False
-    _write_profile(path.parent / "lo" / "user" / "registrymodifications.xcu")
-    cmd = (
-        "soffice --headless -env:UserInstallation=file:///w/lo/user --convert-to xlsx"
-        " --outdir /w/out /w/in.xlsx"
-    )
-    res = subprocess.run(
-        ["docker", "run", "--rm", "-v", f"{path.parent}:/w", "lo-calc", "sh", "-c", cmd],
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    return res.returncode == 0 and (out_dir / "in.xlsx").is_file()
-
-
-def _recalc_local(path: Path, out_dir: Path) -> bool:
-    if not soffice_available():
-        return False
-    profile = path.parent / "lo_local"
-    _write_profile(profile / "registrymodifications.xcu")
-    res = subprocess.run(
-        [
-            "soffice",
-            "--headless",
-            f"-env:UserInstallation=file://{profile}",
-            "--convert-to",
-            "xlsx",
-            "--outdir",
-            str(out_dir),
-            str(path),
-        ],
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    return res.returncode == 0 and (out_dir / "in.xlsx").is_file()
-
-
-def recalc(path: Path) -> Path:
-    """Пересчитывает книгу LibreOffice: образ lo-calc (если есть) или локальный soffice."""
-    out_dir = path.parent / "out"
-    out_dir.mkdir(exist_ok=True)
-    if not (_recalc_docker(path, out_dir) or _recalc_local(path, out_dir)):
-        pytest.skip("LibreOffice Calc недоступен (soffice или образ lo-calc)")
-    return out_dir / "in.xlsx"
+ROOT = Path(__file__).resolve().parents[1]
+ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
 
 
 @pytest.fixture
@@ -95,194 +24,191 @@ def mock(tmp_path):
     db = Database(tmp_path / "g.db")
     ev = create_mock_event(db, tmp_path / "events")
     data = event_data(tmp_path / "events", ev)
-    return ev, data, rules_text(tmp_path / "events", "mock"), tmp_path
+    return ev, data, rules_text(tmp_path / "events", "mock"), tmp_path, db
 
 
-def fill_workbook(path: Path, ev, data, seed: int = 7):
-    """Случайные, но допустимые исходы: команды, капитаны, отметки, обвинения по одному на раунд."""
-    rng = random.Random(seed)
-    wb = load_workbook(path)
-    logins = ["u1", "u2", "u3", "u4"]
-    teams = {"u1": "А", "u3": "А", "u2": "Б", "u4": "Б"}
-    ws = wb["Команды"]
-    for i, login in enumerate(logins, start=3):
-        ws[f"B{i}"] = teams[login]
-        ws[f"C{i}"] = "да" if login in ("u1", "u2") else "нет"
-    marks: dict[tuple[str, int], bool] = {}
-    for r, qs in enumerate(data.rounds, start=1):
-        ws = wb[f"Р{r}"]
-        for i, q in enumerate(qs, start=3):
-            a, b = rng.randint(0, 1), rng.randint(0, 1)
-            ws[f"C{i}"], ws[f"D{i}"] = a, b
-            marks[(q.id, 1)], marks[(q.id, 2)] = bool(a), bool(b)
-    accusations = []  # (round, accuser, question, suspect)
-    ws = wb["Обвинения"]
-    row = 3
-    acc_rows = []
-    for r, qs in enumerate(data.rounds, start=1):
-        for accuser in logins:
-            mates = [x for x in logins if teams[x] == teams[accuser] and x != accuser]
-            suspect = rng.choice(mates)
-            q = rng.choice(qs)
-            accusations.append((r, accuser, q.id, suspect))
-            acc_rows.append((r, accuser, q.num, suspect))
-    bad = 0
-    for r, accuser, num, suspect in acc_rows:
-        if rng.random() < 0.85:
-            ws[f"A{row}"], ws[f"B{row}"], ws[f"C{row}"], ws[f"D{row}"] = r, accuser, num, suspect
-        else:
-            bad += 1  # недопустимая строка: подозреваемый из чужой команды
-            other = rng.choice([x for x in logins if teams[x] != teams[accuser]])
-            ws[f"A{row}"], ws[f"B{row}"], ws[f"C{row}"], ws[f"D{row}"] = r, accuser, num, other
-        row += 1
-    wb["Управление"]["B5"] = 1
-    wb["Разбор"]["B2"] = len(data.questions)
-    wb.save(path)
-    return teams, marks, accusations
-
-
-def expected_scores(data, teams, marks, accusations):
-    idx = {"u1": 1, "u2": 2, "u3": 3, "u4": 4}
-    players = [scoring.Player(idx[u], 1 if teams[u] == "А" else 2) for u in idx]
-    questions = [scoring.Question(q.id, idx[q.author], q.round) for q in data.questions]
-    acc = [scoring.Accusation(r, qid, idx[a], idx[s]) for r, a, qid, s in accusations]
-    return scoring.compute_scores(players, questions, marks, acc, [1, 2])
-
-
-def test_xlsx_structure(mock):
-    ev, data, rules, tmp = mock
-    logins, names_ = ["u1", "u2", "u3", "u4"], {1: "К1", 2: "К2"}
-    path = build_xlsx(tmp / "fb" / "mock_scores.xlsx", ev, data, logins, names_, rules)
-    wb = load_workbook(path)
-    names = wb.sheetnames
-    required = (
-        "Управление",
-        "Команды",
-        "Р1",
-        "Р2",
-        "Обвинения",
-        "Очки команд",
-        "Личные",
-        "Разбор",
-        "Правила",
+def kit_file(tmp_path, ev, data, rules, roster=None):
+    return build(
+        tmp_path / "fb" / "mock_game.html",
+        ev,
+        data,
+        rules,
+        tmp_path / "events",
+        roster or Roster.from_db(None, "mock", data),
     )
-    for name in required:
-        assert name in names, name
-    assert wb["_Авторы"].sheet_state == "veryHidden" and wb["_Расчёт"].sheet_state == "hidden"
-    assert wb["Управление"].protection.sheet and wb["Команды"].protection.sheet
-    assert wb["Команды"]["A3"].protection.locked is False
-    assert wb["Р1"]["C3"].protection.locked is False
-    assert wb["Управление"]["B8"].value.startswith("=COUNTIF")
-    assert wb["Обвинения"]["G3"].value.endswith('IF(F3="верно",3,-1))')
 
 
-def test_xlsx_recalculated_matches_compute_scores(mock):
-    ev, data, rules, tmp = mock
-    path = tmp / "in.xlsx"
-    build_xlsx(path, ev, data, ["u1", "u2", "u3", "u4"], {1: "К1", 2: "К2"}, rules)
-    teams, marks, accusations = fill_workbook(path, ev, data)
-    result = recalc(path)
-    wb = load_workbook(result, data_only=True)
-    s = expected_scores(data, teams, marks, accusations)
-    idx = {"u1": 1, "u2": 2, "u3": 3, "u4": 4}
-    rows = {wb["Личные"][f"A{i}"].value: i for i in range(3, 7)}
-    for login, i in idx.items():
-        r = rows[login]
-        assert wb["Личные"][f"C{r}"].value == s.team_total[1 if teams[login] == "А" else 2], login
-        assert wb["Личные"][f"D{r}"].value == s.personal[i], login
-        assert wb["Личные"][f"E{r}"].value == s.accusation[i], login
-        assert wb["Личные"][f"F{r}"].value == s.total[i], login
-    total_row = 4 + len(data.rounds)
-    assert wb["Очки команд"][f"B{total_row}"].value == s.team_total[1]
-    assert wb["Очки команд"][f"C{total_row}"].value == s.team_total[2]
-    assert wb["Управление"]["B13"].value in ("OK", "ПРОВЕРЬТЕ")
-    verdicts = [wb["Обвинения"][f"E{i}"].value for i in range(3, 3 + 8)]
-    assert set(verdicts) <= {"OK", "ОШИБКА"} and wb["Управление"]["B12"].value == verdicts.count(
-        "ОШИБКА"
+def all_strings(obj):
+    if isinstance(obj, str):
+        yield obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from all_strings(k)
+            yield from all_strings(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from all_strings(v)
+
+
+def test_file_is_self_contained_and_small(mock):
+    ev, data, rules, tmp, db = mock
+    path = kit_file(tmp, ev, data, rules, Roster.from_db(db, "mock", data))
+    text = path.read_text(encoding="utf-8")
+    assert path.stat().st_size < 2 * 1024 * 1024, path.stat().st_size
+    assert "<script src" not in text and "<link " not in text and "@import" not in text
+    assert "@font-face" not in text and "url(" not in text.replace("data:", "")
+    urls = re.findall(r"https?://[^\s\"'<>]+", text)
+    assert [u for u in urls if not u.startswith("http://www.w3.org/")] == [], urls  # только xmlns
+    assert text.count('id="pub"') == 1 and text.count('id="sec"') == 1
+    for name in ("scoring.js", "engine.js", "views_tv.js", "views_host.js", "fallback.css"):
+        assert (ROOT / "app" / "fallback_tpl" / name).stat().st_size > 0
+    assert "Scoring.compute" in text and "publicView" in text and "BroadcastChannel" in text
+    assert text.count("data:image/png;base64,") == 3  # две картинки вопроса и одна ответа (мок)
+
+
+def test_authors_only_in_secret_block_and_roster(mock):
+    ev, data, rules, tmp, db = mock
+    path = kit_file(tmp, ev, data, rules, Roster.from_db(db, "mock", data))
+    pub, sec = public_view_of(path)
+    assert set(sec["authors"]) == {f"q{q.num}" for q in data.questions}
+    assert sorted(set(sec["authors"].values())) == sorted(data.authors)
+    for login in data.authors:
+        pat = re.compile(rf"(?<![A-Za-z0-9_]){login}(?![A-Za-z0-9_])")
+        # в pub логин встречается только как логин игрока в ростере
+        others = [
+            s for s in all_strings({k: v for k, v in pub.items() if k != "roster"}) if pat.search(s)
+        ]
+        assert others == [], (login, others[:3])
+        roster_hits = [p for p in pub["roster"] if pat.search(p["login"])]
+        assert all(p["login"] == login for p in roster_hits)
+    text = path.read_text(encoding="utf-8")
+    assert not ID_RE.search(text), "id вопроса с логином автора встречается в файле"
+    # без ростера (никто не входил) — игроки берутся из авторов, но без авторства
+    pub2, _ = public_view_of(kit_file(tmp, ev, data, rules))
+    assert [p["login"] for p in pub2["roster"]] == list(data.authors)
+    assert all(p["team"] is None and not p["captain"] for p in pub2["roster"])
+
+
+def text_count_data_uris(pub):
+    return sum(
+        1
+        for q in (x for rnd in pub["rounds"] for x in rnd)
+        for k in ("question_image", "answer_image")
+        if q[k]
     )
-    # разбор показывает автора только при включённом переключателе
-    assert wb["Разбор"]["B5"].value in ("u1", "u2", "u3", "u4")
 
 
-def test_pptx_mock_slides_and_no_authors(mock):
-    from pptx import Presentation
-
-    from app.fallback_pptx import build as build_pptx
-    from app.fallback_pptx import slide_texts
-
-    ev, data, rules, tmp = mock
-    gif_dir = tmp / "timer_gifs"
-    path = build_pptx(tmp / "fb" / "mock_game.pptx", ev, data, rules, tmp / "events", gif_dir)
-    prs = Presentation(str(path))
-    assert len(prs.slides) == 36  # 3 вводных + 2 раунда по 15 + 3 финальных
-    titles = [
-        s.shapes[0].text_frame.text for s in prs.slides if s.shapes and s.shapes[0].has_text_frame
-    ]
-    assert titles[:3] == [ev["name"], "Правила", "Команды"]
-    assert "Раунд 1" in titles and "Выбор крота" in titles and "Победитель" in titles
-    texts = slide_texts(path)
-    joined = "\n".join(texts)
-    for login in ("u1", "u2", "u3", "u4"):
-        assert login not in joined, f"автор {login} найден в презентации"
-        assert login not in (prs.core_properties.author or "")
-    assert prs.core_properties.last_modified_by in (None, "")
-    for q in data.questions:
-        assert f"Вопрос №{q.num}" in joined and f"Ответ на №{q.num}" in joined
-    # автопереходы: у слайда вопроса time_sec, у записи ответов — 10 с
-    ns = {"p": "http://schemas.openxmlformats.org/presentationml/2006/main"}
-    adv = []
-    for slide in prs.slides:
-        tr = slide._element.find("p:transition", ns)  # noqa: SLF001
-        adv.append(int(tr.get("advTm")) / 1000 if tr is not None else None)
-    question_slides = [a for a in adv if a is not None]
-    assert len(question_slides) == 16  # 8 вопросов × 2 слайда
-    assert adv.count(10.0) == 8
-    assert sorted(set(a for a in question_slides if a != 10.0)) == sorted(
-        {q.time_sec for q in data.questions}
-    )
-    # GIF-таймеры кэшируются по длительности (timer2_ — крупный шрифт, Pillow >= 10.1)
-    gifs = sorted(p.name for p in gif_dir.glob("timer*.gif"))
-    assert "timer2_10.gif" in gifs and "timer2_30.gif" in gifs and "timer2_60.gif" in gifs
-    from PIL import Image
-
-    with Image.open(gif_dir / "timer2_10.gif") as im:
-        assert im.n_frames == 11  # 10, 9, …, 0 — один кадр в секунду
+def test_questions_have_opaque_keys_and_images(mock):
+    ev, data, rules, tmp, db = mock
+    pub, sec = public_view_of(kit_file(tmp, ev, data, rules))
+    flat = [q for rnd in pub["rounds"] for q in rnd]
+    assert [q["num"] for q in flat] == [q.num for q in data.questions]
+    assert all(re.fullmatch(r"q\d+", q["key"]) for q in flat)
+    assert all("id" not in q and "author" not in q for q in flat)
+    assert any(q["question_image"].startswith("data:image/png;base64,") for q in flat)
+    assert any(q["answer_image"].startswith("data:image/png;base64,") for q in flat)
+    assert text_count_data_uris(pub) == 3
+    assert pub["team_names"] == ["Команда 1", "Команда 2"] and len(pub["rounds"]) == 2
+    assert "<h2>Правила</h2>" in pub["rules_html"]
 
 
-def test_kit_via_app_and_downloads(mock, tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
-
-    from app import config
-    from app.config import Settings
-    from app.main import app
-
-    ev, data, rules, tmp = mock
+def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
     settings = Settings(
         port=8000,
         host_key="K",
-        data_dir=tmp / "data2",
-        events_dir=tmp / "events",
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
         public_url="http://t",
     )
     monkeypatch.setattr(config, "settings", settings)
-    # копируем мероприятие в новую базу (у TestClient своя data_dir)
-    from app.db import Database as Db
-    from app.service import create_mock_event
+    from app.main import app
 
-    db = Db(settings.data_dir / "game.db")
-    create_mock_event(db, settings.events_dir, "mock2")
     with TestClient(app) as client:
-        assert client.get("/admin/K").status_code == 200
+        assert (
+            client.post("/admin/K/mock", data={"id": "mock"}, follow_redirects=False).status_code
+            == 303
+        )
         page = client.get("/admin/K").text
-        assert "mock2" in page
-        r = client.get("/admin/K/mock2/fallback/game.pptx")
+        assert "Резервный комплект (HTML)" in page and "pptx" not in page and "xlsx" not in page
+        r = client.get("/admin/K/mock/fallback/game.html")
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+        assert 'id="pub"' in r.text and 'id="sec"' in r.text
+        db = app.state.db
+        slug = db.get_event("mock")["host_slug"]
+        assert client.get(f"/e/mock/h/{slug}/fallback/game.html").status_code == 200
+        assert client.get("/e/mock/h/wrong/fallback/game.html").status_code == 403
+        host = client.get(f"/e/mock/h/{slug}").text
+        assert "Резервный комплект (HTML)" in host and "game.html" in host
+        # повторная генерация берёт состав из БД
+        client.post("/e/mock/join", data={"login": "u5"}, follow_redirects=False)
+        db.upsert_player("mock", "u5", team=2, is_captain=False, status="active")
+        db.set_team("mock", 1, "Синие")
+        assert client.post(f"/e/mock/h/{slug}/fallback", follow_redirects=False).status_code == 303
+        pub, _ = public_view_of(settings.events_dir / "mock" / "fallback" / "mock_game.html")
+        assert pub["team_names"][0] == "Синие"
+        assert {p["login"]: p["team"] for p in pub["roster"]}["u5"] == 2
+        assert client.post("/admin/K/mock/fallback", follow_redirects=False).status_code == 303
+        # старый комплект — только по прямому запросу (--legacy), на лету не создаётся для кнопок
+        assert client.get("/admin/K/mock/fallback/notes.txt").status_code == 404
+        r = client.get("/admin/K/mock/fallback/game.pptx")
         assert r.status_code == 200 and r.content[:2] == b"PK"
-        r = client.get("/admin/K/mock2/fallback/scores.xlsx")
-        assert r.status_code == 200 and r.content[:2] == b"PK"
-        slug = db.get_event("mock2")["host_slug"]
-        assert client.get(f"/e/mock2/h/{slug}/fallback/game.pptx").status_code == 200
-        assert client.get("/e/mock2/h/wrong/fallback/game.pptx").status_code == 403
-        assert client.post(f"/e/mock2/h/{slug}/fallback", follow_redirects=False).status_code == 303
-        assert client.post("/admin/K/mock2/fallback", follow_redirects=False).status_code == 303
-        host = client.get(f"/e/mock2/h/{slug}").text
-        assert "Резервный комплект" in host
+        assert (settings.events_dir / "mock" / "fallback" / "mock_scores.xlsx").is_file()
+        r = client.get("/e/mock/h/{slug}/fallback/scores.xlsx".replace("{slug}", slug))
+        assert r.status_code == 200 and r.content[:2] == b"PK"  # legacy отдаётся по прямой ссылке
+
+
+def test_ensure_fallback_default_is_html_only(tmp_path):
+    settings = Settings(
+        port=8000,
+        host_key="K",
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://t",
+    )
+    db = Database(settings.data_dir / "game.db")
+    ev = create_mock_event(db, settings.events_dir)
+    paths = ensure_fallback(settings, ev, db)
+    assert set(paths) == {"game.html"} and paths["game.html"].is_file()
+    assert not (settings.events_dir / "mock" / "fallback" / "mock_game.pptx").exists()
+    paths = ensure_fallback(settings, ev, db, force=True, legacy=True)
+    assert set(paths) == {"game.html", "game.pptx", "scores.xlsx"}
+    assert all(p.is_file() for p in paths.values())
+    assert set(kit_paths(settings, "mock")) == {"game.html"}
+
+
+def test_make_fallback_script(tmp_path):
+    events, data_dir = tmp_path / "events", tmp_path / "data"
+    db = Database(data_dir / "game.db")
+    create_mock_event(db, events)
+    db.close()
+    env = {"EVENTS_DIR": str(events), "DATA_DIR": str(data_dir), "PATH": "/usr/bin:/bin"}
+    import os
+
+    env = {**os.environ, **env}
+    run = lambda *extra: subprocess.run(  # noqa: E731
+        [sys.executable, str(ROOT / "scripts" / "make_fallback.py"), "mock", *extra],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        env=env,
+        timeout=120,
+    )
+    r = run()
+    assert r.returncode == 0, r.stderr
+    assert "game.html" in r.stdout and "pptx" not in r.stdout
+    out = events / "mock" / "fallback"
+    assert (out / "mock_game.html").is_file() and not (out / "mock_game.pptx").exists()
+    r = run("--legacy", "--force")
+    assert r.returncode == 0, r.stderr
+    assert (out / "mock_game.pptx").is_file() and (out / "mock_scores.xlsx").is_file()
+    r = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "make_fallback.py"), "nope"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        env=env,
+        timeout=120,
+    )
+    assert r.returncode == 1 and "не найдено" in r.stdout
+    text = (out / "mock_game.html").read_text(encoding="utf-8")
+    assert not ID_RE.search(text)

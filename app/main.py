@@ -34,6 +34,10 @@ def qr_svg_response(url: str) -> Response:
     )
 
 
+def _fallback_mime(kind: str) -> str:
+    return {"game.html": "text/html", "game.pptx": None, "scores.xlsx": None}[kind]
+
+
 def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -173,8 +177,7 @@ def create_app() -> FastAPI:
                     "slug": ev["host_slug"],
                     "phase": row.get("phase") or "не начато",
                     "host_url": service.host_url(settings().public_url, ev["id"], ev["host_slug"]),
-                    "fallback": (fb / f"{ev['id']}_game.pptx").is_file()
-                    and (fb / f"{ev['id']}_scores.xlsx").is_file(),
+                    "fallback": (fb / f"{ev['id']}_game.html").is_file(),
                 }
             )
         return page("admin.html", {"events": rows, "key": key})
@@ -242,16 +245,20 @@ def create_app() -> FastAPI:
         return RedirectResponse(f"/admin/{key}", status_code=303)
 
     def fallback_file(event_id: str, kind: str) -> FileResponse:
-        names = {"game.pptx": f"{event_id}_game.pptx", "scores.xlsx": f"{event_id}_scores.xlsx"}
+        from .fallback import LEGACY_KINDS, ensure_fallback
+
+        names = {
+            "game.html": f"{event_id}_game.html",
+            "game.pptx": f"{event_id}_game.pptx",
+            "scores.xlsx": f"{event_id}_scores.xlsx",
+        }
         if kind not in names:
             raise HTTPException(404)
         path = settings().events_dir / event_id / "fallback" / names[kind]
         if not path.is_file():
             with G.LOCK:
-                from .fallback import ensure_fallback
-
-                ensure_fallback(settings(), event(event_id), db())
-        return FileResponse(path, filename=names[kind])
+                ensure_fallback(settings(), event(event_id), db(), legacy=kind in LEGACY_KINDS)
+        return FileResponse(path, filename=names[kind], media_type=_fallback_mime(kind))
 
     @app.get("/admin/{key}/{event_id}/fallback/{kind}")
     def admin_fallback_download(key: str, event_id: str, kind: str):

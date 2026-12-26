@@ -1,0 +1,493 @@
+"""Резервный HTML в настоящем браузере (дополнение к ТЗ v3, раздел 7).
+
+Паритет очков JS/Python, отсутствие авторов в publicView до RECAP, офлайн-прогон, таймеры на
+page.clock, синхронизация двух окон, полная игра по моку без ошибок консоли.
+"""
+
+import json
+import random
+import re
+
+import pytest
+
+pytest.importorskip("playwright", reason="Playwright не установлен (uv sync --dev)")
+
+from app import scoring  # noqa: E402
+from app.db import Database  # noqa: E402
+from app.fallback_html import Roster, build  # noqa: E402
+from app.service import create_mock_event, event_data, rules_text  # noqa: E402
+
+AUTHOR_LOGIN = re.compile(r"(?<![A-Za-z0-9_])u[1-4](?![A-Za-z0-9_])")
+ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
+DISTINCT_ROSTER = [
+    {"login": "p1", "team": 1, "captain": True},
+    {"login": "p2", "team": 2, "captain": True},
+    {"login": "p3", "team": 1, "captain": False},
+    {"login": "p4", "team": 2, "captain": False},
+]
+ALL_PHASES = {
+    "TITLE",
+    "RULES",
+    "TEAMS",
+    "ROUND",
+    "Q_DISCUSS",
+    "Q_ANSWER",
+    "MOLE",
+    "REVIEW",
+    "SCORES",
+    "SLIPS",
+    "RECAP",
+    "TOTALS",
+}
+
+
+@pytest.fixture(scope="module")
+def mock(tmp_path_factory):
+    tmp = tmp_path_factory.mktemp("kit")
+    db = Database(tmp / "g.db")
+    ev = create_mock_event(db, tmp / "events")
+    data = event_data(tmp / "events", ev)
+    return ev, data, rules_text(tmp / "events", "mock"), tmp, db
+
+
+@pytest.fixture(scope="module")
+def kit(mock):
+    ev, data, rules, tmp, db = mock
+    roster = Roster.from_db(db, "mock", data)  # состав из БД: u1+u3 / u2+u4, капитаны u1, u2
+    return build(tmp / "mock_game.html", ev, data, rules, tmp / "events", roster)
+
+
+def kit_with_roster(tmp, mock, roster):
+    ev, data, rules, base, _ = mock
+    return build(
+        tmp / "game.html", ev, data, rules, base / "events", Roster(roster, {1: "К", 2: "Б"}, [])
+    )
+
+
+@pytest.fixture(scope="module")
+def pw():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as p:
+        yield p
+
+
+@pytest.fixture(scope="module")
+def browser(pw):
+    try:
+        b = pw.chromium.launch()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"браузеры Playwright не установлены: {e}")
+    yield b
+    b.close()
+
+
+def watch(page):
+    errors = []
+    page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
+    page.on("console", lambda m: errors.append(f"console: {m.text}") if m.type == "error" else None)
+    return errors
+
+
+def open_page(browser, path, tv=False, **ctx):
+    context = browser.new_context(**ctx)
+    page = context.new_page()
+    errors = watch(page)
+    page.goto(path.as_uri() + ("?tv" if tv else ""))
+    page.wait_for_function(
+        "() => !!window.SpyQuiz && !!document.querySelector('#host button, #tv .stage')"
+    )
+    return context, page, errors
+
+
+# ---------- 1. паритет очков ----------
+def random_state(rng, data):
+    pool = ["u1", "u2", "u3", "u4", "p5", "p6", "p7"]
+    rng.shuffle(pool)
+    players = [
+        {"login": login, "team": rng.choice([1, 2, None, 1, 2]), "captain": rng.random() < 0.3}
+        for login in pool[: rng.randint(3, 7)]
+    ]
+    for t in (1, 2):
+        if players and not any(p["team"] == t for p in players):
+            players[rng.randrange(len(players))]["team"] = t
+    marks = {}
+    for q in data.questions:
+        if rng.random() < 0.85:
+            marks[f"q{q.num}|1"] = rng.random() < 0.6
+            if rng.random() < 0.9:
+                marks[f"q{q.num}|2"] = rng.random() < 0.6
+    slips = {}
+    for r in range(1, len(data.rounds) + 1):
+        for p in players:
+            if rng.random() >= 0.7:
+                continue
+            if rng.random() < 0.15:
+                slips[f"{r}|{p['login']}"] = {"skip": True}
+            else:
+                q = rng.choice(data.rounds[r - 1])
+                slips[f"{r}|{p['login']}"] = {"q": q.num, "suspect": rng.choice(players)["login"]}
+    return {
+        "v": 1,
+        "phase": "TOTALS",
+        "round": len(data.rounds),
+        "pos": 0,
+        "teams": {1: "А", 2: "Б"},
+        "players": players,
+        "deadline": None,
+        "pausedLeft": None,
+        "marks": marks,
+        "slips": slips,
+        "recap": {"step": 0},
+        "autoStepAt": None,
+        "fired": None,
+        "log": [],
+    }
+
+
+def expected_scores(data, state):
+    """compute_scores с той же фильтрацией листков, что game.accuse / Scoring.slipIsValid."""
+    team_players = [p for p in state["players"] if p["team"] in (1, 2)]
+    idx = {p["login"]: i for i, p in enumerate(team_players, start=1)}
+    players = [scoring.Player(idx[p["login"]], p["team"]) for p in team_players]
+    questions = [scoring.Question(q.id, idx.get(q.author), q.round) for q in data.questions]
+    marks = {}
+    for key, value in state["marks"].items():
+        qnum, team = int(key[1:].split("|")[0]), int(key.split("|")[1])
+        marks[(data.by_num(qnum).id, team)] = value
+    by_login = {p["login"]: p for p in state["players"]}
+    accusations = []
+    for key, slip in state["slips"].items():
+        r, login = int(key.split("|")[0]), key.split("|")[1]
+        if slip.get("skip") or not slip.get("suspect"):
+            continue
+        accuser, suspect = by_login.get(login), by_login.get(slip["suspect"])
+        if (
+            not accuser
+            or not suspect
+            or accuser["team"] not in (1, 2)
+            or suspect["team"] not in (1, 2)
+        ):
+            continue
+        if login == slip["suspect"] or accuser["team"] != suspect["team"]:
+            continue
+        if suspect["login"] not in data.authors:
+            continue
+        q = data.by_num(slip["q"])
+        if q is None or q.round != r:
+            continue
+        accusations.append(scoring.Accusation(r, q.id, idx[login], idx[slip["suspect"]]))
+    return scoring.compute_scores(players, questions, marks, accusations, [1, 2]), idx
+
+
+def assert_parity(data, state, got):
+    want, idx = expected_scores(data, state)
+    assert {int(k): v for k, v in got["teamTotal"].items()} == want.team_total
+    for login, i in idx.items():
+        assert got["personal"][login] == want.personal[i], login
+        assert got["accusation"][login] == want.accusation[i], login
+        assert got["total"][login] == want.total[i], login
+    best = max((want.total[i] for i in idx.values()), default=None)
+    assert sorted(got["winners"]) == sorted(k for k, i in idx.items() if want.total[i] == best)
+    by_round = {
+        int(r): {int(t): int(v) for t, v in pts.items()} for r, pts in got["teamByRound"].items()
+    }
+    assert by_round == want.team_by_round
+
+
+def test_score_parity_random_scenarios(browser, kit, mock):
+    _, data, _, _, _ = mock
+    rng = random.Random(2027)
+    scenarios = [random_state(rng, data) for _ in range(60)]
+    # фиксированный сценарий по моку: всё верно, u1 обвинил u3 по вопросу u3 (+3 / −2)
+    fixed = random_state(random.Random(1), data)
+    fixed["players"] = [
+        {"login": f"u{i}", "team": 1 if i % 2 else 2, "captain": i in (1, 2)} for i in range(1, 5)
+    ]
+    fixed["marks"] = {f"q{q.num}|{t}": True for q in data.questions for t in (1, 2)}
+    author_q = next(q for q in data.questions if q.author == "u3")
+    fixed["slips"] = {f"{author_q.round}|u1": {"q": author_q.num, "suspect": "u3"}}
+    scenarios.append(fixed)
+    _, page, errors = open_page(browser, kit)
+    try:
+        results = page.evaluate(
+            "(states) => states.map((s) => Scoring.compute(SpyQuiz.PUB, SpyQuiz.SEC, s))", scenarios
+        )
+    finally:
+        page.context.close()
+    assert not errors, errors
+    assert len(results) == len(scenarios)
+    for state, got in zip(scenarios, results, strict=True):
+        assert_parity(data, state, got)
+    got = results[-1]
+    assert got["accusation"]["u1"] == 3 and got["accusation"]["u3"] == -2
+    assert got["personal"]["u3"] == -1 * sum(1 for q in data.questions if q.author == "u3")
+    assert {int(k): v for k, v in got["teamTotal"].items()} == {1: 8, 2: 8}  # 8 вопросов, все верно
+
+
+# ---------- 2. утечки ----------
+def test_public_view_has_no_authors_before_recap(browser, tmp_path_factory, mock):
+    _, data, _, _, _ = mock
+    path = kit_with_roster(tmp_path_factory.mktemp("leak"), mock, DISTINCT_ROSTER)
+    host_ctx, host, errors = open_page(browser, path)
+    tv_ctx, tv, tv_errors = open_page(
+        browser, path, tv=True, viewport={"width": 1920, "height": 1080}
+    )
+    authors_of = {f"q{q.num}": q.author for q in data.questions}
+    seen = set()
+
+    def check(label, allow):
+        blob = json.dumps(host.evaluate("() => SpyQuiz.view"), ensure_ascii=False)
+        assert not ID_RE.search(blob), label
+        found = {m.group(0) for m in AUTHOR_LOGIN.finditer(blob)}
+        assert found <= allow, (label, found, allow)
+        tv_text = tv.inner_text("#tv")
+        assert {m.group(0) for m in AUTHOR_LOGIN.finditer(tv_text)} <= allow, label
+        seen.add(host.evaluate("() => SpyQuiz.state.phase"))
+
+    def cmd(name, arg=None):
+        host.evaluate("([n, a]) => SpyQuiz.cmd(n, a)", [name, arg or {}])
+        host.wait_for_timeout(100)
+        tv.wait_for_timeout(100)
+
+    try:
+        check("setup", set())
+        cmd("start")
+        check("title", set())
+        cmd("next")
+        check("rules", set())
+        cmd("next")
+        check("teams", set())
+        # в ростере нет авторов (иначе тест утечек не был бы строгим) — стартуем поверх проверки
+        cmd("next", {"force": 1})
+        check("round", set())
+        for rnd in range(1, len(data.rounds) + 1):
+            if rnd > 1:
+                cmd("next")  # SCORES -> ROUND
+                check("round", set())
+                cmd("next")
+            qs = data.rounds[rnd - 1]
+            cmd("next")  # ROUND -> Q_DISCUSS (skip сам двигает к следующему вопросу)
+            for i in range(len(qs)):
+                check(f"discuss r{rnd} q{i}", set())
+                cmd("skip")
+                check(f"after skip r{rnd} q{i}", set())
+            assert host.evaluate("() => SpyQuiz.state.phase") == "MOLE"
+            check("mole", set())
+            cmd("next")
+            check("review", set())
+            for _ in qs:
+                cmd("mark", {"team": "1"})
+                cmd("mark", {"team": "2"})
+                cmd("next")
+                check("review", set())
+            assert host.evaluate("() => SpyQuiz.state.phase") == "SCORES"
+            check("scores", set())
+        cmd("next")
+        check("slips", set())
+        slips = {}
+        for r in range(1, len(data.rounds) + 1):
+            for p in DISTINCT_ROSTER:
+                slips[f"{r}|{p['login']}"] = {"q": data.rounds[r - 1][0].num, "suspect": "u1"}
+        host.evaluate("(s) => { Object.assign(SpyQuiz.state.slips, s); }", slips)
+        cmd("next")
+        check("recap0", set())
+        total = 2 * len(data.questions)
+        for step in range(1, total + 1):
+            cmd("next")
+            allowed = {
+                authors_of[f"q{q.num}"] for i, q in enumerate(data.questions) if step - 2 * i >= 2
+            }
+            check(f"recap{step}", allowed)
+        cmd("next")
+        check("totals", set())
+        assert seen >= ALL_PHASES - {"Q_ANSWER"}, seen  # Q_ANSWER проверяется тестом таймеров
+        assert not errors and not tv_errors, (errors, tv_errors)
+    finally:
+        host_ctx.close()
+        tv_ctx.close()
+
+
+# ---------- 3. офлайн ----------
+def test_offline_full_game_by_buttons(browser, kit):
+    context = browser.new_context(viewport={"width": 1366, "height": 900}, offline=True)
+    page = context.new_page()
+    errors = watch(page)
+    blocked = []
+    context.route(
+        re.compile(r"^https?://"), lambda route: (blocked.append(route.request.url), route.abort())
+    )
+    page.goto(kit.as_uri())
+    page.wait_for_function("() => !!window.SpyQuiz")
+    click = lambda name, nth=0: page.get_by_role("button", name=name).nth(nth).click()  # noqa: E731
+    try:
+        click("Начать показ")
+        click("Дальше: правила")
+        click("Дальше: команды")
+        assert page.get_by_text("Проверки: ОК").count() == 1
+        click("Начать игру")
+        click("Начать раунд")
+        assert page.inner_text(".mini [data-timer-num]").isdigit()
+        click("Пауза")
+        assert page.inner_text(".mini [data-timer-note]") == "Пауза"
+        click("Продолжить")
+        q_before = page.inner_text(".mini .qnum")
+        click("Пропустить вопрос")  # Q_DISCUSS -> следующий вопрос (таймер заново)
+        assert page.inner_text(".mini .qnum") != q_before
+        assert page.inner_text(".mini [data-timer-num]").isdigit()
+        for _ in range(3):
+            click("Пропустить вопрос")
+        click("К проверке")
+        click("✓ Верно")
+        click("✗ Неверно", nth=1)
+        for _ in range(4):
+            click("Дальше")
+        assert "Счёт" in page.inner_text(".mini")
+        click("Следующий раунд")
+        click("Начать раунд")
+        for _ in range(4):
+            click("Пропустить вопрос")
+        click("К проверке")
+        for _ in range(4):
+            click("Дальше")
+        click("К листкам")
+        page.get_by_label("Пропуск u1, раунд 1").check()
+        click("К разбору")
+        for _ in range(17):
+            click("Дальше")
+        assert page.evaluate("() => SpyQuiz.state.phase") == "TOTALS"
+        assert "Победитель" in page.inner_text(".mini").title()  # h2 на пульте — uppercase
+        assert not errors, errors
+        assert blocked == [], blocked
+    finally:
+        context.close()
+
+
+# ---------- 4. таймеры ----------
+def test_timers_with_fake_clock(browser, kit):
+    context = browser.new_context()
+    page = context.new_page()
+    errors = watch(page)
+    page.clock.install()
+    page.goto(kit.as_uri())
+    page.wait_for_function("() => !!window.SpyQuiz")
+    cmd = lambda name: page.evaluate("(n) => SpyQuiz.cmd(n)", name)  # noqa: E731
+    num = lambda: page.inner_text("[data-timer-num]")  # noqa: E731
+    phase = lambda: page.evaluate("() => SpyQuiz.state.phase")  # noqa: E731
+    try:
+        for c in ("start", "next", "next", "next", "next"):
+            cmd(c)
+        assert phase() == "Q_DISCUSS" and num() == "60"  # цифра сразу, без «--»
+        page.clock.fast_forward(1000)
+        assert num() == "59"
+        cmd("pause")
+        assert page.inner_text("[data-timer-note]") == "Пауза"
+        page.clock.fast_forward(5000)
+        assert num() == "59"  # на паузе не тикает
+        cmd("pause")  # продолжить
+        assert page.inner_text("[data-timer-note]") == ""
+        cmd("plus30")
+        assert num() == "89"
+        cmd("minus30")
+        assert num() == "59"
+        page.clock.fast_forward(59_000)
+        assert phase() == "Q_ANSWER" and num() == "10"
+        page.clock.fast_forward(10_000)
+        assert phase() == "Q_DISCUSS" and page.evaluate("() => SpyQuiz.state.pos") == 1
+        t2 = page.evaluate("() => SpyQuiz.PUB.rounds[0][1].time_sec")
+        assert num() == str(t2)
+        # перезагрузка посреди таймера: дедлайн в localStorage, фаза и остаток сохраняются
+        page.clock.fast_forward(7_000)
+        left = num()
+        page.reload()
+        page.wait_for_function("() => !!window.SpyQuiz")
+        assert phase() == "Q_DISCUSS" and num() == left
+        # пока окно было закрыто, дедлайн прошёл — фаза переключается сразу
+        page.clock.fast_forward(t2 * 1000)
+        page.reload()
+        page.wait_for_function("() => !!window.SpyQuiz")
+        page.wait_for_timeout(50)
+        assert phase() == "Q_ANSWER"
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+# ---------- 5. синхронизация ----------
+def test_two_windows_sync(browser, kit):
+    context = browser.new_context(viewport={"width": 1920, "height": 1080})
+    host, tv = context.new_page(), context.new_page()
+    errors = watch(host) + watch(tv)
+    host.goto(kit.as_uri())
+    tv.goto(kit.as_uri() + "?tv")
+    host.wait_for_function("() => !!window.SpyQuiz")
+    tv.wait_for_function("() => !!window.SpyQuiz")
+    try:
+        assert "ожидаем начала" in tv.inner_text("#tv")
+        host.evaluate("() => SpyQuiz.cmd('start')")
+        tv.wait_for_function("() => document.body.classList.contains('phase-title')", timeout=300)
+        host.evaluate("() => SpyQuiz.cmd('next')")
+        tv.wait_for_function("() => document.body.classList.contains('phase-rules')", timeout=300)
+        assert "Правила" in tv.inner_text("#tv")
+        tv.reload()
+        tv.wait_for_function("() => document.body.classList.contains('phase-rules')")
+        assert "Правила" in tv.inner_text("#tv")
+        host.evaluate("() => SpyQuiz.cmd('next')")
+        host.evaluate("() => SpyQuiz.cmd('teamName', {idx: 1, name: 'Синие'})")
+        tv.wait_for_function(
+            "() => document.getElementById('tv').textContent.includes('Синие')", timeout=300
+        )
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+# ---------- 6. мок целиком ----------
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox"])
+def test_mock_full_game_no_console_errors(browser_name, kit, pw):
+    try:
+        b = getattr(pw, browser_name).launch()
+    except Exception as e:  # noqa: BLE001
+        pytest.skip(f"{browser_name} не установлен: {e}")
+    try:
+        context = b.new_context(viewport={"width": 1920, "height": 1080})
+        host, tv = context.new_page(), context.new_page()
+        errors = watch(host) + watch(tv)
+        host.goto(kit.as_uri())
+        tv.goto(kit.as_uri() + "?tv")
+        host.wait_for_function("() => !!window.SpyQuiz")
+        tv.wait_for_function("() => !!window.SpyQuiz")
+
+        def cmd(name, arg=None):
+            host.evaluate("([n, a]) => SpyQuiz.cmd(n, a)", [name, arg or {}])
+
+        for c in ("start", "next", "next", "next", "next"):
+            cmd(c)
+        host.wait_for_timeout(300)
+        assert tv.inner_text("[data-timer-num]").isdigit()
+        for rnd in (1, 2):
+            if rnd == 2:
+                cmd("next")  # SCORES -> ROUND
+                cmd("next")
+            for _ in range(4):
+                cmd("skip")
+            cmd("next")  # MOLE -> REVIEW
+            for _ in range(4):
+                cmd("mark", {"team": "1"})
+                cmd("mark", {"team": "2"})
+                cmd("next")
+        cmd("next")  # SLIPS
+        host.evaluate(
+            "() => { const s = SpyQuiz.state; s.slips['1|u1'] = {q: 1, suspect: 'u3'};"
+            " s.slips['2|u2'] = {q: 5, suspect: 'u4'}; }"
+        )
+        cmd("next")
+        for _ in range(17):
+            cmd("next")
+        host.wait_for_timeout(300)
+        assert host.evaluate("() => SpyQuiz.state.phase") == "TOTALS"
+        text = tv.inner_text("#tv")
+        assert "Победитель" in text and text.count("u1") >= 1
+        assert not errors, errors
+    finally:
+        b.close()

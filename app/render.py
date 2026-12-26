@@ -341,7 +341,7 @@ def build_view(
             "host_url": f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}",
             "qr_visible": g.host_qr_visible,
             "fallback_ready": (
-                settings.events_dir / event_id / "fallback" / f"{event_id}_game.pptx"
+                settings.events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file(),
         }
     if role == "player":
