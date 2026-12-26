@@ -186,7 +186,7 @@ def test_write_event_matches_loader_and_has_no_pptx_metadata(tmp_path, decks):
     assert importer.validate(tmp_path / "events", "party", min_per_author=1) == []
     loaded = load_event(tmp_path / "events" / "party", min_per_author=1)
     assert loaded.ok and len(loaded.questions) == 4 and loaded.authors == ["alice", "bob"]
-    assert [q.num if hasattr(q, "num") else q.id for q in loaded.questions][:1] == ["alice-1"]
+    assert [q.id for q in loaded.questions][:1] == ["alice-1"]  # до build_rounds num = 0
     # картинки перекодированы без метаданных и отличаются от исходных байтов (перекодировка Pillow)
     from PIL import Image
 
@@ -295,7 +295,8 @@ def test_import_script_writes_validates_and_creates(tmp_path, decks, monkeypatch
     assert (events / "party" / "fallback" / "party_game.html").is_file()
     from app.db import Database
 
-    assert Database(data / "game.db").get_event("party")["name"] == "Вечеринка"
+    created = Database(data / "game.db").get_event("party")
+    assert created is not None and created["name"] == "Вечеринка"
     r = run("--min-per-author", "5")  # структура: авторам не хватает вопросов
     assert r.returncode == 1 and "author alice: 3 valid questions, need 5" in r.stdout
     assert "3600" not in r.stdout  # тексты вопросов в вывод не попадают

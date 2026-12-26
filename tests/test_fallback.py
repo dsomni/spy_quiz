@@ -242,6 +242,7 @@ def test_kit_images_have_no_exif(tmp_path, mock):
 
 def _pub_of(text: str) -> dict:
     m = re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S)
+    assert m is not None, "в файле нет блока #pub"
     return json.loads(m.group(1))
 
 

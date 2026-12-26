@@ -3,6 +3,7 @@
 import json
 import random
 from pathlib import Path
+from typing import Any
 
 from PIL import Image, ImageDraw
 
@@ -53,7 +54,7 @@ def _leaf(path: Path, color: tuple[int, int, int]) -> None:
 
 
 # (номер автора, индекс вопроса) -> содержимое; остальное генерируется формулой.
-_MOCK: dict[tuple[int, int], dict] = {
+_MOCK: dict[tuple[int, int], dict[str, Any]] = {  # значения: str | Callable[[Path], None]
     (1, 1): {
         "q": "<p>Сколько секунд в одном часе?</p>",
         "a": "<p><b>3600</b></p>",
@@ -123,7 +124,7 @@ def build(
         num = int(a[1:])
         for i in range(1, per_author + 1):
             qid = f"{a}-{i}"
-            spec = _MOCK.get((num, i))
+            spec: dict[str, Any] | None = _MOCK.get((num, i))
             if spec is None:
                 spec = {
                     "q": f"<p>Вопрос {qid}: сколько будет <b>{i}+{i}</b>?</p>",

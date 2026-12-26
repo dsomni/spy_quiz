@@ -20,7 +20,7 @@ Pillow, segno; для разработки — ruff, pytest, Playwright (e2e в 
 ```bash
 uv sync                                  # зависимости
 scripts/dev.sh [PORT]                    # Linux/macOS: PORT=8000 по умолчанию, автоперезагрузка
-uv run ruff check . && uv run ruff format --check . && uv run pytest   # + e2e в браузере
+uv run ruff check . && uv run ruff format --check . && uv run ty check . && uv run pytest  # + e2e
 uv run playwright install chromium firefox                        # один раз, для e2e-тестов
 ```
 

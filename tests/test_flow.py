@@ -41,6 +41,7 @@ def host_cmd(client, slug, cmd, **data):
 
 def phase_of(client):
     m = re.search(r'data-phase="([A-Z_]+)"', client.get("/e/mock/tv").text)
+    assert m is not None, "на странице ТВ нет data-phase"
     return m.group(1)
 
 
@@ -179,7 +180,9 @@ def test_full_mock_game_over_http(world):
     assert (
         "<select" in p and "u3" in p and "u2" not in p.split("Кто автор?")[1].split("</select>")[0]
     )
-    q_num = int(re.search(r'name="question"[^>]*><option value="(\d+)"', p).group(1))
+    q_m = re.search(r'name="question"[^>]*><option value="(\d+)"', p)
+    assert q_m is not None
+    q_num = int(q_m.group(1))
     r = client.post("/e/mock/p/u1/accuse", data={"question": q_num, "suspect": "u2"})
     assert "вашей команды" in r.text
     r = client.post("/e/mock/p/u1/accuse", data={"question": q_num, "suspect": "u3"})
@@ -256,16 +259,20 @@ def test_full_mock_game_over_http(world):
             tv,
         )
         assert row, login
+        player = g.player(login)
+        assert player is not None and player.team is not None, login
         team_pts, personal, acc, total = map(int, row.groups())
         assert (team_pts, personal, acc, total) == (
-            s.team_total[g.player(login).team],
+            s.team_total[player.team],
             s.personal[i],
             s.accusation[i],
             s.total[i],
         )
     # u3 обвинил u1 по вопросу №5: +3, если автор u1, иначе −1
-    expected = 3 if g.data.by_num(5).author == "u1" else -1
-    assert s.accusation[idx["u3"]] == expected + (-2 if g.data.by_num(q_num).author == "u3" else 0)
+    q5, q_accused = g.data.by_num(5), g.data.by_num(q_num)
+    assert q5 is not None and q_accused is not None
+    expected = 3 if q5.author == "u1" else -1
+    assert s.accusation[idx["u3"]] == expected + (-2 if q_accused.author == "u3" else 0)
     # сброс и удаление
     host_cmd(client, slug, "reset")
     assert phase_of(client) == "SETUP" and "qr/host.svg" in client.get("/e/mock/tv").text

@@ -22,6 +22,7 @@ dev = [
     "pre-commit>=4.7",
     "playwright>=1.66.1",
     "python-pptx>=1.0",  # scripts/make_template.py — шаблон вопросов для авторов
+    "ty>=1.5.0",
 ]
 
 [tool.ruff]

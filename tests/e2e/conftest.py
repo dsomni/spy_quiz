@@ -31,7 +31,9 @@ def current_slug(server) -> str:
     import urllib.request
 
     html = urllib.request.urlopen(f"{server['base']}/admin/{server['key']}", timeout=10).read()
-    return re.search(r'href="/e/mock/h/([A-Za-z0-9_-]+)"', html.decode()).group(1)
+    m = re.search(r'href="/e/mock/h/([A-Za-z0-9_-]+)"', html.decode())
+    assert m is not None, "на странице админки нет ссылки ведущего"
+    return m.group(1)
 
 
 def _browsers_ready() -> bool:
@@ -100,7 +102,9 @@ def server(tmp_path_factory):
             assert r.status in (200, 303), r.status
             page = req.get(f"/admin/{KEY}").text()
             req.dispose()
-        slug = re.search(r'href="/e/mock/h/([A-Za-z0-9_-]+)"', page).group(1)
+        m = re.search(r'href="/e/mock/h/([A-Za-z0-9_-]+)"', page)
+        assert m is not None, page[:200]
+        slug = m.group(1)
         yield {"base": base, "slug": slug, "key": KEY}
     finally:
         proc.terminate()

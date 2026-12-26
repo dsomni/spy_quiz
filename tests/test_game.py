@@ -51,7 +51,9 @@ def test_mock_fixture_and_load(world):
     assert g.phase == "SETUP" and g.version == 0 and g.host_qr_visible
     assert g.teams == {1: "Команда 1", 2: "Команда 2"} and g.rounds_total() == 2
     assert {p.login: p.team for p in g.players} == {"u1": 1, "u3": 1, "u2": 2, "u4": 2}
-    assert g.captain_of(1).login == "u1" and g.captain_of(2).login == "u2"
+    cap1, cap2 = g.captain_of(1), g.captain_of(2)
+    assert cap1 is not None and cap2 is not None
+    assert cap1.login == "u1" and cap2.login == "u2"
     assert [q.num for q in g.data.questions] == list(range(1, 9))
     assert all(q.index == q.round for q in g.data.questions)  # k-й вопрос автора в раунде k
     assert all(g.has_questions(p.login) for p in g.players)
@@ -85,6 +87,7 @@ def test_round_flow_tick_pause_adjust(world):
     db, events, ev = world
     g = started(world)
     q = g.current_question()
+    assert q is not None
     assert g.phase == "Q_DISCUSS" and g.pos == 1 and g.deadline_ts == T0 + q.time_sec
     assert g.version == 2 and not g.host_qr_visible  # QR ведущего скрыт при старте раунда
     host_command(db, g, "pause", {}, T0 + 20)
@@ -139,7 +142,9 @@ def test_captain_answer_rules(world):
     submit_answer(db, g, "u1", "черновик", T0 + 5)
     assert g.version == v  # ответ не меняет версию — поле ввода не перерисовывается
     submit_answer(db, g, "u1", "ответ-1", T0 + 6)  # считается последний вариант
-    assert g.answers[(g.current_question().id, 1)] == "ответ-1"
+    current = g.current_question()
+    assert current is not None
+    assert g.answers[(current.id, 1)] == "ответ-1"
     g.tick(T0 + 60)
     with pytest.raises(RuleError, match="истекло"):
         submit_answer(db, g, "u2", "поздно", T0 + 60 + 10 + 3)
@@ -273,13 +278,17 @@ def test_pending_player_join_and_setup_commands(world):
         host_command(db, g, "assign_team", {"login": "newbie", "team": 1}, T0)
     host_command(db, g, "approve_player", {"login": "newbie"}, T0)
     host_command(db, g, "assign_team", {"login": "newbie", "team": 1}, T0)
-    assert g.player("newbie").team == 1 and g.player("newbie").status == "active"
+    newbie = g.player("newbie")
+    assert newbie is not None and newbie.team == 1 and newbie.status == "active"
     host_command(db, g, "add_player", {"login": "guest"}, T0)
-    assert g.player("guest").status == "pending"
+    guest = g.player("guest")
+    assert guest is not None and guest.status == "pending"
     host_command(db, g, "reject_player", {"login": "guest"}, T0)
     assert g.player("guest") is None and db.get_player("mock", "guest") is None
     host_command(db, g, "set_captain", {"login": "u3", "captain": "1"}, T0)
-    assert g.captain_of(1).login == "u3" and not g.player("u1").is_captain
+    cap, u1 = g.captain_of(1), g.player("u1")
+    assert cap is not None and u1 is not None
+    assert cap.login == "u3" and not u1.is_captain
     host_command(db, g, "draw_teams", {}, T0)
     assert len(g.team_players(1)) == 3 and len(g.team_players(2)) == 2
     assert not any(p.is_captain for p in g.players)
@@ -313,10 +322,13 @@ def test_answer_window_has_grace_after_deadline(world):
     g = started(world)
     g.tick(T0 + 60)
     deadline = g.deadline_ts
+    assert deadline is not None
     assert g.phase == "Q_ANSWER" and deadline == T0 + 70
     assert not g.tick(deadline + 1.5) and g.phase == "Q_ANSWER"
     submit_answer(db, g, "u2", "за полторы секунды после дедлайна", deadline + 1.5)
-    assert g.answers[(g.current_question().id, 2)] == "за полторы секунды после дедлайна"
+    current = g.current_question()
+    assert current is not None
+    assert g.answers[(current.id, 2)] == "за полторы секунды после дедлайна"
     assert g.tick(deadline + 2) and g.phase == "Q_WAIT"
     with pytest.raises(RuleError, match="нельзя"):
         submit_answer(db, g, "u2", "поздно", deadline + 2.5)
@@ -369,6 +381,7 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
     )
     g = started(world)
     q = g.current_question()
+    assert q is not None
     submit_answer(db, g, "u1", "ответ", T0 + 1)
     for _ in g.round_questions():
         host_command(db, g, "skip_question", {}, T0)

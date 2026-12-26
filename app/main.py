@@ -217,6 +217,7 @@ def create_app() -> FastAPI:
             except service.RuleError as e:
                 return RedirectResponse(f"/admin/{key}?error={e}", status_code=303)
             ev = db().get_event(id.strip().lower())
+            assert ev is not None  # create_event только что вставил строку
             service.announce_host_link(settings().public_url, ev["id"], ev["host_slug"])
             from .fallback import ensure_fallback
 

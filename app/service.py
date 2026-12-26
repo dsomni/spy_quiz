@@ -127,7 +127,9 @@ def _publish_copy(src: Path, public_dir: Path, token: str) -> str:
     return name
 
 
-def publish_images(events_dir: Path, data_dir: Path, event_id: str, data: EventData) -> list[dict]:
+def publish_images(
+    events_dir: Path, data_dir: Path, event_id: str, data: EventData
+) -> tuple[dict[str, str], list[dict]]:
     """Публичные копии картинок: data/public/<event>/<token>.<ext> и map.json адресов.
 
     Исходные имена содержат логин автора, поэтому наружу отдаётся только адрес с случайным токеном.
@@ -192,7 +194,7 @@ def build_rounds(questions: list[Question], seed: int) -> list[list[Question]]:
         rng.shuffle(kth)
         for pos, q in enumerate(kth, start=1):
             num += 1
-            q.round, q.pos, q.num = k, pos, num  # type: ignore[attr-defined]
+            q.round, q.pos, q.num = k, pos, num
         rounds.append(kth)
     return rounds
 
@@ -367,4 +369,6 @@ def create_mock_event(
         db.upsert_player(event_id, login, team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
     db.set_team(event_id, 1, mock.MOCK_TEAM_NAMES[0])
     db.set_team(event_id, 2, mock.MOCK_TEAM_NAMES[1])
-    return db.get_event(event_id)  # type: ignore[return-value]
+    ev = db.get_event(event_id)
+    assert ev is not None  # только что создан или обновлён
+    return ev

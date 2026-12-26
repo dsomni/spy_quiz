@@ -176,11 +176,9 @@ def build(
 def public_view_of(path: Path) -> tuple[dict, dict]:
     """(#pub, #sec) из собранного файла — для тестов."""
     text = Path(path).read_text(encoding="utf-8")
-    pub = json.loads(
-        re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S).group(1)
-    )
-    sec_b64 = re.search(
-        r'<script id="sec" type="application/json">(.*?)</script>', text, re.S
-    ).group(1)
-    sec = json.loads(base64.b64decode(sec_b64.strip()).decode("utf-8"))
+    pub_m = re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S)
+    sec_m = re.search(r'<script id="sec" type="application/json">(.*?)</script>', text, re.S)
+    assert pub_m is not None and sec_m is not None, "в файле нет блоков #pub/#sec"
+    pub = json.loads(pub_m.group(1))
+    sec = json.loads(base64.b64decode(sec_m.group(1).strip()).decode("utf-8"))
     return pub, sec
