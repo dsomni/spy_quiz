@@ -52,6 +52,7 @@ def _input(ws, ref: str, value=None, number_format=None):
 
 
 def _list_validation(ws, formula: str, cells: str, prompt: str = "") -> None:
+    # В OOXML разделитель инлайн-списка — запятая («"0,1"»), не «;».
     dv = DataValidation(type="list", formula1=formula, allow_blank=True, showErrorMessage=True)
     if prompt:
         dv.promptTitle, dv.prompt, dv.showInputMessage = "Ввод", prompt, True
@@ -64,6 +65,7 @@ def build(
 ) -> Path:
     wb = Workbook()
     wb.remove(wb.active)
+    wb.calculation.fullCalcOnLoad = True  # пересчёт формул при открытии
     eid = event["id"]
     rounds = data.rounds
     n = len(data.questions)
@@ -79,7 +81,7 @@ def build(
     _input(ctrl, "B3", team_names.get(2) or "Команда Б")
     ctrl["A5"] = "Раскрыть личные очки (0 = скрыты, 1 = показать)"
     _input(ctrl, "B5", 0)
-    _list_validation(ctrl, '"0;1"', "B5", "0 — до финала, 1 — на разборе")
+    _list_validation(ctrl, '"0,1"', "B5", "0 — до финала, 1 — на разборе")
     last_roster = ROSTER_MAX + 2
     ctrl["A8"], ctrl["B8"] = "Игроков в команде А", f'=COUNTIF(Команды!$B$3:$B${last_roster},"А")'
     ctrl["A9"], ctrl["B9"] = "Игроков в команде Б", f'=COUNTIF(Команды!$B$3:$B${last_roster},"Б")'
@@ -94,11 +96,25 @@ def build(
 
     ctrl["A13"] = "Итог проверок"
     ctrl["B13"] = '=IF(AND(B8>0,B9>0,B10=1,B11=1,B12=0),"OK","ПРОВЕРЬТЕ")'
-    ctrl["A15"] = "Порядок работы"
+    ctrl.conditional_formatting.add(
+        "B13",
+        CellIsRule(
+            operator="equal", formula=['"OK"'], fill=PatternFill("solid", fgColor="C6EFCE")
+        ),
+    )
+    ctrl.conditional_formatting.add(
+        "B13",
+        CellIsRule(
+            operator="equal",
+            formula=['"ПРОВЕРЬТЕ"'],
+            fill=PatternFill("solid", fgColor="F8CBAD"),
+        ),
+    )
+    ctrl["A15"] = "Порядок работы (жёлтые ячейки — для ввода)"
     for i, line in enumerate(
         [
             "1. Лист «Команды»: расставьте игроков по командам А/Б, отметьте капитанов (по одному).",  # noqa: E501
-            "2. Во время игры на листах Р1… отмечайте верные ответы команд (1/0) после проверки.",
+            "2. Во время игры на листах РР1… отмечайте верные ответы команд (1/0) после проверки.",
             "3. Лист «Обвинения»: вводите раунд, обвинителя, вопрос № и подозреваемого построчно.",
             "4. Лист «Очки команд» — для показа после раундов.",
             "5. На разборе поставьте «Раскрыть личные очки» = 1 и лист «Разбор» — «Показать до вопроса №».",  # noqa: E501
@@ -122,8 +138,8 @@ def build(
             column=4,
             value=f'=IF(A{i}="","",IF(COUNTIF(_Авторы!$B$2:$B${n + 1},A{i})=0,"да","—"))',
         )
-    _list_validation(teams_ws, '"А;Б"', f"B3:B{ROSTER_MAX + 2}")
-    _list_validation(teams_ws, '"да;нет"', f"C3:C{ROSTER_MAX + 2}")
+    _list_validation(teams_ws, '"А,Б"', f"B3:B{ROSTER_MAX + 2}")
+    _list_validation(teams_ws, '"да,нет"', f"C3:C{ROSTER_MAX + 2}")
     teams_ws.column_dimensions["A"].width = 20
     for col in "BCD":
         teams_ws.column_dimensions[col].width = 18
@@ -209,7 +225,7 @@ def build(
                 column=7,
                 value=f'=IF(OR(C{i}="",D{i}=""),"",INDEX(_Расчёт!$I$2:$I${n + 1},MATCH(A{i},_Расчёт!$A$2:$A${n + 1},0)))',  # noqa: E501
             )
-        _list_validation(ws, '"0;1"', f"C3:D{2 + len(qs)}", "1 — верно, 0 — неверно")
+        _list_validation(ws, '"0,1"', f"C3:D{2 + len(qs)}", "1 — верно, 0 — неверно")
         ws.column_dimensions["B"].width = 60
         for col in "ACDEFG":
             ws.column_dimensions[col].width = 12
@@ -266,7 +282,7 @@ def build(
         acc.cell(row=i, column=8, value=f'=IF(E{i}<>"OK",0,IF(F{i}="верно",-2,0))')
         acc.cell(row=i, column=9, value=f'=IF(C{i}="","",COUNTIFS($C$3:C{i},C{i}))')
     acc.column_dimensions["I"].hidden = True
-    _list_validation(acc, '"1;2;3;4;5;6"', f"A3:A{last}")
+    _list_validation(acc, '"1,2,3,4,5,6"', f"A3:A{last}")
     _list_validation(acc, f"={roster_ref}", f"B3:B{last}")
     _list_validation(acc, f"=_Авторы!$A$2:$A${n + 1}", f"C3:C{last}")
     _list_validation(acc, f"={roster_ref}", f"D3:D{last}")
