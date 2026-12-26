@@ -338,3 +338,37 @@ def test_reset_bumps_version_so_pollers_refresh(world):
     assert client.get(f"/e/mock/tv/frag?v={old}").status_code == 200
     assert phase_of(client) == "SETUP"
     assert client.get(f"/e/mock/tv/frag?v={new}").status_code == 304
+
+
+def test_sqlite_is_not_used_from_two_threads_at_once(world):
+    """Команды идут через threadpool, а QR/админка — в event loop: без общего LOCK sqlite отдаёт
+    InterfaceError («bad parameter or other API misuse») — ловилось флейком e2e на /qr/host.svg."""
+    import threading
+
+    client, slug, db = world
+    failures: list[tuple[str, int]] = []
+
+    def getter():
+        for _ in range(60):
+            r = client.get("/e/mock/qr/host.svg")
+            if r.status_code != 200:
+                failures.append(("qr", r.status_code))
+                return
+        r = client.get("/admin/TESTKEY")
+        if r.status_code != 200:
+            failures.append(("admin", r.status_code))
+
+    def commander():
+        for _ in range(60):
+            r = client.post(f"/e/mock/h/{slug}/cmd/hide_qr")
+            if r.status_code != 200:
+                failures.append(("cmd", r.status_code))
+                return
+
+    threads = [threading.Thread(target=getter) for _ in range(3)]
+    threads += [threading.Thread(target=commander) for _ in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=120)
+    assert not failures, failures

@@ -75,7 +75,10 @@ def create_app() -> FastAPI:
         return app.state.db
 
     def event(event_id: str) -> dict:
-        ev = db().get_event(event_id)
+        # одно соединение SQLite на все потоки (команды — в threadpool, остальное — в event loop):
+        # любой доступ к БД только под общим LOCK, иначе sqlite3.InterfaceError
+        with G.LOCK:
+            ev = db().get_event(event_id)
         if ev is None:
             raise HTTPException(404, "мероприятие не найдено")
         return ev
@@ -167,19 +170,22 @@ def create_app() -> FastAPI:
         if key != settings().host_key:
             raise HTTPException(403, "неверный ключ ведущего")
         rows = []
-        for ev in db().list_events():
-            row = db().load_game(ev["id"]) or {}
-            fb = settings().events_dir / ev["id"] / "fallback"
-            rows.append(
-                {
-                    "id": ev["id"],
-                    "name": ev["name"],
-                    "slug": ev["host_slug"],
-                    "phase": row.get("phase") or "не начато",
-                    "host_url": service.host_url(settings().public_url, ev["id"], ev["host_slug"]),
-                    "fallback": (fb / f"{ev['id']}_game.html").is_file(),
-                }
-            )
+        with G.LOCK:
+            for ev in db().list_events():
+                row = db().load_game(ev["id"]) or {}
+                fb = settings().events_dir / ev["id"] / "fallback"
+                rows.append(
+                    {
+                        "id": ev["id"],
+                        "name": ev["name"],
+                        "slug": ev["host_slug"],
+                        "phase": row.get("phase") or "не начато",
+                        "host_url": service.host_url(
+                            settings().public_url, ev["id"], ev["host_slug"]
+                        ),
+                        "fallback": (fb / f"{ev['id']}_game.html").is_file(),
+                    }
+                )
         return page("admin.html", {"events": rows, "key": key})
 
     @app.post("/admin/{key}/create")
