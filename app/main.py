@@ -34,10 +34,6 @@ def qr_svg_response(url: str) -> Response:
     )
 
 
-def _fallback_mime(kind: str) -> str:
-    return {"game.html": "text/html", "game.pptx": None, "scores.xlsx": None}[kind]
-
-
 def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -244,27 +240,20 @@ def create_app() -> FastAPI:
             ensure_fallback(settings(), event(event_id), db(), force=True)
         return RedirectResponse(f"/admin/{key}", status_code=303)
 
-    def fallback_file(event_id: str, kind: str) -> FileResponse:
-        from .fallback import LEGACY_KINDS, ensure_fallback
+    def fallback_file(event_id: str) -> FileResponse:
+        from .fallback import ensure_fallback
 
-        names = {
-            "game.html": f"{event_id}_game.html",
-            "game.pptx": f"{event_id}_game.pptx",
-            "scores.xlsx": f"{event_id}_scores.xlsx",
-        }
-        if kind not in names:
-            raise HTTPException(404)
-        path = settings().events_dir / event_id / "fallback" / names[kind]
+        path = settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
         if not path.is_file():
             with G.LOCK:
-                ensure_fallback(settings(), event(event_id), db(), legacy=kind in LEGACY_KINDS)
-        return FileResponse(path, filename=names[kind], media_type=_fallback_mime(kind))
+                ensure_fallback(settings(), event(event_id), db())
+        return FileResponse(path, filename=f"{event_id}_game.html", media_type="text/html")
 
-    @app.get("/admin/{key}/{event_id}/fallback/{kind}")
-    def admin_fallback_download(key: str, event_id: str, kind: str):
+    @app.get("/admin/{key}/{event_id}/fallback/game.html")
+    def admin_fallback_download(key: str, event_id: str):
         if key != settings().host_key:
             raise HTTPException(403)
-        return fallback_file(event_id, kind)
+        return fallback_file(event_id)
 
     # ---------- экраны ----------
     @app.get("/e/{event_id}/tv", response_class=HTMLResponse)
@@ -303,10 +292,10 @@ def create_app() -> FastAPI:
             pass
         return do_host(event_id, slug, cmd, form, v)
 
-    @app.get("/e/{event_id}/h/{slug}/fallback/{kind}")
-    def host_fallback(event_id: str, slug: str, kind: str):
+    @app.get("/e/{event_id}/h/{slug}/fallback/game.html")
+    def host_fallback(event_id: str, slug: str):
         host_event(event_id, slug)
-        return fallback_file(event_id, kind)
+        return fallback_file(event_id)
 
     @app.post("/e/{event_id}/h/{slug}/fallback")
     def host_fallback_regen(event_id: str, slug: str):

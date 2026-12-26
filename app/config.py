@@ -47,17 +47,8 @@ class Settings:
         path.write_text(key, encoding="utf-8")
         return key
 
-    def event_dir(self, event_id: str) -> Path:
-        return self.events_dir / event_id
-
     def join_url(self, event_id: str) -> str:
         return f"{self.public_url}/e/{event_id}/join"
-
-    def host_url(self, event_id: str) -> str:
-        return f"{self.public_url}/e/{event_id}/host"
-
-    def list_url(self) -> str:
-        return f"{self.public_url}/"
 
 
 settings = Settings.from_env()

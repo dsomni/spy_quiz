@@ -21,8 +21,6 @@ colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
 distlib==0.4.5
     # via virtualenv
-et-xmlfile==2.0.0
-    # via openpyxl
 fastapi==0.168.5
     # via chgk-moles
 filelock==4.7.0
@@ -54,8 +52,6 @@ markupsafe==3.0.4
     # via jinja2
 nodeenv==1.12.0
     # via pre-commit
-openpyxl==3.1.5
-    # via chgk-moles
 opentelemetry-api==1.46.2
     # via fastapi
 packaging==26.4
@@ -84,7 +80,6 @@ python-discovery==1.9.16
 python-multipart==0.0.37
     # via chgk-moles
 python-pptx==1.0.2
-    # via chgk-moles
 pyyaml==6.0.5
     # via pre-commit
 ruff==0.17.8

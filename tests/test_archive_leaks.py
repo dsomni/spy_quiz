@@ -1,26 +1,24 @@
 """Авторы вопросов не попадают ни в один публичный артефакт.
 
-Распаковываем pptx и xlsx и ищем логины авторов и шаблон `u\\d+-\\d+` (id вопроса)
-во всех XML-частях (слайды, заметки, alt-текст, docProps, связи) и в именах частей архива.
-Ростер берём с другими логинами (p1…p4), чтобы любое появление u1…u4 было именно
-утечкой авторства, а не списком игроков. Единственное исключение — very hidden лист
-`_Авторы` в xlsx: там данные авторов и должны жить.
+Резервный HTML: логины авторов и шаблон `u\\d+-\\d+` (id вопроса) встречаются только в ростере
+(там это игроки) и в закодированном блоке #sec. Ростер берём с другими логинами (p1…p4), чтобы любое
+появление u1…u4 вне #sec было именно утечкой авторства.
 """
 
-import html
+import base64
+import json
 import re
-import zipfile
-from pathlib import Path
 
 import pytest
 
 from app.db import Database
-from app.fallback_pptx import build as build_pptx
-from app.fallback_xlsx import build as build_xlsx
+from app.fallback_html import Roster, build
 from app.service import create_mock_event, event_data, rules_text
 
 AUTHORS = ("u1", "u2", "u3", "u4")
-ROSTER = ["p1", "p2", "p3", "p4"]  # игроки, не совпадающие с авторами
+ROSTER = [
+    {"login": f"p{i}", "team": 1 if i % 2 else 2, "captain": i in (1, 2)} for i in range(1, 5)
+]
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
 LOGIN_RE = {u: re.compile(rf"(?<![A-Za-z0-9_]){u}(?![A-Za-z0-9_])") for u in AUTHORS}
 
@@ -41,71 +39,29 @@ def leaks(text: str) -> list[str]:
     return found
 
 
-def parts(path: Path) -> tuple[list[str], dict[str, str]]:
-    """Имена всех частей архива и текст XML-частей (бинарные картинки не читаем)."""
-    with zipfile.ZipFile(path) as z:
-        names = z.namelist()
-        texts = {
-            name: html.unescape(z.read(name).decode("utf-8", errors="replace"))
-            for name in names
-            if name.endswith((".xml", ".rels"))
-        }
-    return names, texts
-
-
-def scan(names: list[str], texts: dict[str, str], skip: str | None = None) -> int:
-    """Проверяет все части; skip — единственная часть, где данные авторов разрешены."""
-    checked = 0
-    for name in names:
-        hits = leaks(name)
-        if name in texts and name != skip:
-            hits += leaks(texts[name])
-        assert not hits, f"{name}: {hits}"
-        checked += 1
-    return checked
-
-
-def xlsx_sheet_parts(texts: dict[str, str]) -> dict[str, str]:
-    """Имя листа -> часть архива (лист «_Авторы» — единственное разрешённое место)."""
-    wb = texts["xl/workbook.xml"]
-    rels = texts["xl/_rels/workbook.xml.rels"]
-    rid_to_target = {}
-    for m in re.finditer(r"<Relationship\b([^>]*)/?>", rels):
-        attrs = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
-        if "Id" in attrs and "Target" in attrs:
-            rid_to_target[attrs["Id"]] = attrs["Target"]
-    out = {}
-    for m in re.finditer(r"<sheet\b([^>]*)/?>", wb):
-        attrs = dict(re.findall(r'([\w:]+)="([^"]*)"', m.group(1)))
-        target = rid_to_target[attrs["r:id"]]
-        out[attrs["name"]] = target.lstrip("/") if target.startswith("/xl/") else f"xl/{target}"
-    return out
-
-
-def test_pptx_archive_has_no_authors(mock):
+def test_html_kit_has_no_authors_outside_secret_block(mock):
     ev, data, rules, tmp = mock
-    path = build_pptx(
-        tmp / "fb" / "mock_game.pptx", ev, data, rules, tmp / "events", tmp / "timer_gifs"
+    path = build(
+        tmp / "fb" / "mock_game.html",
+        ev,
+        data,
+        rules,
+        tmp / "events",
+        Roster(ROSTER, {1: "К", 2: "Б"}, []),
     )
-    names, texts = parts(path)
-    assert scan(names, texts) > 20  # действительно смотрели все части, а не одну
-
-
-def test_xlsx_archive_has_no_authors_outside_hidden_sheet(mock):
-    ev, data, rules, tmp = mock
-    path = build_xlsx(tmp / "fb" / "mock_scores.xlsx", ev, data, ROSTER, {1: "К1", 2: "К2"}, rules)
-    names, texts = parts(path)
-    sheets = xlsx_sheet_parts(texts)
-    assert "_Авторы" in sheets
-    scan(names, texts, skip=sheets["_Авторы"])  # данные авторов живут только на very hidden листе
-
-
-def test_xlsx_validations_use_comma_separator(mock):
-    ev, data, rules, tmp = mock
-    path = build_xlsx(tmp / "fb" / "mock_scores.xlsx", ev, data, ROSTER, {1: "К1", 2: "К2"}, rules)
-    _, texts = parts(path)
-    sheets_xml = [t for n, t in texts.items() if n.startswith("xl/worksheets/sheet")]
-    assert sheets_xml
-    joined = "\n".join(sheets_xml)
-    assert '"0,1"' in joined and '"А,Б"' in joined and '"да,нет"' in joined
-    assert '"0;1"' not in joined and '"А;Б"' not in joined and '"да;нет"' not in joined
+    text = path.read_text(encoding="utf-8")
+    m = re.search(r'<script id="sec" type="application/json">(.*?)</script>', text, re.S)
+    sec = json.loads(base64.b64decode(m.group(1).strip()).decode("utf-8"))
+    assert sorted(set(sec["authors"].values())) == sorted(AUTHORS)
+    rest = text.replace(m.group(0), "")
+    assert not leaks(rest), leaks(rest)  # всё вне #sec — без логинов авторов и id вопросов
+    # сами данные #pub тоже чистые
+    pub = json.loads(
+        re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S).group(1)
+    )
+    assert not ID_RE.search(json.dumps(pub, ensure_ascii=False))
+    for key in pub:
+        if key != "roster":
+            assert not any(
+                rx.search(json.dumps(pub[key], ensure_ascii=False)) for rx in LOGIN_RE.values()
+            ), key

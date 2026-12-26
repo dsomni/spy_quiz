@@ -148,16 +148,14 @@ def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
         assert pub["team_names"][0] == "Синие"
         assert {p["login"]: p["team"] for p in pub["roster"]}["u5"] == 2
         assert client.post("/admin/K/mock/fallback", follow_redirects=False).status_code == 303
-        # старый комплект — только по прямому запросу (--legacy), на лету не создаётся для кнопок
         assert client.get("/admin/K/mock/fallback/notes.txt").status_code == 404
-        r = client.get("/admin/K/mock/fallback/game.pptx")
-        assert r.status_code == 200 and r.content[:2] == b"PK"
-        assert (settings.events_dir / "mock" / "fallback" / "mock_scores.xlsx").is_file()
-        r = client.get("/e/mock/h/{slug}/fallback/scores.xlsx".replace("{slug}", slug))
-        assert r.status_code == 200 and r.content[:2] == b"PK"  # legacy отдаётся по прямой ссылке
+        assert client.get("/admin/K/mock/fallback/game.pptx").status_code == 404  # легаси нет
+        assert client.post("/admin/K/mock/fallback", follow_redirects=False).status_code == 303
+        r = client.post("/admin/K/mock/delete", follow_redirects=False)
+        assert r.status_code == 303 and db.get_event("mock") is None
 
 
-def test_ensure_fallback_default_is_html_only(tmp_path):
+def test_ensure_fallback_creates_only_html(tmp_path):
     settings = Settings(
         port=8000,
         host_key="K",
@@ -169,11 +167,8 @@ def test_ensure_fallback_default_is_html_only(tmp_path):
     ev = create_mock_event(db, settings.events_dir)
     paths = ensure_fallback(settings, ev, db)
     assert set(paths) == {"game.html"} and paths["game.html"].is_file()
-    assert not (settings.events_dir / "mock" / "fallback" / "mock_game.pptx").exists()
-    paths = ensure_fallback(settings, ev, db, force=True, legacy=True)
-    assert set(paths) == {"game.html", "game.pptx", "scores.xlsx"}
-    assert all(p.is_file() for p in paths.values())
     assert set(kit_paths(settings, "mock")) == {"game.html"}
+    assert [p.name for p in paths["game.html"].parent.iterdir()] == ["mock_game.html"]
 
 
 def test_make_fallback_script(tmp_path):
@@ -198,9 +193,9 @@ def test_make_fallback_script(tmp_path):
     assert "game.html" in r.stdout and "pptx" not in r.stdout
     out = events / "mock" / "fallback"
     assert (out / "mock_game.html").is_file() and not (out / "mock_game.pptx").exists()
-    r = run("--legacy", "--force")
-    assert r.returncode == 0, r.stderr
-    assert (out / "mock_game.pptx").is_file() and (out / "mock_scores.xlsx").is_file()
+    r = run("--force")
+    assert r.returncode == 0, r.stderr and (out / "mock_game.html").is_file()
+    assert sorted(p.name for p in out.iterdir()) == ["mock_game.html"]
     r = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "make_fallback.py"), "nope"],
         capture_output=True,

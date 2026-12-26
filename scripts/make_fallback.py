@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Создаёт резервный комплект events/<id>/fallback/<id>_game.html (--legacy: ещё pptx и xlsx)."""
+"""Резервный комплект events/<id>/fallback/<id>_game.html: ТВ, пульт и очки в одном файле."""
 
 import argparse
 import os
@@ -20,11 +20,6 @@ def main(argv=None) -> int:
     ap.add_argument("--events-dir", default=os.environ.get("EVENTS_DIR", "events"))
     ap.add_argument("--data-dir", default=os.environ.get("DATA_DIR", "data"))
     ap.add_argument("--force", action="store_true", help="пересоздать комплект")
-    ap.add_argument(
-        "--legacy",
-        action="store_true",
-        help="дополнительно собрать старые pptx и xlsx (на один релиз; данные Excel пропадут)",
-    )
     args = ap.parse_args(argv)
     settings = Settings(
         port=int(os.environ.get("PORT", "8000")),
@@ -38,7 +33,7 @@ def main(argv=None) -> int:
         ev = db.get_event(args.event_id)
         if ev is None:
             raise RuleError("мероприятие не найдено")
-        paths = ensure_fallback(settings, ev, db, force=args.force, legacy=args.legacy)
+        paths = ensure_fallback(settings, ev, db, force=args.force)
     except RuleError as e:
         print(f"Ошибка: {e}")
         return 1
