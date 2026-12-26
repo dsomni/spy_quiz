@@ -231,16 +231,16 @@ def test_review_scores_and_recap(world):
         host_command(db, g, "review_next", {}, T0)
     assert g.phase == "SCORES" and g.scores().team_total == {1: 0, 2: 4}
     host_command(db, g, "next_round", {}, T0)
-    assert g.phase == "RECAP" and g.step == 0 and g.recap_steps_total() == 16
+    assert g.phase == "RECAP" and g.step == 0 and g.recap_steps_total() == 17  # + сводка
     host_command(db, g, "recap_auto", {"on": "1"}, T0)
     assert g.auto_step_ts == T0 + 5
     assert g.tick(T0 + 4) is False and g.tick(T0 + 5) and g.step == 1
     assert g.auto_step_ts == T0 + 10
     host_command(db, g, "recap_auto", {"on": "0"}, T0 + 6)
     assert g.auto_step_ts is None and not g.tick(T0 + 100)
-    for _ in range(15):
+    for _ in range(16):
         host_command(db, g, "recap_next", {}, T0)
-    assert g.step == 16
+    assert g.step == 17
     with pytest.raises(RuleError, match="завершён"):
         host_command(db, g, "recap_auto", {"on": "1"}, T0)
     host_command(db, g, "recap_next", {}, T0)
@@ -261,7 +261,7 @@ def test_review_scores_and_recap(world):
     host_command(db, g, "recap_auto", {"on": "1"}, T0)
     for i in range(1, 40):
         g.tick(T0 + 5 * i)
-    assert g.step == 16 and g.auto_step_ts is None and g.phase == "RECAP"
+    assert g.step == 17 and g.auto_step_ts is None and g.phase == "RECAP"  # остановился на сводке
 
 
 def test_pending_player_join_and_setup_commands(world):

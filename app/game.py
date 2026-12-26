@@ -159,7 +159,9 @@ class Game:
         return qs[self.step] if 0 <= self.step < len(qs) else None
 
     def recap_steps_total(self) -> int:
-        return 2 * len(self.data.questions)  # на вопрос: результат, затем автор и обвинения
+        # на вопрос: результат, затем автор и обвинения; последний шаг — сводка обвинений отдельным
+        # экраном (иначе на ТВ она обрезается вместе с вопросом)
+        return 2 * len(self.data.questions) + 1
 
     def question_title(self, q: Question) -> str:
         title = text_of(q.question_html) or f"Вопрос {q.num}"

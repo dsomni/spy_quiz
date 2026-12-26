@@ -9,6 +9,7 @@ from app.config import Settings
 from app.db import Database
 from app.game import Game, accuse, host_command, skip, submit_answer
 from app.render import build_view, templates
+from app.sanitize import text_of
 from app.service import create_event
 
 T0 = 1_000_000.0
@@ -98,15 +99,21 @@ def all_html(g, settings, login_draft="u1"):
 def check(html, g, phase, role):
     # авторы: только в разборе на шаге 2 (и позже); id вопросов с логинами авторов не отдаём никогда
     assert not re.search(r"\bu[1-4]-[12]\b", html), (phase, role)
-    if phase != "RECAP" or g.step < 2:
+    if phase != "RECAP":
         assert "Шпион" not in html, (phase, role)
+    else:  # показан только текущий вопрос; «Шпион» — когда для него наступил шаг 2
+        last = max((i for i, q in enumerate(g.data.questions) if g.step - 2 * i >= 1), default=None)
+        shown_author = (
+            last is not None and g.step - 2 * last >= 2 and g.step < g.recap_steps_total()
+        )
+        assert ("Шпион" in html) == shown_author, (g.step, role)
     # эталоны: только в REVIEW для текущего вопроса и в RECAP для раскрытых
     if phase == "REVIEW":
         q = g.review_question()
         assert q.answer_html in html or "Эталон" in html, (phase, role)
     elif phase == "RECAP":
         revealed = [q for i, q in enumerate(g.data.questions) if g.step - 2 * i >= 1]
-        shown = revealed[-3:] if role == "tv" else revealed  # ТВ показывает последние шаги
+        shown = [] if g.step >= g.recap_steps_total() else revealed[-1:]  # сводка — без вопросов
         for q in g.data.questions:
             marker = re.sub(r"<[^>]+>", "", q.answer_html).strip()
             assert (marker in html) == (q in shown), (phase, role, q.id)
@@ -180,7 +187,10 @@ def test_no_leaks_across_phases(world):
         host_command(db, g, "recap_next", {}, T0)
         snap(f"recap-{step}")
         tv = render(g, settings, "tv", "_app_tv.html")
-        assert ("Шпион" in tv) == (g.step >= 2), step
+        last = max((i for i, q in enumerate(g.data.questions) if step - 2 * i >= 1), default=None)
+        assert ("Шпион" in tv) == (
+            last is not None and step - 2 * last >= 2 and step < g.recap_steps_total()
+        ), step
     tv = render(g, settings, "tv", "_app_tv.html")
     assert "Сводка обвинений" in tv
     host_command(db, g, "recap_next", {}, T0)
@@ -323,6 +333,94 @@ def test_host_warns_about_authors_not_in_game(world):
     assert "u3" not in html.split("Авторы не в игре")[1].split("</p>")[0]
     # игрок без вопросов (u4) в список не попадает
     assert "<b>u4</b>" not in html
+
+
+def _to_recap(db, g):
+    host_command(db, g, "start_game", {}, T0)
+    for rnd in (1, 2):
+        if rnd == 2:
+            host_command(db, g, "next_round", {}, T0)  # SCORES -> READY
+            host_command(db, g, "start_round", {}, T0)
+        else:
+            host_command(db, g, "start_round", {}, T0)
+        submit_answer(db, g, "u1", f"ответ {rnd}", T0 + 1)
+        for _ in g.round_questions():
+            host_command(db, g, "skip_question", {}, T0)
+            host_command(db, g, "next", {}, T0)
+        accuse(db, g, "u1", g.round_questions()[0].num, "u3", T0)
+        skip(db, g, "u2", T0)
+        host_command(db, g, "to_review", {}, T0)
+        for _ in g.round_questions():
+            host_command(db, g, "mark", {"team": 1, "correct": "1"}, T0)
+            host_command(db, g, "mark", {"team": 2, "correct": "0"}, T0)
+            host_command(db, g, "review_next", {}, T0)
+    host_command(db, g, "next_round", {}, T0)  # SCORES -> RECAP
+    assert g.phase == "RECAP"
+
+
+def test_recap_shows_one_question_per_screen_and_summary_as_own_step(world):
+    """Разбор: один вопрос — один экран; сводка обвинений — отдельный последний шаг."""
+    db, events, settings = world
+    g = load(world)
+    _to_recap(db, g)
+    total = g.recap_steps_total()
+    assert total == 2 * len(g.data.questions) + 1
+    q1, q2 = g.data.questions[0], g.data.questions[1]
+
+    def html(role, tpl, login=None):
+        return render(g, settings, role, tpl, login=login)
+
+    for role, tpl, login in (("tv", "_app_tv.html", None), ("player", "player.html", "u1")):
+        g.step = 0
+        page = html(role, tpl, login)
+        assert "Шаг 1 из" in page and page.count('<article class="recap-item">') == 0
+        g.step = 2  # вопрос 1, уровень 2
+        page = html(role, tpl, login)
+        assert page.count('<article class="recap-item">') == 1 and "Шпион" in page
+        assert q1.answer_html in page and q2.answer_html not in page
+        assert "Сводка обвинений" not in page
+        g.step = 3  # вопрос 2, уровень 1
+        page = html(role, tpl, login)
+        assert page.count('<article class="recap-item">') == 1 and "Шпион" not in page
+        assert q2.answer_html in page and q1.answer_html not in page
+        g.step = total - 1  # последний вопрос — всё ещё без сводки
+        page = html(role, tpl, login)
+        assert page.count('<article class="recap-item">') == 1 and "Сводка обвинений" not in page
+        g.step = total  # сводка — отдельный экран
+        page = html(role, tpl, login)
+        assert page.count('<article class="recap-item">') == 0 and "Эталон" not in page
+        assert "Сводка обвинений" in page and "<th>Игрок</th><th>Верные</th>" in page
+        assert "<td>u1</td>" in page and page.count("<tr><td>u") == 4  # по строке на игрока
+    g.step = 0
+
+
+def test_question_hidden_during_answer_entry_and_wait(world):
+    """Текст и картинка вопроса — только во время обсуждения; при записи ответов их нет."""
+    db, events, settings = world
+    g = load(world)
+    host_command(db, g, "start_game", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    q = g.current_question()
+    assert q is not None
+
+    def visible(role, tpl, login=None):
+        page = render(g, settings, role, tpl, login=login)
+        stage = page.split('<section class="stage question"', 1)[1].split("</section>", 1)[0]
+        return text_of(q.question_html) in stage, 'class="qimg"' in stage
+
+    assert visible("tv", "_app_tv.html") == (True, False)  # Q_DISCUSS
+    assert visible("player", "player.html", login="u1") == (True, False)
+    g.tick(T0 + q.time_sec)  # Q_ANSWER
+    assert g.phase == "Q_ANSWER"
+    assert visible("tv", "_app_tv.html") == (False, False)
+    assert visible("player", "player.html", login="u3") == (False, False)
+    assert "Запись ответа" in render(g, settings, "tv", "_app_tv.html")
+    assert visible("host", "_app_host.html") == (True, False)  # ведущий видит вопрос
+    g.tick(T0 + q.time_sec + 10 + 2)  # + запас автоотправки
+    assert g.phase == "Q_WAIT"
+    assert visible("tv", "_app_tv.html") == (False, False)
+    assert visible("player", "player.html", login="u1") == (False, False)
+    assert "Ответы приняты" in render(g, settings, "tv", "_app_tv.html")
 
 
 def test_tv_totals_are_transposed_players_as_columns(world):

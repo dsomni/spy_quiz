@@ -240,9 +240,10 @@ def test_full_mock_game_over_http(world):
     host_cmd(client, slug, "recap_auto", on="1")
     assert "Авто: выкл" in client.get(f"/e/mock/h/{slug}").text
     host_cmd(client, slug, "recap_auto", on="0")
-    for _ in range(14):
+    for _ in range(15):
         host_cmd(client, slug, "recap_next")
-    assert "Сводка обвинений" in client.get("/e/mock/tv").text
+    assert "Сводка обвинений" in client.get("/e/mock/tv").text  # последний шаг — сводка
+    assert "Эталон" not in client.get("/e/mock/tv").text
     host_cmd(client, slug, "recap_next")
     assert phase_of(client) == "TOTALS"
     tv = client.get("/e/mock/tv").text
