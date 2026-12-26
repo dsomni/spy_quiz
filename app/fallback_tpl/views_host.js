@@ -55,15 +55,20 @@
     if (phase === 'SLIPS') return slips(state);
     if (phase === 'TOTALS') return totals(state, view);
     if (phase === 'RECAP') return recap(state, view);
+    if (phase === 'SETUP') return loadStateBlock();
     if (phase === 'MOLE') return '<p class="big-num">Готово: листки собраны — ' + esc(state.players.filter((p) => p.team).length) + ' игроков в командах</p>';
     return '';
   }
 
+  function loadStateBlock() {
+    return '<div class="load-state"><label>Загрузить состояние (JSON) — продолжить игру после сбоя приложения: ' +
+      '<input type="file" accept=".json,application/json" data-load-state aria-label="Файл состояния JSON"></label>' +
+      '<span class="load-status" data-load-status></span></div>';
+  }
+
   function teams(state) {
     let html = '<div class="teams-editor"><p class="muted generated">Сгенерирован: ' + esc(PUB.generated_at || "—") + '</p>' +
-      '<div class="load-state"><label>Загрузить состояние (JSON) — продолжить игру после сбоя приложения: ' +
-      '<input type="file" accept=".json,application/json" data-load-state aria-label="Файл состояния JSON"></label>' +
-      '<span class="load-status" data-load-status></span></div><div class="team-names">' + [1, 2].map((t) =>
+      loadStateBlock() + '<div class="team-names">' + [1, 2].map((t) =>
       '<form class="cmd" data-form="teamName"><input type="hidden" name="idx" value="' + t + '"><input name="name" value="' + esc(state.teams[t]) + '" aria-label="Название команды ' + t + '"><button>Сохранить</button></form>').join('') + '</div>';
     html += '<table class="roster"><tr><th>Логин</th><th>Команда</th><th>Капитан</th><th></th></tr>' +
       state.players.map((p, i) => {
