@@ -116,8 +116,20 @@
 {% elif v.phase == 'TOTALS' %}
   <section class="stage totals">
     <h1 class="huge">Итоги</h1>
+    {% if v.role == 'tv' %}
+    {# ТВ: игроки — столбцы, показатели — строки; шрифт зависит от числа столбцов (--cols) #}
+    {% set winners = v.totals.winners %}
+    <table class="scores totals" style="--cols:{{ v.totals.rows|length + 1 }}">
+      <tr><th>Игрок</th>{% for r in v.totals.rows %}<th>{{ r.login }}<small>{{ r.team_name }}</small></th>{% endfor %}</tr>
+      <tr><th>Командные</th>{% for r in v.totals.rows %}<td class="{{ 'win' if r.login in winners }}">{{ r.team_points }}</td>{% endfor %}</tr>
+      <tr><th>Личные</th>{% for r in v.totals.rows %}<td class="{{ 'win' if r.login in winners }}">{{ r.personal }}</td>{% endfor %}</tr>
+      <tr><th>Обвинения</th>{% for r in v.totals.rows %}<td class="{{ 'win' if r.login in winners }}">{{ r.accusation }}</td>{% endfor %}</tr>
+      <tr class="total"><th>Сумма</th>{% for r in v.totals.rows %}<td class="{{ 'win' if r.login in winners }}"><b>{{ r.total }}</b></td>{% endfor %}</tr>
+    </table>
+    {% else %}
     <table class="scores"><tr><th>Игрок</th><th>Команда</th><th>Командные</th><th>Личные</th><th>Обвинения</th><th>Сумма</th></tr>
       {% for r in v.totals.rows %}<tr><td>{{ r.login }}</td><td>{{ r.team_name }}</td><td>{{ r.team_points }}</td><td>{{ r.personal }}</td><td>{{ r.accusation }}</td><td><b>{{ r.total }}</b></td></tr>{% endfor %}</table>
+    {% endif %}
     <h2 class="winner">Победитель: {{ v.totals.winners|join(', ') }}</h2>
   </section>
 {% endif %}

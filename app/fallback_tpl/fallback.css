@@ -45,7 +45,7 @@ button:disabled { opacity:.45; cursor:not-allowed; }
 table.scores { border-collapse:collapse; margin:.8cqh auto; font-size:3.4cqw; font-variant-numeric:tabular-nums; }
 table.scores th, table.scores td { padding:.25em .8em; border-bottom:1px solid var(--line); text-align:center; white-space:nowrap; }
 table.scores th:first-child, table.scores td:first-child { text-align:left; }
-table.scores .total td { font-weight:800; border-top:3px solid var(--accent); }
+table.scores .total td, table.scores .total th { font-weight:800; border-top:3px solid var(--accent); }
 .winner { color:var(--accent); font-size:3.2cqw; }
 .recap-item { border-top:2px solid var(--line); padding:1cqh 0; }
 .recap-item .answer { font-size:2.6cqw; }
@@ -66,7 +66,10 @@ body.mode-tv .qtext { font-size:max(40px,4.3cqw); font-weight:500; line-height:1
 body.mode-tv .timer-num { font-size:max(96px,9cqw); }
 body.mode-tv .timer-note { font-size:1.6cqw; }
 body.mode-tv .big { max-width:60ch; font-size:2.6cqw; }
-body.mode-tv .stage.totals table.scores { font-size:2.7cqw; }
+body.mode-tv .stage.totals table.scores { font-size:min(2.7cqw, calc(58cqw / var(--cols, 5))); }
+body.mode-tv .stage.totals table.scores th, body.mode-tv .stage.totals table.scores td { padding:.15em .45em; }
+.scores th small { display:block; font-size:.45em; font-weight:400; color:var(--muted); margin-top:.15em; }
+.scores td.win { color:var(--accent); }
 body.mode-tv .stage.review, body.mode-tv .stage.question { display:grid; }
 body.mode-tv .stage.question { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto auto minmax(0,1fr); }
 body.mode-tv .stage.question .qhead { grid-column:1; grid-row:1; align-self:center; }

@@ -421,3 +421,37 @@ def test_question_hidden_during_answer_entry_and_wait(world):
     assert visible("tv", "_app_tv.html") == (False, False)
     assert visible("player", "player.html", login="u1") == (False, False)
     assert "Ответы приняты" in render(g, settings, "tv", "_app_tv.html")
+
+
+def test_tv_totals_are_transposed_players_as_columns(world):
+    """На ТВ итоги — игроки столбцами (при росте числа игроков таблица не уходит за экран); у пульта
+    и на телефоне — по строке на игрока."""
+    db, events, settings = world
+    g = load(world)
+    host_command(db, g, "start_game", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    for rnd in (1, 2):
+        if rnd == 2:
+            host_command(db, g, "next_round", {}, T0)
+            host_command(db, g, "start_round", {}, T0)
+        for _ in g.round_questions():
+            host_command(db, g, "skip_question", {}, T0)
+            host_command(db, g, "next", {}, T0)
+        host_command(db, g, "to_review", {}, T0)
+        for _ in g.round_questions():
+            host_command(db, g, "mark", {"team": 1, "correct": "1"}, T0)
+            host_command(db, g, "mark", {"team": 2, "correct": "0"}, T0)
+            host_command(db, g, "review_next", {}, T0)
+    host_command(db, g, "next_round", {}, T0)  # SCORES -> RECAP
+    while g.phase != "TOTALS":
+        host_command(db, g, "recap_next", {}, T0)
+    tv = render(g, settings, "tv", "_app_tv.html")
+    head = tv.split("<tr><th>Игрок</th>", 1)[1].split("</tr>", 1)[0]
+    assert [t for t in re.findall(r"<th>(\w+)<small>", head)] == ["u1", "u2", "u3", "u4"]
+    assert (
+        'style="--cols:5"' in tv and tv.count("<tr><th>") == 4
+    )  # Командные/Личные/Обвинения/Сумма
+    assert "Победитель" in tv
+    for role, tpl, login in (("host", "_app_host.html", None), ("player", "player.html", "u1")):
+        html = render(g, settings, role, tpl, login=login)
+        assert "<th>Игрок</th><th>Команда</th>" in html and "--cols" not in html

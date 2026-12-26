@@ -114,13 +114,16 @@ h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 
 table.scores { border-collapse: collapse; margin: 8px auto; font-size: 1.2rem; }
 .tv table.scores { font-size: clamp(32px, 3.4vw, 64px); }
-.tv .stage.totals table.scores { font-size: clamp(24px, 2.7vw, 52px); }
+.tv .stage.totals table.scores { font-size: min(2.7vw, calc(58vw / var(--cols, 5))); }
+.tv .stage.totals table.scores th, .tv .stage.totals table.scores td { padding: 0.15em 0.45em; }
+table.scores th small { display: block; font-size: 0.45em; font-weight: 400; color: var(--muted); margin-top: 0.15em; }
+table.scores td.win { color: var(--accent); }
 .player table.scores { font-size: 1rem; }
 table.scores { font-variant-numeric: tabular-nums; }
 table.scores th, table.scores td { padding: 0.25em 0.8em; border-bottom: 1px solid var(--line); text-align: center; white-space: nowrap; }
 .player table.scores th, .player table.scores td { padding: 0.3em 0.5em; }
 table.scores th:first-child, table.scores td:first-child { text-align: left; }
-table.scores .total td { font-weight: 800; border-top: 3px solid var(--accent); }
+table.scores .total td, table.scores .total th { font-weight: 800; border-top: 3px solid var(--accent); }
 .winner { color: var(--accent); font-size: 1.6rem; margin-top: 0.6em; }
 .tv .winner { font-size: clamp(32px, 3.2vw, 60px); }
 
