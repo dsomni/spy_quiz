@@ -57,7 +57,18 @@ def create_app() -> FastAPI:
         app.router.routes = [r for r in app.router.routes if getattr(r, "name", "") != "public"]
         app.mount("/public", StaticFiles(directory=str(public_dir)), name="public")
         print(f"Адрес для QR (PUBLIC_URL): {settings.public_url}", flush=True)
-        config.warn_if_loopback(settings.public_url, out=sys.stdout)
+        container = config.in_container()
+        config.warn_if_loopback(settings.public_url, out=sys.stdout, container=container)
+        if not os.environ.get("PUBLIC_URL") and not container:
+            candidates = config.lan_candidates()
+            if len(candidates) > 1:  # VPN и т.п.: подсказываем задать нужный адрес явно
+                print(
+                    "Возможные адреса для QR: "
+                    + ", ".join(candidates)
+                    + ". Если выбран не тот, задайте PUBLIC_URL=http://<нужный адрес>:"
+                    + str(settings.port),
+                    flush=True,
+                )
         print(f"Админка: {settings.public_url}/admin/{settings.host_key}", flush=True)
         try:
             yield
