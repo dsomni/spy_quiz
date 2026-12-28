@@ -123,7 +123,7 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     _shot(page, "06-admin-questions-preview")
 
     # --- все входят в игру, u1 открывает пульт ---
-    for login, p in member_pages.items():
+    for _login, p in member_pages.items():
         p.goto(base + "/")
         p.get_by_role("link", name="Играть").click()
         p.wait_for_url(f"{base}/e/{EVENT}/play")
@@ -207,7 +207,9 @@ def _admin_client(base):
 
     client = httpx.Client(base_url=base, follow_redirects=False, timeout=20)
     html = client.get("/admin/login").text
-    token = re.search(r'name="_csrf" value="([^"]+)"', html).group(1)
+    match = re.search(r'name="_csrf" value="([^"]+)"', html)
+    assert match is not None, html[:200]
+    token = match.group(1)
     r = client.post(
         "/admin/login",
         data={
@@ -223,7 +225,9 @@ def _admin_client(base):
 
 def _csrf(client, path):
     html = client.get(path).text
-    return re.search(r'name="_csrf" value="([^"]+)"', html).group(1)
+    match = re.search(r'name="_csrf" value="([^"]+)"', html)
+    assert match is not None, html[:200]
+    return match.group(1)
 
 
 def test_preview_long_text_fits(server, browser_type):
@@ -248,7 +252,9 @@ def test_preview_long_text_fits(server, browser_type):
         data={"logins": "long", "min_questions": "0", "max_questions": "1", "_csrf": token},
     )
     assert r.status_code == 200
-    password = re.search(r'data-password="([^"]+)"', r.text).group(1)
+    match = re.search(r'data-password="([^"]+)"', r.text)
+    assert match is not None, r.text[:200]
+    password = match.group(1)
     long_question = ("Очень длинный вопрос для проверки переполнения экрана. " * 90)[:3900]
     long_answer = ("Длинный ответ. " * 60)[:950]
     for width, height in ((1280, 720), (1920, 1080)):
