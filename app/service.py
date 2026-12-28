@@ -179,46 +179,68 @@ def publish_images(
     return mapping, warnings
 
 
-def build_rounds(questions: list[Question], seed: int) -> list[list[Question]]:
-    """Раунд k = k-е вопросы всех авторов (по index) в случайном порядке; нумерация сквозная."""
+def build_rounds(
+    questions: list[Question], seed: int, min_round_size: int = 4
+) -> list[list[Question]]:
+    """Раунды по естественным группам: k-й вопрос каждого автора, кто его написал.
+
+    Естественные раунды идут по порядку; группа закрывается, когда в ней не меньше
+    эффективного минимума (min(min_round_size, число авторов)). Остаток присоединяется
+    к последней группе. Внутри группы порядок детерминированно перемешивается по seed.
+    """
     by_author: dict[str, list[Question]] = {}
     for q in questions:
         by_author.setdefault(q.author, []).append(q)
     for lst in by_author.values():
         lst.sort(key=lambda q: q.index)
-    n = min((len(lst) for lst in by_author.values()), default=0)
+    if not by_author:
+        return []
+    max_len = max(len(lst) for lst in by_author.values())
+    natural = [
+        [lst[k - 1] for lst in by_author.values() if len(lst) >= k] for k in range(1, max_len + 1)
+    ]
+    effective_min = max(1, min(int(min_round_size), len(by_author)))
+    groups: list[list[Question]] = []
+    current: list[Question] = []
+    for rnd in natural:
+        current.extend(rnd)
+        if len(current) >= effective_min:
+            groups.append(current)
+            current = []
+    if current:
+        if groups:
+            groups[-1].extend(current)
+        else:
+            groups.append(current)
     rng = random.Random(seed)
     rounds: list[list[Question]] = []
     num = 0
-    for k in range(1, n + 1):
-        kth = [lst[k - 1] for lst in by_author.values() if len(lst) >= k]
-        rng.shuffle(kth)
-        for pos, q in enumerate(kth, start=1):
+    for round_no, group in enumerate(groups, start=1):
+        rng.shuffle(group)
+        for pos, q in enumerate(group, start=1):
             num += 1
-            q.round, q.pos, q.num = k, pos, num
-        rounds.append(kth)
+            q.round, q.pos, q.num = round_no, pos, num
+        rounds.append(group)
     return rounds
 
 
-_CACHE: dict[tuple[str, int, int], tuple[list[str], list[Question], list[dict]] | str] = {}
+_CACHE: dict[tuple[str, int], tuple[list[str], list[Question], list[dict]] | str] = {}
 
 
-def read_questions(
-    events_dir: Path, event_id: str, min_per_author: int
-) -> tuple[list[str], list[Question], list[dict]]:
+def read_questions(events_dir: Path, event_id: str) -> tuple[list[str], list[Question], list[dict]]:
     """Читает и проверяет questions.json (кэш по mtime).
 
     Ошибки импорта содержат только id и тип проблемы, без текста вопросов.
     """
     path = event_dir(events_dir, event_id) / "questions.json"
     mtime = path.stat().st_mtime_ns if path.is_file() else 0
-    key = (str(path), mtime, int(min_per_author))
+    key = (str(path), mtime)
     cached = _CACHE.get(key)
     if cached is not None:
         if isinstance(cached, str):
             raise RuleError(cached)
         return cached
-    res = loader.load_event(path.parent, min_per_author=int(min_per_author))
+    res = loader.load_event(path.parent)
     if not res.ok:
         message = "questions.json: " + "; ".join(
             f"{e['id'] or '-'}: {e['problem']}" for e in res.errors
@@ -232,17 +254,11 @@ def read_questions(
 
 def event_data(events_dir: Path, event: dict) -> EventData:
     """Авторы, вопросы в порядке показа и раунды, собранные по seed мероприятия."""
-    authors, questions, warnings = read_questions(
-        events_dir, event["id"], int(event["min_per_author"])
+    authors, questions, warnings = read_questions(events_dir, event["id"])
+    rounds = build_rounds(
+        [replace(q) for q in questions], int(event["seed"]), int(event["min_round_size"])
     )
-    rounds = build_rounds([replace(q) for q in questions], int(event["seed"]))
-    used = {q.id for rnd in rounds for q in rnd}
-    unused = [
-        {"id": q.id, "problem": "лишний вопрос не используется"}
-        for q in questions
-        if q.id not in used
-    ]
-    return EventData(authors, [q for rnd in rounds for q in rnd], rounds, warnings + unused)
+    return EventData(authors, [q for rnd in rounds for q in rnd], rounds, warnings)
 
 
 def create_event(
@@ -251,7 +267,7 @@ def create_event(
     event_id: str,
     name: str | None = None,
     is_mock: bool = False,
-    min_per_author: int | None = None,
+    min_round_size: int = 4,
     seed: int | None = None,
 ) -> dict:
     if db.get_event(event_id):
@@ -259,8 +275,7 @@ def create_event(
     folder = event_dir(events_dir, event_id)
     if not folder.is_dir():
         raise RuleError("папка мероприятия не найдена")
-    mpa = int(min_per_author or 5)
-    probe = loader.load_event(folder, min_per_author=mpa)
+    probe = loader.load_event(folder)
     if not probe.ok:
         raise RuleError(
             "questions.json: "
@@ -271,7 +286,7 @@ def create_event(
         name or event_id,
         host_slug=secrets.token_urlsafe(24),
         seed=int(seed if seed is not None else secrets.randbits(31)),
-        min_per_author=mpa,
+        min_round_size=int(min_round_size),
         is_mock=is_mock,
     )
 
@@ -321,7 +336,6 @@ def rebuild_event_from_sources(
     settings,
     event_id: str,
     name: str | None = None,
-    min_per_author: int | None = None,
     source_dir: Path | None = None,
 ) -> dict:
     """Пересобирает questions.json и assets из source/<login>.pptx.
@@ -351,7 +365,6 @@ def rebuild_event_from_sources(
             "errors": [{"id": event_id, "problem": "в source нет файлов <login>.pptx"}],
         }
     result = import_folder(source)
-    mpa = int(min_per_author or 5)
     report = {
         "ok": not result.errors,
         "authors": list(result.authors),
@@ -364,7 +377,7 @@ def rebuild_event_from_sources(
     with tempfile.TemporaryDirectory(prefix="spyquiz-rebuild-") as tmp:
         tmp_events = Path(tmp)
         write_event(tmp_events, event_id, result, name=name)
-        errors = validate(tmp_events, event_id, mpa)
+        errors = validate(tmp_events, event_id)
         if errors:
             report["ok"] = False
             report["errors"] = [dict(e) for e in errors]
@@ -425,7 +438,7 @@ def create_mock_event(
             name,
             host_slug=secrets.token_urlsafe(24),
             seed=mock.MOCK_SEED,
-            min_per_author=mock.MOCK_MIN_PER_AUTHOR,
+            min_round_size=mock.MOCK_MIN_ROUND_SIZE,
             is_mock=True,
         )
     else:
@@ -435,12 +448,12 @@ def create_mock_event(
             name=name,
             seed=mock.MOCK_SEED,
             is_mock=True,
-            min_per_author=mock.MOCK_MIN_PER_AUTHOR,
+            min_round_size=mock.MOCK_MIN_ROUND_SIZE,
         )
         db.conn.execute("DELETE FROM teams WHERE event_id=?", (event_id,))
         db.conn.commit()
     _CACHE.clear()
-    read_questions(events_dir, event_id, mock.MOCK_MIN_PER_AUTHOR)  # проверка
+    read_questions(events_dir, event_id)  # проверка
     for i in range(1, players + 1):
         login = f"u{i}"
         db.upsert_player(event_id, login, team=1 if i % 2 else 2, is_captain=(i in (1, 2)))

@@ -23,6 +23,7 @@
     <dl class="event-meta">
       <div><dt>Авторы</dt><dd>{{ e.authors }}</dd></div>
       <div><dt>Вопросы</dt><dd>{{ e.questions }}</dd></div>
+      <div><dt>Раунды</dt><dd>{{ e.rounds_count }}{% if e.round_sizes %}<small>{{ e.round_sizes|join(', ') }}</small>{% endif %}</dd></div>
       <div><dt>Предупреждения</dt><dd class="{{ 'warn' if e.warnings else '' }}">{{ e.warnings }}</dd></div>
     </dl>
     <div class="event-card-foot">

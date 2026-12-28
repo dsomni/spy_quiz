@@ -438,6 +438,8 @@ def create_app() -> FastAPI:
             for ev in db().list_events():
                 row = db().load_game(ev["id"]) or {}
                 authors = questions = warnings = 0
+                rounds_count = 0
+                round_sizes: list[int] = []
                 try:
                     data = service.event_data(settings().events_dir, ev)
                     authors, questions, warnings = (
@@ -445,6 +447,8 @@ def create_app() -> FastAPI:
                         len(data.questions),
                         len(data.warnings),
                     )
+                    rounds_count = len(data.rounds)
+                    round_sizes = [len(rnd) for rnd in data.rounds]
                 except Exception:  # noqa: BLE001 — карточка не должна падать из-за битого questions.json
                     pass
                 fb = settings().events_dir / ev["id"] / "fallback" / f"{ev['id']}_game.html"
@@ -456,6 +460,8 @@ def create_app() -> FastAPI:
                         "authors": authors,
                         "questions": questions,
                         "warnings": warnings,
+                        "rounds_count": rounds_count,
+                        "round_sizes": round_sizes,
                         "fallback": fb.is_file(),
                         "is_mock": bool(ev["is_mock"]),
                         "managed": (settings().events_dir / ev["id"] / ".managed").is_file(),
@@ -485,6 +491,7 @@ def create_app() -> FastAPI:
                 warnings = list(data.warnings)
             except Exception as e:  # noqa: BLE001 — ошибки импорта показываем, но не тексты вопросов
                 warnings = [{"id": "-", "problem": str(e)}]
+            round_sizes = [len(rnd) for rnd in data.rounds] if data else []
             fallback = (
                 settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file()
@@ -527,6 +534,8 @@ def create_app() -> FastAPI:
                 authors=authors,
                 questions=questions,
                 warnings=warnings,
+                rounds_count=len(round_sizes),
+                round_sizes=round_sizes,
                 fallback=fallback,
                 sources=sources,
                 rules=rules,
@@ -673,15 +682,13 @@ def create_app() -> FastAPI:
             raise HTTPException(404, "снимок состояния ещё не создан")
         return FileResponse(path, filename=f"{event_id}_state.json", media_type="application/json")
 
-    def _finish_rebuild(event_id: str, name: str | None, min_per_author: int | None) -> dict:
+    def _finish_rebuild(event_id: str, name: str | None) -> dict:
         """Пересборка под LOCK; при успехе обновляет fallback."""
         with G.LOCK:
             row = db().load_game(event_id) or {}
             if (row.get("phase") or "SETUP") != "SETUP":
                 raise service.RuleError("презентации можно менять только в фазе SETUP")
-            report = service.rebuild_event_from_sources(
-                settings(), event_id, name=name, min_per_author=min_per_author
-            )
+            report = service.rebuild_event_from_sources(settings(), event_id, name=name)
             if report["ok"]:
                 from .fallback import ensure_fallback
 
@@ -823,7 +830,7 @@ def create_app() -> FastAPI:
         request: Request,
         name: str = Form(""),
         id: str = Form(""),
-        min_per_author: int = Form(5),
+        min_round_size: int = Form(4),
         files: list[UploadFile] = File(...),  # noqa: B008
         csrf: str = Form("", alias="_csrf"),
     ):
@@ -835,6 +842,9 @@ def create_app() -> FastAPI:
             return RedirectResponse("/admin/new", status_code=303)
         if db().get_event(event_id):
             flash(request, "Мероприятие уже существует", "bad")
+            return RedirectResponse("/admin/new", status_code=303)
+        if not 1 <= int(min_round_size) <= 20:
+            flash(request, "Минимум вопросов в раунде должен быть от 1 до 20", "bad")
             return RedirectResponse("/admin/new", status_code=303)
         payloads = [(upload.filename or "", await upload.read()) for upload in files]
 
@@ -850,7 +860,7 @@ def create_app() -> FastAPI:
                     shutil.rmtree(root, ignore_errors=True)
                     return errors, None
                 report = service.rebuild_event_from_sources(
-                    settings(), event_id, name=name.strip() or None, min_per_author=min_per_author
+                    settings(), event_id, name=name.strip() or None
                 )
                 if not report["ok"]:
                     shutil.rmtree(root, ignore_errors=True)
@@ -860,7 +870,7 @@ def create_app() -> FastAPI:
                     settings().events_dir,
                     event_id,
                     name=name.strip() or None,
-                    min_per_author=min_per_author,
+                    min_round_size=min_round_size,
                 )
                 (root / ".managed").write_text("created from admin\n", encoding="utf-8")
                 from .fallback import ensure_fallback
@@ -903,7 +913,6 @@ def create_app() -> FastAPI:
             ev = event(event_id)
             g = load_ticked(event_id)
             urls = g.public_images
-            used = {q.id for rnd in g.data.rounds for q in rnd}
             all_questions = []
             for q in g.data.questions:
                 all_questions.append(
@@ -918,7 +927,6 @@ def create_app() -> FastAPI:
                         "comment": html_with_images(g, q.comment_html, urls),
                         "answer_image": urls.get(q.answer_image or ""),
                         "time": q.time_sec,
-                        "unused": q.id not in used,
                     }
                 )
             authors = sorted(g.data.authors)
@@ -969,7 +977,7 @@ def create_app() -> FastAPI:
         request: Request,
         event_id: str,
         name: str = Form(""),
-        min_per_author: int = Form(5),
+        min_round_size: int = Form(4),
         seed: int = Form(0),
         shuffle: str = Form(""),
         csrf: str = Form("", alias="_csrf"),
@@ -982,18 +990,14 @@ def create_app() -> FastAPI:
             if (row.get("phase") or "SETUP") != "SETUP":
                 flash(request, "Настройки можно менять только в фазе SETUP", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+            if not 1 <= int(min_round_size) <= 20:
+                flash(request, "Минимум вопросов в раунде должен быть от 1 до 20", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
             fields: dict = {
                 "name": name.strip() or ev["name"],
-                "min_per_author": max(1, min_per_author),
+                "min_round_size": int(min_round_size),
             }
             fields["seed"] = secrets.randbits(31) if shuffle else int(seed)
-            try:
-                service.read_questions(
-                    settings().events_dir, event_id, int(fields["min_per_author"])
-                )
-            except service.RuleError as e:
-                flash(request, f"Настройки не сохранены: {e}", "bad")
-                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
             db().update_event(event_id, **fields)
             service._CACHE.clear()
             from .fallback import ensure_fallback

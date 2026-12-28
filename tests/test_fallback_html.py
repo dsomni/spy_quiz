@@ -15,7 +15,8 @@ pytest.importorskip("playwright", reason="Playwright не установлен (
 from app import scoring  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.fallback_html import Roster, build  # noqa: E402
-from app.service import create_mock_event, event_data, rules_text  # noqa: E402
+from app.loader import Question  # noqa: E402
+from app.service import EventData, build_rounds, create_mock_event, event_data, rules_text  # noqa: E402  # noqa: E402
 
 AUTHOR_LOGIN = re.compile(r"(?<![A-Za-z0-9_])u[1-4](?![A-Za-z0-9_])")
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
@@ -223,6 +224,58 @@ def test_score_parity_random_scenarios(browser, kit, mock):
     assert got["accusation"]["u1"] == 3 and got["accusation"]["u3"] == -2
     assert got["personal"]["u3"] == -1 * sum(1 for q in data.questions if q.author == "u3")
     assert {int(k): v for k, v in got["teamTotal"].items()} == {1: 8, 2: 8}  # 8 вопросов, все верно
+
+
+def test_score_parity_uneven_rounds(browser, tmp_path_factory):
+    """Паритет JS/Python на раундах разного размера (5,5,5,3 → 4,4,4,6)."""
+    from dataclasses import replace
+
+    counts = {"alice": 5, "bob": 5, "carol": 5, "dave": 3}
+    questions = [
+        Question(
+            id=f"{author}-{i}",
+            author=author,
+            index=i,
+            question_html="<p>вопрос</p>",
+            answer_html="<p>ответ</p>",
+        )
+        for author, n in counts.items()
+        for i in range(1, n + 1)
+    ]
+    rounds = build_rounds([replace(q) for q in questions], seed=5, min_round_size=4)
+    assert [len(r) for r in rounds] == [4, 4, 4, 6]
+    data = EventData(list(counts), [q for rnd in rounds for q in rnd], rounds, [])
+    roster = Roster(
+        [
+            {"login": "p1", "team": 1, "captain": True},
+            {"login": "p2", "team": 2, "captain": True},
+            {"login": "p3", "team": 1, "captain": False},
+            {"login": "p4", "team": 2, "captain": False},
+        ],
+        {1: "Команда 1", 2: "Команда 2"},
+        list(counts),
+    )
+    path = build(
+        tmp_path_factory.mktemp("uneven") / "game.html",
+        {"id": "uneven", "name": "Неравные раунды"},
+        data,
+        "# Правила\n\nТекст.",
+        tmp_path_factory.mktemp("uneven-events"),
+        roster,
+    )
+    _, page, errors = open_page(browser, path)
+    try:
+        rng = random.Random(11)
+        scenarios = [random_state(rng, data) for _ in range(30)]
+        results = page.evaluate(
+            "(states) => states.map((s) => Scoring.compute(SpyQuiz.PUB, SpyQuiz.SEC, s))",
+            scenarios,
+        )
+    finally:
+        page.context.close()
+    assert not errors, errors
+    for state, got in zip(scenarios, results, strict=True):
+        assert_parity(data, state, got)
 
 
 # ---------- 2. утечки ----------

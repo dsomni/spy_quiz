@@ -184,8 +184,8 @@ def test_write_event_matches_loader_and_has_no_pptx_metadata(tmp_path, decks):
         "alice-2-a.png",
         "alice-2-q.png",
     ]
-    assert importer.validate(tmp_path / "events", "party", min_per_author=1) == []
-    loaded = load_event(tmp_path / "events" / "party", min_per_author=1)
+    assert importer.validate(tmp_path / "events", "party") == []
+    loaded = load_event(tmp_path / "events" / "party")
     assert loaded.ok and len(loaded.questions) == 4 and loaded.authors == ["alice", "bob"]
     assert [q.id for q in loaded.questions][:1] == ["alice-1"]  # до build_rounds num = 0
     # картинки перекодированы без метаданных и отличаются от исходных байтов (перекодировка Pillow)
@@ -193,9 +193,7 @@ def test_write_event_matches_loader_and_has_no_pptx_metadata(tmp_path, decks):
 
     with Image.open(tmp_path / "events" / "party" / "assets" / "alice-2-q.png") as im:
         assert im.size == (32, 24) and not im.getexif()
-    assert importer.validate(tmp_path / "events", "party", min_per_author=5)[0][
-        "problem"
-    ].startswith("author alice: 3 valid questions, need 5")
+    assert importer.validate(tmp_path / "events", "party") == []
 
 
 def test_missing_required_shape_is_error_per_slide(tmp_path, template):
@@ -288,7 +286,7 @@ def test_import_script_writes_validates_and_creates(tmp_path, decks, monkeypatch
             timeout=120,
         )
 
-    r = run("--name", "Вечеринка", "--min-per-author", "1", "--create")
+    r = run("--name", "Вечеринка", "--min-round-size", "1", "--create")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Записано:" in r.stdout and "авторы: alice, bob" in r.stdout
     assert "Вход ведущего" in r.stdout and "http://q:8000/e/party/h/" in r.stdout
@@ -298,8 +296,8 @@ def test_import_script_writes_validates_and_creates(tmp_path, decks, monkeypatch
 
     created = Database(data / "game.db").get_event("party")
     assert created is not None and created["name"] == "Вечеринка"
-    r = run("--min-per-author", "5")  # структура: авторам не хватает вопросов
-    assert r.returncode == 1 and "author alice: 3 valid questions, need 5" in r.stdout
+    r = run("--min-round-size", "5")  # минимум ограничен числом авторов, вопросы валидны
+    assert r.returncode == 0 and "Записано:" in r.stdout
     assert "3600" not in r.stdout  # тексты вопросов в вывод не попадают
     r = subprocess.run(
         [sys.executable, str(root / "scripts" / "import_pptx.py"), str(tmp_path / "nope"), "x"],
@@ -325,7 +323,7 @@ def test_rebuild_event_from_sources_is_atomic_and_clears_assets(tmp_path, decks)
     (root / "assets").mkdir()
     (root / "assets" / "old.png").write_bytes(b"old")
     settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
-    report = service.rebuild_event_from_sources(settings, "ev", name="Тест", min_per_author=1)
+    report = service.rebuild_event_from_sources(settings, "ev", name="Тест")
     assert report["ok"], report
     assert report["questions"] == 4 and set(report["authors"]) == {"alice", "bob"}
     assert (root / "questions.json").is_file()
@@ -376,7 +374,7 @@ def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch)
         token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
         r = client.post(
             "/admin/new",
-            data={"name": "Тест", "id": "new", "min_per_author": "1", "_csrf": token},
+            data={"name": "Тест", "id": "new", "min_round_size": "1", "_csrf": token},
             files=[
                 (
                     "files",

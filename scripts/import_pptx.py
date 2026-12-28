@@ -27,7 +27,7 @@ def main(argv=None) -> int:
     ap.add_argument("folder", help="папка с файлами <login>.pptx")
     ap.add_argument("event_id", help="id мероприятия (папка events/<id>)")
     ap.add_argument("--name", default=None, help="название мероприятия")
-    ap.add_argument("--min-per-author", type=int, default=5, help="минимум вопросов на автора")
+    ap.add_argument("--min-round-size", type=int, default=4, help="минимум вопросов в раунде")
     ap.add_argument("--create", action="store_true", help="создать мероприятие после проверки")
     args = ap.parse_args(argv)
 
@@ -49,7 +49,6 @@ def main(argv=None) -> int:
         settings,
         args.event_id,
         name=args.name,
-        min_per_author=args.min_per_author,
         source_dir=source,
     )
     for w in report["warnings"]:
@@ -66,7 +65,7 @@ def main(argv=None) -> int:
             settings.events_dir,
             args.event_id,
             name=args.name,
-            min_per_author=args.min_per_author,
+            min_round_size=args.min_round_size,
         )
         service.announce_host_link(settings.public_url, ev["id"], ev["host_slug"])
         ensure_fallback(settings, ev, db)

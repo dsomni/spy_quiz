@@ -20,6 +20,7 @@
 <section class="panel">
   <h2>Обзор</h2>
   <p>Статус: <b>{{ v.phase }}</b> · авторов: {{ v.authors }} · вопросов: {{ v.questions }} · предупреждений: {{ v.warnings|length }}</p>
+  <p>Раундов: {{ v.rounds_count }}{% if v.round_sizes %} (размеры: {{ v.round_sizes|join(', ') }}){% endif %}</p>
   <div class="link-grid">
     <div><b>Пульт ведущего</b><br><a href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">{{ v.event.host_slug }}</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/host.svg" alt="QR ведущего"></div>
     <div><b>ТВ</b><br><a href="/e/{{ v.event.id }}/tv">открыть ТВ</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/join.svg" alt="QR игроков"></div>
@@ -80,7 +81,7 @@
   <form method="post" action="/admin/events/{{ v.event.id }}/settings" class="settings-form">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <label>Название<input name="name" value="{{ v.event.name }}"></label>
-    <label>Минимум вопросов на автора<input name="min_per_author" type="number" min="1" value="{{ v.event.min_per_author }}"></label>
+    <label>Минимум вопросов в раунде<input name="min_round_size" type="number" min="1" max="20" value="{{ v.event.min_round_size }}"></label>
     <label>Seed (перемешивание раундов)<input name="seed" type="number" value="{{ v.event.seed }}"></label>
     <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Сохранить</button>
     <button class="btn btn-secondary" type="submit" name="shuffle" value="1" {{ 'disabled' if v.phase != 'SETUP' }}>Перемешать раунды</button>

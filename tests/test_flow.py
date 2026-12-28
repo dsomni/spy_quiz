@@ -184,25 +184,25 @@ def test_admin_settings_and_rules(world):
     client, slug, db = world
     r = client.post(
         "/admin/events/mock/settings",
-        data={"name": "Новое название", "min_per_author": "2", "seed": "42", "_csrf": csrf(client)},
+        data={"name": "Новое название", "min_round_size": "2", "seed": "42", "_csrf": csrf(client)},
         follow_redirects=False,
     )
     assert r.status_code == 303
     ev = db.get_event("mock")
-    assert ev["name"] == "Новое название" and ev["min_per_author"] == 2 and ev["seed"] == 42
+    assert ev["name"] == "Новое название" and ev["min_round_size"] == 2 and ev["seed"] == 42
     r = client.post(
         "/admin/events/mock/settings",
-        data={"name": "Новое название", "min_per_author": "3", "seed": "42", "_csrf": csrf(client)},
+        data={"name": "Новое название", "min_round_size": "0", "seed": "42", "_csrf": csrf(client)},
         follow_redirects=False,
     )
     assert (
-        r.status_code == 303 and db.get_event("mock")["min_per_author"] == 2
+        r.status_code == 303 and db.get_event("mock")["min_round_size"] == 2
     )  # 3 невалидно для мока
     r = client.post(
         "/admin/events/mock/settings",
         data={
             "name": "Новое название",
-            "min_per_author": "2",
+            "min_round_size": "2",
             "seed": "42",
             "shuffle": "1",
             "_csrf": csrf(client),
@@ -231,13 +231,26 @@ def test_admin_settings_and_rules(world):
         "/admin/events/mock/settings",
         data={
             "name": "Не должно сохраниться",
-            "min_per_author": "3",
+            "min_round_size": "3",
             "seed": "1",
             "_csrf": csrf(client),
         },
         follow_redirects=False,
     )
     assert r.status_code == 303 and db.get_event("mock")["name"] == before
+
+
+def test_admin_event_shows_round_metadata(world):
+    client, slug, db = world
+    page = client.get("/admin/events/mock")
+    assert page.status_code == 200
+    assert "Раундов: 2" in page.text and "4, 4" in page.text
+    settings = client.get("/admin/events/mock?tab=settings")
+    assert 'name="min_round_size"' in settings.text
+    cards = client.get("/admin")
+    assert "Раунды" in cards.text and "4, 4" in cards.text
+    new_page = client.get("/admin/new")
+    assert 'name="min_round_size"' in new_page.text
 
 
 def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):

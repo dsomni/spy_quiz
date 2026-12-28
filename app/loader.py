@@ -8,7 +8,6 @@ from .sanitize import safe_asset_path, sanitize_html, text_of
 LOGIN_RE = re.compile(r"^[a-z0-9_.\-]+$")
 DEFAULT_TIME, MIN_TIME, MAX_TIME = 60, 15, 300
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
-MIN_PER_AUTHOR = 5
 HTML_FIELDS = ("question_html", "answer_html", "accepted_html", "comment_html")
 IMAGE_FIELDS = ("question_image", "answer_image")
 
@@ -67,7 +66,7 @@ def _check_image(root: Path, rel: str):
     return None
 
 
-def load_event(root: str | Path, min_per_author: int = MIN_PER_AUTHOR) -> LoadResult:
+def load_event(root: str | Path) -> LoadResult:
     root = Path(root)
     res = LoadResult()
     path = root / "questions.json"
@@ -161,8 +160,9 @@ def load_event(root: str | Path, min_per_author: int = MIN_PER_AUTHOR) -> LoadRe
             )
         )
 
+    if not res.questions:
+        _err(res, None, "no valid questions")
     for a in res.authors:
-        n = per_author.get(a, 0)
-        if n < min_per_author:
-            _err(res, None, f"author {a}: {n} valid questions, need {min_per_author}")
+        if per_author.get(a, 0) < 1:
+            _err(res, None, f"author {a}: no valid questions")
     return res

@@ -57,7 +57,7 @@ def test_mock_fixture_and_load(world):
     assert [q.num for q in g.data.questions] == list(range(1, 9))
     assert all(q.index == q.round for q in g.data.questions)  # k-й вопрос автора в раунде k
     assert all(g.has_questions(p.login) for p in g.players)
-    assert ev["min_per_author"] == 2 and len(ev["host_slug"]) >= 24
+    assert ev["min_round_size"] == 4 and len(ev["host_slug"]) >= 24
 
 
 def test_start_game_validation(world):
