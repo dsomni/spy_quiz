@@ -100,6 +100,9 @@ def test_export_import_roundtrip(world):
     old_q = db.list_questions("acct")
     new_q = db.list_questions("restored")
     assert [q["question_md"] for q in old_q] == [q["question_md"] for q in new_q]
+    restored_image = new_q[0]["question_image"]
+    assert restored_image.startswith("uploads/restored/")
+    assert (settings.data_dir / restored_image).is_file()
 
 
 def test_existing_user_not_overwritten(world):

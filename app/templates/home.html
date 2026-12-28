@@ -25,7 +25,7 @@
       {% endif %}
       <div class="row">
         {% if e.is_member and e.intake_open %}<a class="btn btn-primary" href="/e/{{ e.id }}/questions">Вопросы</a>{% endif %}
-        {% if not e.intake_open %}<a class="btn" href="/e/{{ e.id }}/play">Играть</a>{% endif %}
+        {% if e.is_member and not e.intake_open %}<a class="btn" href="/e/{{ e.id }}/play">Играть</a>{% endif %}
         {% if e.is_host %}<a class="btn" href="/e/{{ e.id }}/host">Ведущий</a>{% endif %}
         {% if v.is_admin %}<a class="btn btn-secondary" href="/admin/events/{{ e.id }}">В админку</a>{% endif %}
       </div>

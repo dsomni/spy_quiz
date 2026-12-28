@@ -223,6 +223,15 @@ def _check_questions(rows) -> list[dict]:
         for field in ("question_md", "answer_md", "accepted_md", "comment_md"):
             if not isinstance(row.get(field, ""), str):
                 raise TransferError(f"questions_db.json: {field} должен быть строкой")
+        for field in ("question_image", "answer_image"):
+            rel = row.get(field)
+            if rel is not None and (
+                not isinstance(rel, str)
+                or not rel.startswith("uploads/")
+                or rel.startswith("/")
+                or ".." in Path(rel).parts
+            ):
+                raise TransferError(f"questions_db.json: недопустимый путь {field}")
         t = row.get("time_sec")
         if t is not None and (not isinstance(t, int) or not MIN_TIME <= t <= MAX_TIME):
             raise TransferError("questions_db.json: time_sec вне диапазона")
@@ -298,9 +307,16 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
             if login not in user_logins:
                 raise TransferError(f"участник {login} без записи в users.json")
             member_logins.add(login)
+        old_uploads = f"uploads/{event['id']}/"
         for row in questions:
             if row["author"] not in member_logins:
                 raise TransferError(f"автор {row['author']} не состоит в мероприятии")
+            for field in ("question_image", "answer_image"):
+                rel = row.get(field)
+                if rel and not rel.startswith(old_uploads):
+                    raise TransferError("questions_db.json: картинка вне каталога мероприятия")
+                if rel:
+                    row[field] = f"uploads/{event_id}/" + rel[len(old_uploads) :]
         with tempfile.TemporaryDirectory(prefix="spyquiz-import-") as tmp:
             stage = Path(tmp)
             zf.extractall(stage)
