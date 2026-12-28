@@ -13,15 +13,16 @@
   </div>
 </div>
 <nav class="tabs">
-  {% if v.is_accounts %}
-    {% for key, label in [('overview','Обзор'),('members','Участники'),('questions','Вопросы'),('settings','Настройки'),('fallback','Резервный комплект')] %}
-      <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
-    {% endfor %}
+  {% set tabs = [('overview','Обзор'),('members','Участники')] %}
+  {% if v.is_file_source %}
+    {% set tabs = tabs + [('preview','Просмотр (спойлеры)')] %}
   {% else %}
-    {% for key, label in [('overview','Обзор'),('presentations','Презентации'),('preview','Просмотр (спойлеры)'),('settings','Настройки'),('fallback','Резервный комплект')] %}
-      <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
-    {% endfor %}
+    {% set tabs = tabs + [('questions','Вопросы')] %}
   {% endif %}
+  {% set tabs = tabs + [('settings','Настройки'),('fallback','Резервный комплект')] %}
+  {% for key, label in tabs %}
+    <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
+  {% endfor %}
 </nav>
 {% if v.tab == 'overview' %}
 <section class="panel">
@@ -139,6 +140,9 @@
 {% elif v.tab == 'questions' %}
 <section class="panel">
   <h2>Приём вопросов</h2>
+  {% if v.is_file_source %}
+  <p class="notice">Вопросы загружены из файла <code>questions.json</code>. Форма приёма и пересборка недоступны.</p>
+  {% else %}
   {% if v.intake_error %}<div class="flash flash-bad">Автозакрытие не удалось: {{ v.intake_error }}</div>{% endif %}
   <p>Приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b> · вопросов: <b>{{ v.questions }}</b> · участников: <b>{{ v.members|length }}</b></p>
   {% if v.intake_deadline %}<p>Срок приёма: <time data-ts="{{ v.intake_deadline }}">{{ v.intake_deadline|dt }}</time></p>{% endif %}
@@ -173,6 +177,7 @@
     <p><b>Внимание:</b> на экране просмотра видны вопросы и ответы всех участников. Если вы играете, это раскроет их.</p>
     <a class="btn btn-primary" href="/admin/events/{{ v.event.id }}/questions-preview">Просмотр вопросов</a>
   </div>
+  {% endif %}
 </section>
 {% elif v.tab == 'presentations' %}
 <section class="panel">

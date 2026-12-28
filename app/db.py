@@ -8,7 +8,8 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, name TEXT NOT NULL,
   host_slug TEXT NOT NULL, seed INTEGER NOT NULL, min_per_author INTEGER NOT NULL DEFAULT 5,
   min_round_size INTEGER NOT NULL DEFAULT 4, is_mock INTEGER NOT NULL DEFAULT 0,
-  managed INTEGER NOT NULL DEFAULT 0);
+  managed INTEGER NOT NULL DEFAULT 0,
+  questions_source TEXT NOT NULL DEFAULT 'form');  -- form | file
 CREATE TABLE IF NOT EXISTS players(event_id TEXT, login TEXT, team INTEGER,
   is_captain INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',  -- active | pending
   PRIMARY KEY(event_id, login));
@@ -91,6 +92,10 @@ class Database:
             ("host_login", "ALTER TABLE events ADD COLUMN host_login TEXT"),
             ("intake_open", "ALTER TABLE events ADD COLUMN intake_open INTEGER NOT NULL DEFAULT 0"),
             ("intake_deadline_ts", "ALTER TABLE events ADD COLUMN intake_deadline_ts REAL"),
+            (
+                "questions_source",
+                "ALTER TABLE events ADD COLUMN questions_source TEXT NOT NULL DEFAULT 'form'",
+            ),
         ):
             if name not in cols:
                 self.conn.execute(ddl)
@@ -126,11 +131,12 @@ class Database:
         host_login: str | None = None,
         intake_open: bool = False,
         intake_deadline_ts: float | None = None,
+        questions_source: str = "form",
     ) -> dict:
         self.conn.execute(
             "INSERT INTO events(id, name, host_slug, seed, min_round_size, is_mock, managed,"
-            " access_mode, host_login, intake_open, intake_deadline_ts)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            " access_mode, host_login, intake_open, intake_deadline_ts, questions_source)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 event_id,
                 name,
@@ -143,6 +149,7 @@ class Database:
                 host_login,
                 int(bool(intake_open)),
                 intake_deadline_ts,
+                questions_source,
             ),
         )
         self.conn.commit()
@@ -162,6 +169,7 @@ class Database:
             "host_login",
             "intake_open",
             "intake_deadline_ts",
+            "questions_source",
         }
         if not fields or set(fields) - allowed:
             raise ValueError("bad event fields")

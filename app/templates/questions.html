@@ -12,6 +12,9 @@
 </header>
 <main class="app">
   <h1>{{ v.event.name }}</h1>
+  {% if v.file_source %}
+  <div class="notice">Вопросы загружены из файла <code>questions.json</code>. Форма приёма вопросов недоступна.</div>
+  {% endif %}
   {% for f in v.flash %}<div class="flash flash-{{ f.kind }}">{{ f.text }}</div>{% endfor %}
   {% if not v.intake_open %}<div class="notice">Приём вопросов закрыт — список доступен только для чтения.</div>{% endif %}
   {% if v.intake_open and v.count < v.min_questions %}
@@ -45,7 +48,7 @@
   {% else %}
   <div class="empty-state"><b>Пока нет вопросов.</b>{% if v.intake_open %}<p>Добавьте первый вопрос.</p>{% endif %}</div>
   {% endif %}
-  {% if v.intake_open %}
+  {% if v.intake_open and not v.file_source %}
     {% if v.count < v.max_questions %}
     <p><a class="btn btn-primary" href="/e/{{ v.event.id }}/questions/new">+ Добавить вопрос</a></p>
     {% else %}<p class="notice">Достигнут максимум вопросов ({{ v.max_questions }}).</p>{% endif %}

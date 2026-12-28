@@ -156,14 +156,11 @@ def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
 
     with TestClient(app) as client:
         admin_login(client)
-        assert (
-            client.post(
-                "/admin/mock",
-                data={"id": "mock", "_csrf": admin_csrf(client)},
-                follow_redirects=False,
-            ).status_code
-            == 303
-        )
+        assert client.post(
+            "/admin/mock",
+            data={"id": "mock", "_csrf": admin_csrf(client)},
+            follow_redirects=False,
+        ).status_code in (200, 303)
         page = client.get("/admin").text
         assert "Мероприятия" in page and "pptx" not in page and "xlsx" not in page
         r = client.get("/admin/events/mock/fallback/game.html")

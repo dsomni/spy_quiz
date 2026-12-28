@@ -13,6 +13,7 @@ import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from . import accounts as A
 from . import loader
 from .db import Database
 from .loader import Question
@@ -295,6 +296,88 @@ def create_event(
         min_round_size=int(min_round_size),
         is_mock=is_mock,
     )
+
+
+def migrate_open_events(settings, db: Database) -> int:
+    """Переводит старые open-мероприятия в accounts с источником файла (Д2).
+
+    Для авторов questions.json и игроков создаются users со случайным паролем (хранится только
+    хэш) и memberships. pending-игроки удаляются. Идемпотентно.
+    """
+    converted = 0
+    for ev in db.list_events():
+        if ev.get("access_mode") != "open":
+            continue
+        try:
+            data = event_data(settings.events_dir, ev)
+        except RuleError as e:
+            log.warning("open-мероприятие %s не переведено: %s", ev["id"], e)
+            continue
+        logins = set(data.authors)
+        logins.update(p["login"] for p in db.list_players(ev["id"]))
+        for login in logins:
+            if db.get_user(login) is None:
+                db.create_user(login, A.hash_password(A.generate_password()))
+            if db.get_membership(ev["id"], login) is None:
+                count = sum(1 for q in data.questions if q.author == login)
+                db.add_membership(ev["id"], login, 0, max(10, count))
+        for player in db.list_players(ev["id"]):
+            if player["status"] == "pending":
+                db.delete_player(ev["id"], player["login"])
+        db.update_event(
+            ev["id"],
+            access_mode="accounts",
+            questions_source="file",
+            intake_open=0,
+        )
+        converted += 1
+    if converted:
+        log.info("переведено мероприятий: %d", converted)
+    return converted
+
+
+def create_event_from_questions_json(
+    db: Database,
+    events_dir: Path,
+    event_id: str,
+    name: str | None = None,
+    min_round_size: int = 4,
+) -> tuple[dict, list[tuple[str, str | None]]]:
+    """Мероприятие accounts из готовой папки questions.json.
+
+    Возвращает (event, [(login, пароль)]): пароль None, если логин уже существовал.
+    """
+    if db.get_event(event_id):
+        raise RuleError("мероприятие уже существует")
+    folder = event_dir(events_dir, event_id)
+    probe = loader.load_event(folder)
+    if not probe.ok:
+        raise RuleError(
+            "questions.json: "
+            + "; ".join(f"{e['id'] or '-'}: {e['problem']}" for e in probe.errors)
+        )
+    created: list[tuple[str, str | None]] = []
+    for author in probe.authors:
+        password = None
+        if db.get_user(author) is None:
+            password = A.generate_password()
+            db.create_user(author, A.hash_password(password))
+        count = sum(1 for q in probe.questions if q.author == author)
+        db.add_membership(event_id, author, 0, max(10, count))
+        created.append((author, password))
+    ev = db.create_event(
+        event_id,
+        name or event_id,
+        host_slug=secrets.token_urlsafe(24),
+        seed=secrets.randbits(31),
+        min_round_size=int(min_round_size),
+        managed=True,
+        access_mode="accounts",
+        intake_open=False,
+        questions_source="file",
+    )
+    _CACHE.clear()
+    return ev, created
 
 
 def create_accounts_event(
@@ -672,6 +755,9 @@ def create_mock_event(
             min_round_size=mock.MOCK_MIN_ROUND_SIZE,
             is_mock=True,
             managed=True,
+            access_mode="accounts",
+            intake_open=False,
+            questions_source="file",
         )
     else:
         db.clear_game(event_id)
@@ -682,6 +768,9 @@ def create_mock_event(
             is_mock=True,
             min_round_size=mock.MOCK_MIN_ROUND_SIZE,
             managed=True,
+            access_mode="accounts",
+            intake_open=False,
+            questions_source="file",
         )
         db.conn.execute("DELETE FROM teams WHERE event_id=?", (event_id,))
         db.conn.commit()
@@ -689,6 +778,9 @@ def create_mock_event(
     read_questions(events_dir, event_id)  # проверка
     for i in range(1, players + 1):
         login = f"u{i}"
+        if db.get_user(login) is None:
+            db.create_user(login, A.hash_password("1234"))
+        db.add_membership(event_id, login, 0, 10)
         db.upsert_player(event_id, login, team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
     db.set_team(event_id, 1, mock.MOCK_TEAM_NAMES[0])
     db.set_team(event_id, 2, mock.MOCK_TEAM_NAMES[1])

@@ -34,6 +34,7 @@ def main(argv=None) -> int:
         f"(игроков: {args.players}, вопросов: {args.authors * args.per_author})"
     )
     print(f"  {kit}")
+    print(f"  логины u1..u{args.players}, пароль 1234")
     return 0
 
 

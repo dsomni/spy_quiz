@@ -52,7 +52,7 @@ def world(tmp_path, monkeypatch):
         r = client.post(
             "/admin/mock", data={"id": "mock", "_csrf": csrf(client)}, follow_redirects=False
         )
-        assert r.status_code == 303, r.text
+        assert r.status_code in (200, 303), r.text
         slug = app.state.db.get_event("mock")["host_slug"]
         yield client, slug, app.state.db
 

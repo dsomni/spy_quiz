@@ -373,7 +373,8 @@ def test_pages_before_first_build_and_reset(world):
     assert page.status_code == 200 and "Вопросы ещё собираются" in page.text
     page = client.get("/e/acct/tv")
     assert page.status_code == 200 and "Вопросы ещё собираются" in page.text
-    r = client.post("/e/acct/host/cmd/start_game", data={})
+    token = re.findall(r'name="_csrf" value="([^"]+)"', client.get("/admin").text)[0]
+    r = client.post("/e/acct/host/cmd/start_game", data={}, headers={"X-CSRF-Token": token})
     assert r.status_code == 409 and "собираются" in r.text
     token = re.findall(r'name="_csrf" value="([^"]+)"', client.get("/admin/events/acct").text)[0]
     r = client.post("/admin/events/acct/reset", data={"_csrf": token}, follow_redirects=False)
