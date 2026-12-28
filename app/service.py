@@ -2,6 +2,7 @@
 
 import io
 import json
+import logging
 import os
 import random
 import re
@@ -17,6 +18,8 @@ from .db import Database
 from .loader import Question
 from .sanitize import sanitize_html, text_of
 from .textutil import md_to_html
+
+log = logging.getLogger("spy_quiz")
 
 EVENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 DEFAULT_RULES = (Path(__file__).with_name("default_rules.md")).read_text(encoding="utf-8")
@@ -565,7 +568,13 @@ def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
     _CACHE.clear()
     from .fallback import ensure_fallback
 
-    ensure_fallback(settings, ev, db)
+    try:
+        ensure_fallback(settings, ev, db)
+    except Exception as e:  # noqa: BLE001 — файлы собраны, комплект можно пересоздать вручную
+        log.warning("fallback не пересоздан для %s: %s", event_id, e)
+        warnings.append(
+            {"id": event_id, "problem": f"резервный комплект не пересоздан: {type(e).__name__}"}
+        )
     return {
         "ok": True,
         "errors": [],

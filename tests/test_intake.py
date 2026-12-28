@@ -475,3 +475,18 @@ def test_preview_remove_image_and_escape_error(world, monkeypatch):
     )
     assert r.status_code == 400
     assert "&lt;script&gt;" in r.text and "<script>" not in r.text
+
+
+def test_build_warns_when_fallback_fails(world, monkeypatch):
+    client, db, settings = world
+    add_member(db, "alice")
+    db.upsert_question("acct", "alice", 1, question_md="Вопрос", answer_md="Ответ")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("app.fallback.ensure_fallback", broken)
+    report = service.build_questions_from_db(settings, db, "acct")
+    assert report["ok"] is True
+    assert any("резервный комплект не пересоздан" in w["problem"] for w in report["warnings"])
+    assert (settings.events_dir / "acct" / "questions.json").is_file()
