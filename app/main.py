@@ -28,6 +28,7 @@ from .db import Database
 from .loader import LOGIN_RE
 from .render import build_view, render_fragment, templates
 from .snapshot import write_snapshot
+from .textutil import md_to_html
 
 STATIC_DIR = Path(__file__).resolve().with_name("static")
 log = logging.getLogger("spy_quiz")  # /frag: phase+version; LOG_LEVEL=DEBUG — каждый опрос
@@ -525,6 +526,7 @@ def create_app() -> FastAPI:
                 fallback=fallback,
                 sources=sources,
                 rules=rules,
+                rules_html=md_to_html(rules),
                 snapshot=snapshot,
                 title=ev["name"],
             ),
@@ -957,6 +959,83 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         request.session["preview_unlocked"] = 0
         return RedirectResponse(f"/admin/events/{event_id}/preview", status_code=303)
+
+    @app.post("/admin/events/{event_id}/settings")
+    def admin_settings(
+        request: Request,
+        event_id: str,
+        name: str = Form(""),
+        min_per_author: int = Form(5),
+        seed: int = Form(0),
+        shuffle: str = Form(""),
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        with G.LOCK:
+            ev = event(event_id)
+            row = db().load_game(event_id) or {}
+            if (row.get("phase") or "SETUP") != "SETUP":
+                flash(request, "Настройки можно менять только в фазе SETUP", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+            fields: dict = {
+                "name": name.strip() or ev["name"],
+                "min_per_author": max(1, min_per_author),
+            }
+            fields["seed"] = secrets.randbits(31) if shuffle else int(seed)
+            try:
+                service.read_questions(
+                    settings().events_dir, event_id, int(fields["min_per_author"])
+                )
+            except service.RuleError as e:
+                flash(request, f"Настройки не сохранены: {e}", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+            db().update_event(event_id, **fields)
+            service._CACHE.clear()
+            from .fallback import ensure_fallback
+
+            try:
+                ensure_fallback(settings(), event(event_id), db(), force=True)
+            except service.RuleError as e:
+                flash(request, f"Настройки сохранены, но комплект не пересобран: {e}", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+        flash(request, "Настройки сохранены", "ok")
+        return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+
+    @app.post("/admin/events/{event_id}/rules")
+    def admin_rules(
+        request: Request,
+        event_id: str,
+        rules: str = Form(""),
+        reset: str = Form(""),
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        if len(rules) > 20000:
+            flash(request, "Правила слишком длинные (максимум 20 000 символов)", "bad")
+            return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+        with G.LOCK:
+            event(event_id)
+            row = db().load_game(event_id) or {}
+            if (row.get("phase") or "SETUP") != "SETUP":
+                flash(request, "Правила можно менять только в фазе SETUP", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+            path = service.event_dir(settings().events_dir, event_id) / "rules.md"
+            if reset:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_text(rules, encoding="utf-8")
+            service._CACHE.clear()
+            from .fallback import ensure_fallback
+
+            try:
+                ensure_fallback(settings(), event(event_id), db(), force=True)
+            except service.RuleError as e:
+                flash(request, f"Правила сохранены, но комплект не пересобран: {e}", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+        flash(request, "Правила сброшены" if reset else "Правила сохранены", "ok")
+        return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
 
     def fallback_file(event_id: str) -> FileResponse:
         from .fallback import ensure_fallback
