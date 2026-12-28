@@ -507,6 +507,21 @@ def create_app() -> FastAPI:
         if report["ok"]:
             db().update_event(event_id, intake_open=0)
 
+    def questions_missing(event_id: str) -> bool:
+        ev = db().get_event(event_id)
+        return bool(
+            ev
+            and ev.get("access_mode") == "accounts"
+            and not (settings().events_dir / event_id / "questions.json").is_file()
+        )
+
+    def collecting_page(event_id: str) -> HTMLResponse:
+        ev = db().get_event(event_id) or {"name": event_id}
+        return page(
+            "collecting.html",
+            {"event_name": ev["name"], "event_id": event_id, "title": "Вопросы ещё собираются"},
+        )
+
     def question_form_values(q: dict | None = None) -> dict:
         if q:
             return {
@@ -978,9 +993,20 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             event(event_id)
-            g = G.Game.load(db(), settings().events_dir, event_id)
-            g.reset(db())
-            g.save(db())
+            row = db().load_game(event_id) or {}
+            db().clear_game(event_id)
+            db().save_game(
+                event_id,
+                phase="SETUP",
+                round=None,
+                pos=None,
+                step=0,
+                deadline_ts=None,
+                paused_left=None,
+                auto_step_ts=None,
+                host_qr_visible=1,
+                version=int(row.get("version") or 0) + 1,
+            )
         flash(request, "Игра сброшена", "ok")
         return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
 
@@ -1924,6 +1950,8 @@ def create_app() -> FastAPI:
     def tv(event_id: str):
         with G.LOCK:
             event(event_id)
+            if questions_missing(event_id):
+                return collecting_page(event_id)
             g = load_ticked(event_id)
             v = build_view(g, "tv", settings())
             return page("tv.html", v)
@@ -1941,6 +1969,8 @@ def create_app() -> FastAPI:
     def host(event_id: str, slug: str):
         with G.LOCK:
             host_event(event_id, slug)
+            if questions_missing(event_id):
+                return collecting_page(event_id)
             g = load_ticked(event_id)
             return page("host.html", build_view(g, "host", settings()))
 
@@ -1948,6 +1978,11 @@ def create_app() -> FastAPI:
     def host_frag(event_id: str, slug: str, v: int = -1):
         with G.LOCK:
             host_event(event_id, slug)
+            if questions_missing(event_id):
+                return HTMLResponse(
+                    '<div class="notice">Вопросы ещё собираются</div>',
+                    headers={"Cache-Control": "no-store"},
+                )
             if unchanged(event_id, v):
                 return Response(status_code=304)
             g = load_ticked(event_id)
@@ -1956,9 +1991,14 @@ def create_app() -> FastAPI:
     @app.post("/e/{event_id}/h/{slug}/cmd/{cmd}")
     async def host_cmd(event_id: str, slug: str, cmd: str, request: Request, v: int = -1):
         form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
-        return await run_in_threadpool(
-            do_host, event_id, slug, cmd, form, v
-        )  # LOCK и БД — вне event loop
+        try:
+            return await run_in_threadpool(
+                do_host, event_id, slug, cmd, form, v
+            )  # LOCK и БД — вне event loop
+        except service.RuleError as e:
+            if questions_missing(event_id):
+                raise HTTPException(409, "Вопросы ещё собираются") from e
+            raise
 
     @app.get("/e/{event_id}/h/{slug}/totals.csv")
     def host_totals_csv(event_id: str, slug: str):
@@ -2001,6 +2041,8 @@ def create_app() -> FastAPI:
     def host_session_page(event_id: str, request: Request):
         require_host_session(request, event_id)
         with G.LOCK:
+            if questions_missing(event_id):
+                return collecting_page(event_id)
             g = load_ticked(event_id)
             return page("host.html", session_host_view(g))
 
@@ -2008,6 +2050,11 @@ def create_app() -> FastAPI:
     def host_session_frag(event_id: str, request: Request, v: int = -1):
         require_host_session(request, event_id)
         with G.LOCK:
+            if questions_missing(event_id):
+                return HTMLResponse(
+                    '<div class="notice">Вопросы ещё собираются</div>',
+                    headers={"Cache-Control": "no-store"},
+                )
             if unchanged(event_id, v):
                 return Response(status_code=304)
             g = load_ticked(event_id)
@@ -2017,7 +2064,12 @@ def create_app() -> FastAPI:
     async def host_session_cmd(event_id: str, cmd: str, request: Request, v: int = -1):
         require_host_session(request, event_id)
         form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
-        return await run_in_threadpool(do_host_core, event_id, cmd, form, v, True)
+        try:
+            return await run_in_threadpool(do_host_core, event_id, cmd, form, v, True)
+        except service.RuleError as e:
+            if questions_missing(event_id):
+                raise HTTPException(409, "Вопросы ещё собираются") from e
+            raise
 
     @app.get("/e/{event_id}/host/totals.csv")
     def host_session_totals_csv(event_id: str, request: Request):

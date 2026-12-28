@@ -365,3 +365,17 @@ def test_rebuild_rejected_outside_setup(world):
     )
     assert "Сначала сбросьте игру" in r.text
     assert path.read_bytes() == before
+
+
+def test_pages_before_first_build_and_reset(world):
+    client, db, settings = world
+    page = client.get("/e/acct/host")
+    assert page.status_code == 200 and "Вопросы ещё собираются" in page.text
+    page = client.get("/e/acct/tv")
+    assert page.status_code == 200 and "Вопросы ещё собираются" in page.text
+    r = client.post("/e/acct/host/cmd/start_game", data={})
+    assert r.status_code == 409 and "собираются" in r.text
+    token = re.findall(r'name="_csrf" value="([^"]+)"', client.get("/admin/events/acct").text)[0]
+    r = client.post("/admin/events/acct/reset", data={"_csrf": token}, follow_redirects=False)
+    assert r.status_code == 303
+    assert db.load_game("acct")["phase"] == "SETUP"
