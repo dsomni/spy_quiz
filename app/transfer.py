@@ -2,6 +2,7 @@
 
 import io
 import json
+import re
 import secrets
 import shutil
 import tempfile
@@ -42,6 +43,27 @@ EVENT_FIELDS = (
 
 class TransferError(ValueError):
     """Ошибка архива: текст показывается администратору."""
+
+
+_UPLOAD_REL_RE = re.compile(
+    r"^uploads/([a-z0-9][a-z0-9_-]{0,63})/([a-z0-9_.\-]{2,32})/"
+    r"([a-f0-9]{32}\.(?:png|jpg|gif|webp))$"
+)
+
+
+def _check_upload_rel(rel, author: str, old_id: str, new_id: str) -> str:
+    """Путь картинки в questions_db.json: strict формат и совпадение автора."""
+    if not isinstance(rel, str):
+        raise TransferError("questions_db.json: путь картинки должен быть строкой")
+    match = _UPLOAD_REL_RE.match(rel)
+    if not match:
+        raise TransferError(f"questions_db.json: недопустимый путь картинки {rel!r}")
+    event_part, author_part, name = match.groups()
+    if author_part != author:
+        raise TransferError("questions_db.json: автор картинки не совпадает с автором вопроса")
+    if event_part not in (old_id, new_id):
+        raise TransferError("questions_db.json: картинка принадлежит другому мероприятию")
+    return name
 
 
 def _json_bytes(payload) -> bytes:
@@ -307,16 +329,21 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
             if login not in user_logins:
                 raise TransferError(f"участник {login} без записи в users.json")
             member_logins.add(login)
-        old_uploads = f"uploads/{event['id']}/"
+        archive_names = {info.filename for info in infos if not info.is_dir()}
+        old_id = str(event["id"])
         for row in questions:
             if row["author"] not in member_logins:
                 raise TransferError(f"автор {row['author']} не состоит в мероприятии")
             for field in ("question_image", "answer_image"):
                 rel = row.get(field)
-                if rel and not rel.startswith(old_uploads):
-                    raise TransferError("questions_db.json: картинка вне каталога мероприятия")
-                if rel:
-                    row[field] = f"uploads/{event_id}/" + rel[len(old_uploads) :]
+                if not rel:
+                    continue
+                name = _check_upload_rel(rel, row["author"], old_id, event_id)
+                if f"uploads/{row['author']}/{name}" not in archive_names:
+                    raise TransferError(
+                        f"questions_db.json: файл картинки отсутствует в архиве ({rel})"
+                    )
+                row[field] = f"uploads/{event_id}/{row['author']}/{name}"
         with tempfile.TemporaryDirectory(prefix="spyquiz-import-") as tmp:
             stage = Path(tmp)
             zf.extractall(stage)

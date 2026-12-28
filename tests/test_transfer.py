@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app import accounts as A
-from app import config, service, transfer
+from app import config, intake, service, transfer
 from app import game as G
 from app.config import Settings
 from app.main import app
@@ -103,6 +103,11 @@ def test_export_import_roundtrip(world):
     restored_image = new_q[0]["question_image"]
     assert restored_image.startswith("uploads/restored/")
     assert (settings.data_dir / restored_image).is_file()
+    report = service.build_questions_from_db(settings, db, "restored")
+    assert report["ok"], report
+    old_image = db.list_questions("acct")[0]["question_image"]
+    intake.delete_upload(settings, restored_image)
+    assert (settings.data_dir / old_image).is_file()
 
 
 def test_existing_user_not_overwritten(world):
@@ -165,3 +170,25 @@ def test_rollback_on_error(world, monkeypatch):
     assert db.get_event("restored3") is None
     assert not (settings.events_dir / "restored3").exists()
     assert not (settings.data_dir / "uploads" / "restored3").exists()
+
+
+def _rewrite_zip(data: bytes, replacement: dict[str, bytes]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w") as dst:
+        for info in src.infolist():
+            dst.writestr(info, replacement.get(info.filename, src.read(info.filename)))
+    return out.getvalue()
+
+
+def test_import_rejects_bad_image_paths(world):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+    questions = json.loads(zipfile.ZipFile(io.BytesIO(data)).read("questions_db.json"))
+    questions[0]["question_image"] = "../game.db"
+    bad = _rewrite_zip(data, {"questions_db.json": json.dumps(questions).encode()})
+    with pytest.raises(transfer.TransferError, match="недопустимый путь"):
+        transfer.import_event(settings, db, bad, "badpath")
+    questions[0]["question_image"] = "uploads/acct/alice/" + "b" * 32 + ".png"
+    missing = _rewrite_zip(data, {"questions_db.json": json.dumps(questions).encode()})
+    with pytest.raises(transfer.TransferError, match="отсутствует"):
+        transfer.import_event(settings, db, missing, "missingfile")

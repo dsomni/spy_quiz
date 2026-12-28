@@ -477,7 +477,15 @@ def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
             rel = row.get(field_name)
             if not rel:
                 continue
-            src = Path(settings.data_dir) / rel
+            src = (Path(settings.data_dir) / rel).resolve()
+            uploads_root = (Path(settings.data_dir) / "uploads").resolve()
+            try:
+                src.relative_to(uploads_root)
+            except ValueError:
+                errors.append(
+                    {"id": qid, "problem": f"картинка {field_name} вне каталога загрузок"}
+                )
+                continue
             if not src.is_file():
                 errors.append({"id": qid, "problem": f"картинка {field_name} не найдена"})
                 continue

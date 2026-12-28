@@ -61,7 +61,12 @@ def save_upload(settings, event_id: str, author: str, data: bytes, ext: str) -> 
 def delete_upload(settings, rel: str | None) -> None:
     if not rel:
         return
-    path = Path(settings.data_dir) / rel
+    root = (Path(settings.data_dir) / "uploads").resolve()
+    path = (Path(settings.data_dir) / rel).resolve()
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return  # путь вне каталога загрузок не трогаем
     path.unlink(missing_ok=True)
 
 
