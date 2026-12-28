@@ -335,3 +335,14 @@ def test_delete_member_removes_player(world):
     assert r.status_code == 303
     assert all(p["login"] != "alice" for p in db.list_players("acct"))
     assert db.load_game("acct")["version"] > before_version
+
+
+def test_login_redirect_uses_real_path(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    anon = TestClient(app)
+    r = anon.get("/e/acct/questions", follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/?next=/e/acct/questions"
+    login_user(anon, "alice", "1234", next="/e/acct/questions")
+    assert anon.get("/e/acct/questions").status_code == 200

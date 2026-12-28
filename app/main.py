@@ -406,11 +406,15 @@ def create_app() -> FastAPI:
             dt += timedelta(minutes=int(tz_offset_min))
         return dt.timestamp()
 
+    def request_target(request: Request) -> str:
+        query = request.url.query
+        return request.url.path + (f"?{query}" if query else "")
+
     def require_member(request: Request, event_id: str) -> tuple[dict, str]:
         """Участник accounts-мероприятия: сессия + запись в memberships."""
         user = current_user(request)
         if not user:
-            raise UserLoginRequired(f"/e/{event_id}/play")
+            raise UserLoginRequired(request_target(request))
         ev = event(event_id)
         if ev.get("access_mode") != "accounts":
             raise HTTPException(404, "мероприятие не найдено")
@@ -1940,7 +1944,7 @@ def create_app() -> FastAPI:
             return event(event_id)
         user = current_user(request)
         if not user:
-            raise UserLoginRequired(f"/e/{event_id}/host")
+            raise UserLoginRequired(request_target(request))
         ev = event(event_id)
         if ev.get("access_mode") != "accounts":
             raise HTTPException(404, "мероприятие не найдено")
