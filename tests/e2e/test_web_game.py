@@ -99,7 +99,7 @@ def qr_loaded(page, sel):
 def world_reset(server):
     """Сброс игры через админку (нужно между прогонами: сервер один на сессию)."""
     r = admin_post(server, "/admin/events/mock/reset")
-    assert r.status in (200, 303), r.status
+    assert r.status_code in (200, 303), r.status_code
 
 
 class Host:
