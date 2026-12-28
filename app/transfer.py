@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import service
-from .config import MAX_UNPACKED_BYTES, MAX_UPLOAD_BYTES
+from .config import MAX_IMPORT_BYTES, MAX_UNPACKED_BYTES
 from .loader import LOGIN_RE, MAX_TIME, MIN_TIME
 
 FORMAT = 1
@@ -28,6 +28,18 @@ ALLOWED_FILES = {
     "questions.json",
 }
 ALLOWED_DIRS = {"uploads", "assets", "source", "fallback"}
+GAME_PHASES = {
+    "SETUP",
+    "READY",
+    "Q_DISCUSS",
+    "Q_ANSWER",
+    "Q_WAIT",
+    "MOLE",
+    "REVIEW",
+    "SCORES",
+    "RECAP",
+    "TOTALS",
+}
 EVENT_FIELDS = (
     "id",
     "name",
@@ -260,10 +272,56 @@ def _check_questions(rows) -> list[dict]:
     return rows
 
 
+def _validate_game(game: dict) -> None:
+    """Структурная проверка game.json: игроки, команды, ответы, отметки, обвинения, skips, фаза."""
+    for p in game["players"]:
+        if not isinstance(p, dict):
+            raise TransferError("game.json: игрок должен быть объектом")
+        _check_login(p.get("login"))
+        if p.get("team") not in (None, 1, 2):
+            raise TransferError("game.json: team должен быть 1, 2 или null")
+        if p.get("status", "active") not in ("active", "pending"):
+            raise TransferError("game.json: status должен быть active или pending")
+    for t in game["teams"]:
+        if not isinstance(t, dict) or t.get("idx") not in (1, 2):
+            raise TransferError("game.json: idx команды должен быть 1 или 2")
+        if not isinstance(t.get("name", ""), str):
+            raise TransferError("game.json: имя команды должно быть строкой")
+    for a in game["answers"]:
+        if not isinstance(a, dict) or not isinstance(a.get("question_id"), str):
+            raise TransferError("game.json: answers должен содержать question_id")
+        if a.get("team") not in (1, 2) or not isinstance(a.get("text", ""), str):
+            raise TransferError("game.json: answers содержит неверные поля")
+    for m in game["marks"]:
+        if not isinstance(m, dict) or not isinstance(m.get("question_id"), str):
+            raise TransferError("game.json: marks должен содержать question_id")
+        if m.get("team") not in (1, 2) or not isinstance(m.get("correct"), int | bool):
+            raise TransferError("game.json: marks содержит неверные поля")
+    for a in game["accusations"]:
+        if not isinstance(a, dict) or not isinstance(a.get("round"), int):
+            raise TransferError("game.json: accusations должен содержать round")
+        _check_login(a.get("accuser"))
+        _check_login(a.get("suspect"))
+        if not isinstance(a.get("question_id"), str):
+            raise TransferError("game.json: accusations должен содержать question_id")
+    for s in game["skips"]:
+        if not isinstance(s, dict) or not isinstance(s.get("round"), int):
+            raise TransferError("game.json: skips должен содержать round")
+        _check_login(s.get("player"))
+    g = game["game"]
+    if g.get("phase", "SETUP") not in GAME_PHASES:
+        raise TransferError("game.json: неизвестная фаза игры")
+    for key in ("round", "pos"):
+        if g.get(key) is not None and not isinstance(g[key], int):
+            raise TransferError(f"game.json: {key} должен быть целым или null")
+    if not isinstance(g.get("step", 0), int):
+        raise TransferError("game.json: step должен быть целым")
+
+
 def import_event(settings, db, data: bytes, event_id: str) -> dict:
     """Восстанавливает мероприятие из ZIP. Все проверки до записи; откат при любой ошибке."""
-    if len(data) > MAX_UPLOAD_BYTES:
-        raise TransferError("архив больше 50 МБ")
+    if len(data) > MAX_IMPORT_BYTES:
+        raise TransferError("архив больше 500 МБ")
     event_id = (event_id or "").strip().lower()
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
@@ -309,6 +367,7 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
             raise TransferError("users.json и memberships.json должны быть списками")
         if not isinstance(game, dict):
             raise TransferError("game.json должен быть объектом")
+        _validate_game(game)
         for key in ("players", "teams", "answers", "marks", "accusations", "skips"):
             if not isinstance(game.get(key), list):
                 raise TransferError(f"game.json: поле {key} должно быть списком")

@@ -28,6 +28,7 @@ LOGIN_WINDOW_SEC = 60
 LOGIN_MAX_FAILS = 10
 # Лимиты загрузок (ТЗ 11): архив целиком и распакованный.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_IMPORT_BYTES = 500 * 1024 * 1024
 MAX_UNPACKED_BYTES = 200 * 1024 * 1024
 
 

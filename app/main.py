@@ -1922,9 +1922,12 @@ def create_app() -> FastAPI:
     @app.get("/admin/events/{event_id}/export.zip", dependencies=[Depends(require_admin)])
     def admin_export_zip(event_id: str, include_optional: int = 0):
         with G.LOCK:
-            data = transfer.export_event(
-                settings(), db(), event_id, include_optional=bool(include_optional)
-            )
+            try:
+                data = transfer.export_event(
+                    settings(), db(), event_id, include_optional=bool(include_optional)
+                )
+            except transfer.TransferError as e:
+                raise HTTPException(404, str(e)) from e
         return Response(
             content=data,
             media_type="application/zip",
@@ -1943,7 +1946,7 @@ def create_app() -> FastAPI:
     ):
         require_admin(request)
         check_csrf(request, csrf)
-        data = await read_limited(file, config.MAX_UPLOAD_BYTES + 1, "архив больше 50 МБ")
+        data = await read_limited(file, config.MAX_IMPORT_BYTES + 1, "архив больше 500 МБ")
 
         def work():
             with G.LOCK:

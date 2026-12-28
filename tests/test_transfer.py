@@ -148,8 +148,8 @@ def test_duplicate_id_and_bad_paths(world):
 def test_size_limits(world, monkeypatch):
     client, db, settings = world
     data = transfer.export_event(settings, db, "acct")
-    monkeypatch.setattr(transfer, "MAX_UPLOAD_BYTES", 10)
-    with pytest.raises(transfer.TransferError, match="50 МБ"):
+    monkeypatch.setattr(transfer, "MAX_IMPORT_BYTES", 10)
+    with pytest.raises(transfer.TransferError, match="500 МБ"):
         transfer.import_event(settings, db, data, "x4")
     monkeypatch.undo()
     monkeypatch.setattr(transfer, "MAX_UNPACKED_BYTES", 10)
@@ -192,3 +192,19 @@ def test_import_rejects_bad_image_paths(world):
     missing = _rewrite_zip(data, {"questions_db.json": json.dumps(questions).encode()})
     with pytest.raises(transfer.TransferError, match="отсутствует"):
         transfer.import_event(settings, db, missing, "missingfile")
+
+
+def test_import_rejects_bad_game_json(world):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+    game = json.loads(zipfile.ZipFile(io.BytesIO(data)).read("game.json"))
+    game["players"].append({"login": "bad login!", "team": 1, "status": "active"})
+    bad = _rewrite_zip(data, {"game.json": json.dumps(game).encode()})
+    with pytest.raises(transfer.TransferError, match="недопустимый логин"):
+        transfer.import_event(settings, db, bad, "badgame")
+
+
+def test_export_unknown_event_returns_404(world):
+    client, db, settings = world
+    r = client.get("/admin/events/nope/export.zip")
+    assert r.status_code == 404

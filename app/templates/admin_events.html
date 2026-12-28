@@ -50,7 +50,7 @@
 </section>
 <section class="panel" id="import-zip">
   <h2>Восстановить из ZIP</h2>
-  <p class="muted">Архив выгрузки мероприятия. Поле id можно оставить пустым — возьмётся из <code>event.json</code>. Существующие логины не перезаписываются.</p>
+  <p class="muted">Архив выгрузки мероприятия (до 500 МБ, распакованный — до 200 МБ). Поле id можно оставить пустым — возьмётся из <code>event.json</code>. Существующие логины не перезаписываются.</p>
   <form method="post" action="/admin/import" enctype="multipart/form-data" class="inline-form" data-upload>
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <input type="file" name="file" accept=".zip" required>
