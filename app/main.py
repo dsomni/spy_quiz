@@ -424,11 +424,31 @@ def create_app() -> FastAPI:
         user = current_user(request)
         return bool(user and ev.get("host_login") and user == ev["host_login"])
 
+    def bump_game_version(event_id: str) -> None:
+        """Повышает версию игры, чтобы опрос ведущего/ТВ получил новое лобби."""
+        row = db().load_game(event_id) or {}
+        db().save_game(
+            event_id,
+            phase=row.get("phase") or "SETUP",
+            round=row.get("round"),
+            pos=row.get("pos"),
+            step=row.get("step") or 0,
+            deadline_ts=row.get("deadline_ts"),
+            paused_left=row.get("paused_left"),
+            auto_step_ts=row.get("auto_step_ts"),
+            host_qr_visible=(
+                int(row["host_qr_visible"]) if row.get("host_qr_visible") is not None else 1
+            ),
+            version=int(row.get("version") or 0) + 1,
+        )
+
     def activate_member(event_id: str, login: str) -> None:
         """Участник accounts-мероприятия сразу становится активным игроком (без pending)."""
         row = next((p for p in db().list_players(event_id) if p["login"] == login), None)
+        changed = False
         if row is None:
             db().upsert_player(event_id, login, status="active")
+            changed = True
         elif row["status"] != "active":
             db().upsert_player(
                 event_id,
@@ -437,6 +457,9 @@ def create_app() -> FastAPI:
                 is_captain=bool(row["is_captain"]),
                 status="active",
             )
+            changed = True
+        if changed:
+            bump_game_version(event_id)
 
     def accounts_members(event_id: str) -> list[dict]:
         """Участники с числом вопросов и ролью ведущего — для таблицы админки."""

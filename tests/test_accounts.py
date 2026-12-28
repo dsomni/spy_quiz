@@ -299,3 +299,22 @@ def test_admin_tabs_visibility(world):
     assert "Участники" in page.text and "Вопросы" in page.text
     assert "Презентации" not in page.text
     assert "Презентации" not in client.get("/admin/events/acct").text
+
+
+def test_lobby_updates_when_member_joins(world):
+    client, db, settings = world
+    write_questions(settings)
+    add_member(db, "alice")
+    add_member(db, "bob")
+    db.update_event("acct", intake_open=0, host_login="alice")
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    assert alice.get("/e/acct/play").status_code == 200
+    old_version = db.load_game("acct")["version"]
+    bob = TestClient(app)
+    login_user(bob, "bob", "1234")
+    assert bob.get("/e/acct/play").status_code == 200
+    assert db.load_game("acct")["version"] > old_version
+    r = client.get(f"/e/acct/host/frag?v={old_version}")
+    assert r.status_code == 200
+    assert "alice" in r.text and "bob" in r.text
