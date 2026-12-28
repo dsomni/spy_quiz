@@ -1,6 +1,9 @@
 /* Админка: диалоги, загрузка с прогрессом и подтверждение опасных действий. */
 (function () {
   'use strict';
+  // Смещение часового пояса браузера для полей срока (минуты назад относительно UTC).
+  const tz = document.querySelector('input[name="tz_offset_min"]');
+  if (tz) tz.value = new Date().getTimezoneOffset();
 
   function openDeleteDialog(id, name) {
     const dialog = document.getElementById('delete-dialog');

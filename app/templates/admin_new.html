@@ -16,7 +16,8 @@
         <option value="open">Файлы и QR</option>
       </select>
     </label>
-    <label>Срок приёма вопросов (UTC, необязательно)<input name="intake_deadline" id="intake-deadline" type="datetime-local"></label>
+    <label>Срок приёма вопросов (время браузера; без смещения — UTC)<input name="intake_deadline" id="intake-deadline" type="datetime-local"></label>
+    <input type="hidden" name="tz_offset_min" value="">
   </div>
   <h2 id="files-title">2. Презентации авторов</h2>
   <p class="muted" id="files-hint">Для режима «Файлы и QR» нужны файлы <code>&lt;login&gt;.pptx</code> по шаблону. Для аккаунтов файлы не требуются.</p>

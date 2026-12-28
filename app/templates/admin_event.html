@@ -29,7 +29,7 @@
   {% if v.is_accounts %}
   <p>Режим: <b>Аккаунты и форма вопросов</b> · статус: <b>{{ v.status }}</b> · фаза: <b>{{ v.phase }}</b></p>
   <p>Участников: <b>{{ v.members|length }}</b> · вопросов: <b>{{ v.questions }}</b> · приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b></p>
-  {% if v.intake_deadline %}<p>Срок приёма: {{ v.intake_deadline|dt }}</p>{% endif %}
+  {% if v.intake_deadline %}<p>Срок приёма: <time data-ts="{{ v.intake_deadline }}">{{ v.intake_deadline|dt }}</time></p>{% endif %}
   <p>Раундов: {{ v.rounds_count }}{% if v.round_sizes %} (размеры: {{ v.round_sizes|join(', ') }}){% endif %}</p>
   {% else %}
   <p>Статус: <b>{{ v.phase }}</b> · авторов: {{ v.authors }} · вопросов: {{ v.questions }} · предупреждений: {{ v.warnings|length }}</p>
@@ -140,10 +140,11 @@
 <section class="panel">
   <h2>Приём вопросов</h2>
   <p>Приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b> · вопросов: <b>{{ v.questions }}</b> · участников: <b>{{ v.members|length }}</b></p>
-  {% if v.intake_deadline %}<p>Срок приёма: {{ v.intake_deadline|dt }}</p>{% endif %}
+  {% if v.intake_deadline %}<p>Срок приёма: <time data-ts="{{ v.intake_deadline }}">{{ v.intake_deadline|dt }}</time></p>{% endif %}
   <form method="post" action="/admin/events/{{ v.event.id }}/intake/deadline" class="inline-form">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-    <label>Срок приёма (UTC)<input name="intake_deadline" type="datetime-local"></label>
+    <label>Срок приёма (время браузера; без смещения — UTC)<input name="intake_deadline" type="datetime-local"></label>
+    <input type="hidden" name="tz_offset_min" value="">
     <button class="btn btn-secondary" type="submit">Сохранить срок</button>
   </form>
   <div class="admin-actions">
@@ -247,6 +248,13 @@
   </div>
 </section>
 {% endif %}
+<script>
+document.querySelectorAll('time[data-ts]').forEach(function (el) {
+  const d = new Date(parseFloat(el.dataset.ts) * 1000);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'локальное время';
+  el.textContent = d.toLocaleString('ru-RU') + ' (' + zone + ')';
+});
+</script>
 <dialog id="delete-dialog" class="admin-dialog">
   <form method="post" action="/admin/events/__ID__/delete" id="delete-form">
     <h2>Удалить мероприятие?</h2>

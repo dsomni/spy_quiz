@@ -12,7 +12,7 @@ import tempfile
 import time
 import zipfile
 from contextlib import asynccontextmanager, suppress
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -376,8 +376,22 @@ def create_app() -> FastAPI:
             return "/"
         return value
 
-    def parse_deadline(value: str) -> float | None:
-        """Срок приёма из datetime-local (без зоны) трактуется как UTC (ТЗ 3.2)."""
+    def parse_tz_offset(value: str | None) -> int | None:
+        """Смещение из JS getTimezoneOffset() (минуты); пусто = UTC."""
+        value = (value or "").strip()
+        if not value:
+            return None
+        try:
+            return int(value)
+        except ValueError as e:
+            raise HTTPException(400, "неверный часовой пояс") from e
+
+    def parse_deadline(value: str, tz_offset_min: int | None = None) -> float | None:
+        """Срок приёма из datetime-local: локальное время браузера -> UTC.
+
+        getTimezoneOffset() возвращает минуты назад относительно UTC (для UTC+3 это −180),
+        поэтому UTC = локальное время + смещение. Без смещения время трактуется как UTC.
+        """
         value = (value or "").strip()
         if not value:
             return None
@@ -385,8 +399,11 @@ def create_app() -> FastAPI:
             dt = datetime.fromisoformat(value)
         except ValueError as e:
             raise HTTPException(400, "неверный срок приёма") from e
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=UTC)
+        if dt.tzinfo is not None:
+            return dt.timestamp()
+        dt = dt.replace(tzinfo=UTC)
+        if tz_offset_min is not None:
+            dt -= timedelta(minutes=int(tz_offset_min))
         return dt.timestamp()
 
     def require_member(request: Request, event_id: str) -> tuple[dict, str]:
@@ -1139,6 +1156,7 @@ def create_app() -> FastAPI:
         min_round_size: int = Form(4),
         access_mode: str = Form("accounts"),
         intake_deadline: str = Form(""),
+        tz_offset_min: str = Form(""),
         files: list[UploadFile] = File([]),  # noqa: B008
         csrf: str = Form("", alias="_csrf"),
     ):
@@ -1156,9 +1174,9 @@ def create_app() -> FastAPI:
             return RedirectResponse("/admin/new", status_code=303)
         mode = access_mode if access_mode in ("accounts", "open") else "accounts"
         try:
-            deadline = parse_deadline(intake_deadline)
+            deadline = parse_deadline(intake_deadline, parse_tz_offset(tz_offset_min))
         except HTTPException:
-            flash(request, "Неверный срок приёма", "bad")
+            flash(request, "Неверный срок приёма или часовой пояс", "bad")
             return RedirectResponse("/admin/new", status_code=303)
         if mode == "accounts":
 
@@ -2583,12 +2601,13 @@ def create_app() -> FastAPI:
         request: Request,
         event_id: str,
         intake_deadline: str = Form(""),
+        tz_offset_min: str = Form(""),
         csrf: str = Form("", alias="_csrf"),
     ):
         require_admin(request)
         check_csrf(request, csrf)
         try:
-            deadline = parse_deadline(intake_deadline)
+            deadline = parse_deadline(intake_deadline, parse_tz_offset(tz_offset_min))
         except HTTPException:
             flash(request, "Неверный срок приёма", "bad")
             return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
