@@ -358,6 +358,7 @@ def test_offline_full_game_by_buttons(browser, kit):
         for _ in range(4):
             click("Дальше")
         click("К листкам")
+        page.locator(".slip-round").nth(0).locator("summary").click()  # раунд 1 свёрнут
         page.get_by_label("Пропуск u1, раунд 1").check()
         click("К разбору")
         for _ in range(18):  # 2 шага на вопрос + сводка + переход к итогам
@@ -570,10 +571,10 @@ def test_host_selects_and_checkboxes_change_state(browser, kit, mock):
         players = {p["login"]: p for p in page.evaluate("() => SpyQuiz.state.players")}
         assert players["u4"]["team"] == 1 and players["u3"]["captain"] is True, players
         page.get_by_label("Команда игрока u4").select_option("2")  # вернуть как было
-        page.get_by_label("Капитан u3").uncheck()  # капитан u3 снимает u1 — вернём
-        page.get_by_label("Капитан u1").check()
+        page.get_by_label("Капитан u1").check()  # капитан u3 снимает u1 — вернём
         marks = _play_rounds_with_marks(page, data, click)
         click("К листкам")
+        page.locator(".slip-round").nth(0).locator("summary").click()  # раунд 1 свёрнут
         q1 = data.rounds[0][0].num
         page.get_by_label("Вопрос для u1, раунд 1").select_option(str(q1))
         page.get_by_label("Подозреваемый для u1, раунд 1").select_option("u3")
@@ -659,7 +660,7 @@ def test_kit_warns_about_authors_not_in_game(browser, kit, tmp_path_factory, moc
         page.get_by_role("button", name="Дальше: правила").click()
         page.get_by_role("button", name="Дальше: команды").click()
         assert page.get_by_text("Авторы не в игре: u1, u2, u3, u4").count() == 1
-        assert page.get_by_role("button", name="Начать всё равно").count() == 1
+        page.get_by_role("button", name="Начать с проблемами…").click()
         page.get_by_role("button", name="Начать всё равно").click()  # предупреждение не блокирует
         assert page.evaluate("() => SpyQuiz.state.phase") == "ROUND"
         assert not errors, errors
@@ -967,3 +968,52 @@ def test_kit_totals_fit_tv_with_many_players(browser, tmp_path_factory, mock):
         assert not errors, errors
     finally:
         context.close()
+
+
+def test_host_hotkeys_help_and_reset_dialog(browser, kit):
+    _, page, errors = open_page(browser, kit)
+    try:
+        page.get_by_role("button", name="Начать показ").click()
+        page.get_by_role("button", name="Дальше: правила").click()
+        page.get_by_role("button", name="Дальше: команды").click()
+        page.get_by_label("Новый игрок").focus()
+        page.keyboard.press("ArrowRight")  # в поле ввода горячие клавиши не работают
+        assert page.evaluate("() => SpyQuiz.state.phase") == "TEAMS"
+        page.evaluate("() => document.activeElement.blur()")
+        page.keyboard.press("?")
+        assert page.locator(".keys-help").evaluate("d => d.open") is True
+        page.keyboard.press("?")
+        assert page.locator(".keys-help").evaluate("d => d.open") is False
+        page.locator(".more-menu summary").click()
+        page.get_by_role("button", name="Сначала…").click()
+        assert page.locator("#reset-dialog").evaluate("d => d.open") is True
+        page.get_by_role("button", name="Начать сначала").click()
+        assert page.evaluate("() => SpyQuiz.state.phase") == "SETUP"
+        assert not errors, errors
+    finally:
+        page.context.close()
+
+
+def test_host_review_hotkeys_set_marks(browser, kit, mock):
+    _, data, _, _, _ = mock
+    _, page, errors = open_page(browser, kit)
+    first = data.rounds[0][0]
+    key = f"q{first.num}"
+    try:
+        _to_teams(page)
+        page.get_by_role("button", name="Начать игру").click()
+        page.get_by_role("button", name="Начать раунд").click()
+        for _ in range(4):
+            page.get_by_role("button", name="Пропустить вопрос").click()
+        page.get_by_role("button", name="К проверке").click()
+        page.keyboard.press("1")
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|1']") is True
+        page.keyboard.press("2")
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|1']") is False
+        page.keyboard.press("3")
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|2']") is True
+        page.keyboard.press("4")
+        assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|2']") is False
+        assert not errors, errors
+    finally:
+        page.context.close()

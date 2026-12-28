@@ -51,6 +51,7 @@
       autoStepAt: null,
       fired: null,
       rulesPage: 0,
+      savedAt: null,
       log: [],
     };
   }
@@ -267,7 +268,6 @@
     openTv() { window.open(location.href.split('?')[0] + '?tv', 'tv'); },
     fullscreen() { const el = document.documentElement; if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen(); },
     reset() {
-      if (!window.confirm('Начать заново? Отметки и листки будут удалены.')) return;
       state = freshState();
     },
   };
@@ -314,7 +314,7 @@
     if (s.phase === 'REVIEW') {
       const q = qs[s.pos];
       if (q) {
-        v.review = { num: q.num, html: q.question_html, answerHtml: q.answer_html, acceptedHtml: q.accepted_html, commentHtml: q.comment_html, answerImage: q.answer_image, marks: { 1: s.marks[q.key + '|1'], 2: s.marks[q.key + '|2'] } };
+        v.review = { num: q.num, html: q.question_html, image: q.question_image, answerHtml: q.answer_html, acceptedHtml: q.accepted_html, commentHtml: q.comment_html, answerImage: q.answer_image, marks: { 1: s.marks[q.key + '|1'], 2: s.marks[q.key + '|2'] } };
       }
     }
     if (s.phase === 'MOLE') v.mole = { questions: qs.map((q) => ({ num: q.num, title: textOf(q.question_html).slice(0, 70) })) };
@@ -557,6 +557,7 @@
     renderTimers();
   }
   function save() {
+    state.savedAt = Date.now();
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /*quota*/ }
     if (channel) { try { channel.postMessage({ type: 'pub', pub: publicView(state) }); } catch (e) { /* ignore */ } }
     render();
@@ -615,7 +616,7 @@
   if (!TV) {
     document.addEventListener('keydown', (e) => {
       const t = e.target;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       const k = e.key;
       if (k === ' ' || k === 'ArrowRight') { e.preventDefault(); cmd('next'); }
       else if (k === 'ArrowLeft') { e.preventDefault(); cmd('back'); }
@@ -624,6 +625,10 @@
       else if (k === '-' || k === '_') { cmd('minus30'); }
       else if (k === 'f' || k === 'F' || k === 'а' || k === 'А') { cmd('fullscreen'); }
       else if (k === 't' || k === 'T' || k === 'е' || k === 'Е') { cmd('openTv'); }
+      else if (k === '?') { const d = document.querySelector('.keys-help'); if (d) d.open = !d.open; }
+      else if (state.phase === 'REVIEW' && ['1', '2', '3', '4'].includes(k)) {
+        cmd('mark', { team: k <= '2' ? '1' : '2', correct: (k === '1' || k === '3') ? '1' : '0' });
+      }
     });
   }
   if (channel && TV) { try { channel.postMessage({ type: 'hello' }); } catch (e) { /* ignore */ } }
