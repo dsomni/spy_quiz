@@ -84,6 +84,7 @@ python-dotenv==1.2.5
 python-multipart==0.0.37
     # via chgk-moles
 python-pptx==1.0.2
+    # via chgk-moles
 pyyaml==6.0.5
     # via pre-commit
 ruff==0.17.8

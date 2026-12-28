@@ -62,6 +62,7 @@ dependencies = [
     { name = "pillow" },
     { name = "python-dotenv" },
     { name = "python-multipart" },
+    { name = "python-pptx" },
     { name = "segno" },
     { name = "uvicorn" },
 ]
@@ -72,7 +73,6 @@ dev = [
     { name = "playwright" },
     { name = "pre-commit" },
     { name = "pytest" },
-    { name = "python-pptx" },
     { name = "ruff" },
     { name = "ty" },
 ]
@@ -85,6 +85,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=10.4" },
     { name = "python-dotenv", specifier = ">=1.2.5" },
     { name = "python-multipart", specifier = ">=0.0.9" },
+    { name = "python-pptx", specifier = ">=1.0" },
     { name = "segno", specifier = ">=1.6" },
     { name = "uvicorn", specifier = ">=0.30" },
 ]
@@ -95,7 +96,6 @@ dev = [
     { name = "playwright", specifier = ">=1.66.1" },
     { name = "pre-commit", specifier = ">=4.7" },
     { name = "pytest", specifier = ">=8" },
-    { name = "python-pptx", specifier = ">=1.0" },
     { name = "ruff", specifier = ">=0.6" },
     { name = "ty", specifier = ">=1.5.0" },
 ]

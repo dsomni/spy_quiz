@@ -13,6 +13,7 @@ dependencies = [
     "segno>=1.6",
     "python-dotenv>=1.2.5",
     "itsdangerous>=2.2",  # Starlette SessionMiddleware
+    "python-pptx>=1.0",  # импорт презентаций в админке (runtime)
 ]
 
 [dependency-groups]
@@ -22,7 +23,6 @@ dev = [
     "ruff>=0.6",
     "pre-commit>=4.7",
     "playwright>=1.66.1",
-    "python-pptx>=1.0",  # scripts/make_template.py — шаблон вопросов для авторов
     "ty>=1.5.0",
 ]
 
