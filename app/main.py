@@ -5,6 +5,7 @@ import logging
 import os
 import secrets
 import sys
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -129,6 +130,28 @@ def create_app() -> FastAPI:
         if same:
             return Response(status_code=304)
         return HTMLResponse(render_fragment(template, v), headers={"Cache-Control": "no-store"})
+
+    def unchanged(event_id: str, client_v: int | None) -> bool:
+        """Быстрый путь опроса: версия та же и нет наступившего дедлайна/автошага.
+
+        Читает только строку game под LOCK, без Game.load/build_view: если дата таймера ещё
+        не наступила, медленный путь ничего не изменил бы, поэтому можно сразу отдать 304.
+        """
+        if client_v is None or client_v < 0:
+            return False
+        with G.LOCK:
+            row = db().load_game(event_id)
+        if not row or row.get("version") != client_v:
+            return False
+        now = time.time()
+        phase = row.get("phase")
+        deadline = row.get("deadline_ts")
+        if phase == "Q_DISCUSS" and row.get("paused_left") is None and deadline and now >= deadline:
+            return False
+        if phase == "Q_ANSWER" and deadline and now >= deadline + G.ANSWER_GRACE:
+            return False
+        auto = row.get("auto_step_ts")
+        return not (auto and now >= auto)
 
     def load_ticked(event_id: str) -> G.Game:
         """Загружает игру и продвигает фазу по дедлайну (ленивый tick)."""
@@ -294,6 +317,8 @@ def create_app() -> FastAPI:
     def tv_frag(event_id: str, v: int = -1):
         with G.LOCK:
             event(event_id)
+            if unchanged(event_id, v):
+                return Response(status_code=304)
             g = load_ticked(event_id)
             return fragment(build_view(g, "tv", settings()), "_app_tv.html", v)
 
@@ -308,6 +333,8 @@ def create_app() -> FastAPI:
     def host_frag(event_id: str, slug: str, v: int = -1):
         with G.LOCK:
             host_event(event_id, slug)
+            if unchanged(event_id, v):
+                return Response(status_code=304)
             g = load_ticked(event_id)
             return fragment(build_view(g, "host", settings()), "_app_host.html", v)
 
@@ -411,6 +438,8 @@ def create_app() -> FastAPI:
     def player_frag(event_id: str, login: str, v: int = -1):
         with G.LOCK:
             event(event_id)
+            if unchanged(event_id, v):
+                return Response(status_code=304)
             g = load_ticked(event_id)
             if g.player(login) is None:
                 raise HTTPException(404)

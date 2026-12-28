@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import config
+from app import game as G
 from app.config import Settings
 from app.main import app
 
@@ -76,6 +77,42 @@ def play_round(client, slug, rnd):
         play_question(client, slug, answers=(f"А {rnd}-{i}", f"Б {rnd}-{i}") if i == 1 else None)
         host_cmd(client, slug, "next")
     assert phase_of(client) == "MOLE"
+
+
+def test_frag_fast_path_304_without_game_load(world, monkeypatch):
+    """Опрос с актуальной версией не грузит игру: 304 по одной строке game."""
+    client, slug, db = world
+    host_cmd(client, slug, "start_game")  # создаёт строку game с версией
+    version = db.load_game("mock")["version"]
+    calls = {"n": 0}
+    orig = G.Game.load
+
+    def counting_load(*args, **kwargs):
+        calls["n"] += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(G.Game, "load", counting_load)
+    r = client.get(f"/e/mock/tv/frag?v={version}")
+    assert r.status_code == 304
+    assert calls["n"] == 0
+
+
+def test_frag_slow_path_on_version_change_or_deadline(world):
+    """Другая версия или наступивший дедлайн — медленный путь и новый фрагмент."""
+    client, slug, db = world
+    host_cmd(client, slug, "start_game")
+    old_version = db.load_game("mock")["version"]
+    assert client.get(f"/e/mock/tv/frag?v={old_version + 1}").status_code == 200
+
+    host_cmd(client, slug, "start_round")
+    version = db.load_game("mock")["version"]
+    assert client.get(f"/e/mock/tv/frag?v={version}").status_code == 304
+    expire_timer()
+    r = client.get(f"/e/mock/tv/frag?v={version}")
+    assert r.status_code == 200 and 'data-phase="Q_WAIT"' in r.text  # дедлайн давно прошёл
+    assert db.load_game("mock")["version"] > version
+    # игрок проверяется только на медленном пути (с неактуальной версией)
+    assert client.get(f"/e/mock/p/nobody/frag?v={version}").status_code == 404
 
 
 def test_non_ascii_wrong_key_and_slug_return_403(world):
