@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from app import config
 from app.config import Settings
 from app.db import Database
-from app.fallback import ensure_fallback, kit_paths
+from app.fallback import ensure_fallback
 from app.fallback_html import Roster, build, public_view_of
 from app.service import PublishError, create_mock_event, event_data, rules_text
 
@@ -206,10 +206,9 @@ def test_ensure_fallback_creates_only_html(tmp_path):
     )
     db = Database(settings.data_dir / "game.db")
     ev = create_mock_event(db, settings.events_dir)
-    paths = ensure_fallback(settings, ev, db)
-    assert set(paths) == {"game.html"} and paths["game.html"].is_file()
-    assert set(kit_paths(settings, "mock")) == {"game.html"}
-    assert [p.name for p in paths["game.html"].parent.iterdir()] == ["mock_game.html"]
+    path = ensure_fallback(settings, ev, db)
+    assert path.is_file() and path.name == "mock_game.html"
+    assert [p.name for p in path.parent.iterdir()] == ["mock_game.html"]
 
 
 def test_make_fallback_script(tmp_path):
@@ -234,7 +233,7 @@ def test_make_fallback_script(tmp_path):
     assert "game.html" in r.stdout and "pptx" not in r.stdout
     out = events / "mock" / "fallback"
     assert (out / "mock_game.html").is_file() and not (out / "mock_game.pptx").exists()
-    r = run("--force")
+    r = run()
     assert r.returncode == 0, r.stderr and (out / "mock_game.html").is_file()
     assert sorted(p.name for p in out.iterdir()) == ["mock_game.html"]
     r = subprocess.run(

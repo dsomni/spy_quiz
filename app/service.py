@@ -500,3 +500,25 @@ def create_mock_event(
     ev = db.get_event(event_id)
     assert ev is not None  # только что создан или обновлён
     return ev
+
+
+def setup_demo_event(
+    settings,
+    db: Database,
+    event_id: str,
+    players: int,
+    authors: int,
+    per_author: int,
+    *,
+    announce: bool = True,
+) -> dict:
+    """Демо-мероприятие: мок + managed-метка + резервный комплект + ссылка ведущего."""
+    ev = create_mock_event(db, settings.events_dir, event_id, players, authors, per_author)
+    root = event_dir(settings.events_dir, event_id)
+    (root / ".managed").write_text("demo\n", encoding="utf-8")
+    from .fallback import ensure_fallback
+
+    ensure_fallback(settings, ev, db)
+    if announce:
+        announce_host_link(settings.public_url, event_id, ev["host_slug"])
+    return ev

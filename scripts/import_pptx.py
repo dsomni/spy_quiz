@@ -2,7 +2,7 @@
 """Импорт вопросов из <login>.pptx в events/<event_id>/questions.json (+ assets/) с проверкой.
 
     uv run python scripts/import_pptx.py <папка_с_pptx> <event_id> [--name "Название"]
-        [--min-per-author N] [--create]
+        [--min-round-size N] [--create]
 
 Папка — где лежат файлы авторов (alice.pptx, bob.pptx…). Каталоги и настройки берутся из
 переменных окружения / .env (EVENTS_DIR, DATA_DIR, PUBLIC_URL). --create после успешной проверки
@@ -68,8 +68,7 @@ def main(argv=None) -> int:
             min_round_size=args.min_round_size,
         )
         service.announce_host_link(settings.public_url, ev["id"], ev["host_slug"])
-        ensure_fallback(settings, ev, db)
-        kit = settings.events_dir / ev["id"] / "fallback" / f"{ev['id']}_game.html"
+        kit = ensure_fallback(settings, ev, db)
         print(f"Резервный комплект: {kit}")
     return 0
 

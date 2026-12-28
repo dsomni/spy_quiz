@@ -24,8 +24,9 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import config, service
 from . import game as G
-from .config import get_settings
+from .config import Settings, get_settings
 from .db import Database
+from .fallback import ensure_fallback
 from .loader import LOGIN_RE
 from .render import build_view, render_fragment, templates
 from .snapshot import write_snapshot
@@ -85,7 +86,7 @@ def create_app() -> FastAPI:
         finally:
             app.state.db.close()
 
-    initial = get_settings()
+    initial = Settings.from_env()
     app = FastAPI(title="ЧГК с кротами", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(
         SessionMiddleware,
@@ -554,8 +555,6 @@ def create_app() -> FastAPI:
             except service.RuleError as e:
                 flash(request, str(e), "bad")
                 return RedirectResponse("/admin", status_code=303)
-            from .fallback import ensure_fallback
-
             ensure_fallback(settings(), ev, db())
         flash(request, "Мероприятие создано", "ok")
         return RedirectResponse("/admin", status_code=303)
@@ -566,19 +565,10 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             try:
-                ev = service.create_mock_event(
-                    db(), settings().events_dir, id.strip().lower() or "mock"
-                )
+                service.setup_demo_event(settings(), db(), id.strip().lower() or "mock", 4, 4, 2)
             except service.RuleError as e:
                 flash(request, str(e), "bad")
                 return RedirectResponse("/admin", status_code=303)
-            (settings().events_dir / ev["id"] / ".managed").write_text(
-                "created from admin\n", encoding="utf-8"
-            )
-            service.announce_host_link(settings().public_url, ev["id"], ev["host_slug"])
-            from .fallback import ensure_fallback
-
-            ensure_fallback(settings(), ev, db())
         flash(request, "Демо-мероприятие создано", "ok")
         return RedirectResponse("/admin", status_code=303)
 
@@ -614,9 +604,7 @@ def create_app() -> FastAPI:
         require_admin(request)
         check_csrf(request, csrf)
         with G.LOCK:
-            from .fallback import ensure_fallback
-
-            ensure_fallback(settings(), event(event_id), db(), force=True)
+            ensure_fallback(settings(), event(event_id), db())
         flash(request, "Резервный комплект пересоздан", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
 
@@ -682,9 +670,7 @@ def create_app() -> FastAPI:
                 raise service.RuleError("презентации можно менять только в фазе SETUP")
             report = service.rebuild_event_from_sources(settings(), event_id, name=name)
             if report["ok"]:
-                from .fallback import ensure_fallback
-
-                ensure_fallback(settings(), event(event_id), db(), force=True)
+                ensure_fallback(settings(), event(event_id), db())
             return report
 
     @app.post("/admin/events/{event_id}/sources")
@@ -712,9 +698,7 @@ def create_app() -> FastAPI:
                     settings(), event_id, event(event_id), upload=uploads
                 )
                 if report["ok"]:
-                    from .fallback import ensure_fallback
-
-                    ensure_fallback(settings(), event(event_id), db(), force=True)
+                    ensure_fallback(settings(), event(event_id), db())
                 return uploads, [], report
 
         try:
@@ -763,9 +747,7 @@ def create_app() -> FastAPI:
                     settings(), event_id, event(event_id), upload=uploads
                 )
                 if report["ok"]:
-                    from .fallback import ensure_fallback
-
-                    ensure_fallback(settings(), event(event_id), db(), force=True)
+                    ensure_fallback(settings(), event(event_id), db())
                 return [], report
 
         try:
@@ -807,9 +789,7 @@ def create_app() -> FastAPI:
                 settings(), event_id, event(event_id), remove={login.lower()}
             )
             if report["ok"]:
-                from .fallback import ensure_fallback
-
-                ensure_fallback(settings(), event(event_id), db(), force=True)
+                ensure_fallback(settings(), event(event_id), db())
                 flash(request, "Автор удалён, вопросы пересобраны", "ok")
             else:
                 flash(
@@ -876,8 +856,6 @@ def create_app() -> FastAPI:
                     )
                     created = True
                     (root / ".managed").write_text("created from admin\n", encoding="utf-8")
-                    from .fallback import ensure_fallback
-
                     ensure_fallback(settings(), ev, db())
                     ok = True
                     return [], report
@@ -1010,10 +988,8 @@ def create_app() -> FastAPI:
             fields["seed"] = secrets.randbits(31) if shuffle else int(seed)
             db().update_event(event_id, **fields)
             service._CACHE.clear()
-            from .fallback import ensure_fallback
-
             try:
-                ensure_fallback(settings(), event(event_id), db(), force=True)
+                ensure_fallback(settings(), event(event_id), db())
             except service.RuleError as e:
                 flash(request, f"Настройки сохранены, но комплект не пересобран: {e}", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
@@ -1045,10 +1021,8 @@ def create_app() -> FastAPI:
             else:
                 path.write_text(rules, encoding="utf-8")
             service._CACHE.clear()
-            from .fallback import ensure_fallback
-
             try:
-                ensure_fallback(settings(), event(event_id), db(), force=True)
+                ensure_fallback(settings(), event(event_id), db())
             except service.RuleError as e:
                 flash(request, f"Правила сохранены, но комплект не пересобран: {e}", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
@@ -1056,11 +1030,9 @@ def create_app() -> FastAPI:
         return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
 
     def fallback_file(event_id: str) -> FileResponse:
-        from .fallback import ensure_fallback
-
         path = settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
         with G.LOCK:  # всегда пересобираем: состав, капитаны и вопросы — актуальные
-            ensure_fallback(settings(), event(event_id), db(), force=True)
+            ensure_fallback(settings(), event(event_id), db())
         return FileResponse(path, filename=f"{event_id}_game.html", media_type="text/html")
 
     @app.get("/admin/events/{event_id}/fallback/game.html", dependencies=[Depends(require_admin)])
@@ -1173,9 +1145,7 @@ def create_app() -> FastAPI:
     def host_fallback_regen(event_id: str, slug: str):
         host_event(event_id, slug)
         with G.LOCK:
-            from .fallback import ensure_fallback
-
-            ensure_fallback(settings(), event(event_id), db(), force=True)
+            ensure_fallback(settings(), event(event_id), db())
         return RedirectResponse(f"/e/{event_id}/h/{slug}", status_code=303)
 
     @app.get("/e/{event_id}/join", response_class=HTMLResponse)

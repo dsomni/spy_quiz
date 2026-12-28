@@ -12,7 +12,7 @@ from app.config import Settings
 from app.db import Database
 from app.fallback import ensure_fallback
 from app.mock import MOCK_AUTHORS, MOCK_PER_AUTHOR, MOCK_PLAYERS
-from app.service import announce_host_link, create_mock_event
+from app.service import setup_demo_event
 
 
 def main(argv=None) -> int:
@@ -24,24 +24,15 @@ def main(argv=None) -> int:
     ap.add_argument("--events-dir", default=os.environ.get("EVENTS_DIR", "events"))
     ap.add_argument("--data-dir", default=os.environ.get("DATA_DIR", "data"))
     args = ap.parse_args(argv)
-    settings = Settings(
-        port=int(os.environ.get("PORT", "8000")),
-        data_dir=Path(args.data_dir),
-        events_dir=Path(args.events_dir),
-        public_url=os.environ.get("PUBLIC_URL", "http://localhost:8000"),
-    )
+    settings = Settings.from_env(data_dir=Path(args.data_dir), events_dir=Path(args.events_dir))
     db = Database(settings.data_dir / "game.db")
-    ev = create_mock_event(
-        db, settings.events_dir, args.id, args.players, args.authors, args.per_author
-    )
-    kit = ensure_fallback(settings, ev, db, force=True)
-    announce_host_link(settings.public_url, args.id, ev["host_slug"])
+    ev = setup_demo_event(settings, db, args.id, args.players, args.authors, args.per_author)
+    kit = ensure_fallback(settings, ev, db)
     print(
         f"Моковое мероприятие «{args.id}» создано: {settings.events_dir / args.id} "
         f"(игроков: {args.players}, вопросов: {args.authors * args.per_author})"
     )
-    for kind, path in kit.items():
-        print(f"  {kind}: {path}")
+    print(f"  {kit}")
     return 0
 
 

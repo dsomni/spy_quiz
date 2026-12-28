@@ -153,7 +153,7 @@ uv run python scripts/make_mock_event.py            # 4 игрока, 4 авто
 «Резервный комплект (HTML)» на пульте и в админке, а также командой:
 
 ```bash
-uv run python scripts/make_fallback.py <id> [--force]   # при пересоздании состав берётся из БД
+uv run python scripts/make_fallback.py <id>   # комплект всегда пересобирается по текущему составу
 ```
 
 Внутри файла — только inline CSS/JS и картинки как `data:` URI: ни сети, ни сервера, ни PowerPoint/Excel.

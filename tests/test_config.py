@@ -30,6 +30,14 @@ def test_loopback_fallback_warns(tmp_path, monkeypatch, caplog):
     assert any("PUBLIC_URL" in m for m in warnings), warnings
 
 
+def test_from_env_accepts_overrides(tmp_path):
+    s = Settings.from_env(
+        {"PORT": "9000"}, data_dir=tmp_path / "data", events_dir=tmp_path / "events"
+    )
+    assert s.port == 9000
+    assert s.data_dir == tmp_path / "data" and s.events_dir == tmp_path / "events"
+
+
 def test_dotenv_file_is_loaded_and_real_env_wins(tmp_path, monkeypatch):
     """Переменные берутся из .env; уже заданные в окружении не перезаписываются."""
     for key in ("PORT", "PUBLIC_URL", "DATA_DIR"):

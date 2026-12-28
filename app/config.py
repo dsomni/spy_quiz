@@ -5,7 +5,7 @@ import os
 import secrets
 import socket
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -119,7 +119,7 @@ class Settings:
     trust_proxy: bool = False
 
     @classmethod
-    def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
+    def from_env(cls, env: Mapping[str, str] | None = None, **overrides) -> "Settings":
         env = os.environ if env is None else env
         port = int(env.get("PORT", "8000"))
         explicit = env.get("PUBLIC_URL")
@@ -131,7 +131,7 @@ class Settings:
             ip = "localhost" if container else _lan_ip()
             public_url = f"http://{ip}:{port}"
             warn_if_loopback(public_url, container=container)
-        return cls(
+        settings = cls(
             port=port,
             data_dir=Path(env.get("DATA_DIR", "data")),
             events_dir=Path(env.get("EVENTS_DIR", "events")),
@@ -141,6 +141,7 @@ class Settings:
             secret_key=env.get("SECRET_KEY") or None,
             trust_proxy=env.get("TRUST_PROXY", "").strip().lower() in ("1", "true", "yes", "on"),
         )
+        return replace(settings, **overrides) if overrides else settings
 
     def secret_key_file(self) -> Path:
         return self.data_dir / "secret_key"
