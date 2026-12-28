@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 
 import pytest
 from fastapi.testclient import TestClient
@@ -372,3 +373,16 @@ def test_session_post_requires_csrf(world):
     assert alice.post("/e/acct/host/fallback", follow_redirects=False).status_code == 403
     r = alice.post("/e/acct/host/fallback", headers={"X-CSRF-Token": token}, follow_redirects=False)
     assert r.status_code == 303
+
+
+def test_host_command_blocks_manual_players_in_accounts(world):
+    client, db, settings = world
+    write_questions(settings)
+    g = G.Game.load(db, settings.events_dir, "acct")
+    with pytest.raises(service.RuleError, match="администратор"):
+        G.host_command(db, g, "add_player", {"login": "newbie"})
+    shutil.copytree(settings.events_dir / "acct", settings.events_dir / "open1")
+    db.create_event("open1", "Open", host_slug="x", seed=1, min_round_size=2, access_mode="open")
+    g2 = G.Game.load(db, settings.events_dir, "open1")
+    G.host_command(db, g2, "add_player", {"login": "newbie"})
+    assert any(p["login"] == "newbie" for p in db.list_players("open1"))

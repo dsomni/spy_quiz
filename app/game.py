@@ -285,6 +285,12 @@ def host_command(db: Database, g: Game, cmd: str, args: dict, now: float | None 
     handler = _HOST.get(cmd)
     if handler is None:
         raise RuleError(f"неизвестная команда: {cmd}")
+    if g.event.get("access_mode") == "accounts" and cmd in (
+        "add_player",
+        "approve_player",
+        "reject_player",
+    ):
+        raise RuleError("в этом режиме игроков добавляет администратор")
     allowed = _HOST_PHASES.get(cmd)
     if allowed is not None and g.phase not in allowed:
         raise RuleError(f"«{cmd}» недопустимо в фазе {g.phase}")
