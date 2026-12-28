@@ -148,7 +148,7 @@
   }
 
   // Длинный вопрос и эталон на ТВ не должны обрезаться: уменьшаем шрифт текстовых блоков
-  // REVIEW, пока вопрос и answer-box не влезут в свою.grid-строку.
+  // REVIEW, пока вопрос и answer-box не влезут в свою grid-строку.
   function fitReviewText() {
     if (!document.body.classList.contains('tv')) return;
     const stage = document.querySelector('.stage.review');

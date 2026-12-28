@@ -90,7 +90,8 @@ def create_app() -> FastAPI:
 
     def check_key(key: str) -> None:
         """Сравнение ключа ведущего за постоянное время (и без падения на не-ASCII)."""
-        if not secrets.compare_digest(key.encode(), (settings().host_key or "").encode()):
+        expected = settings().host_key or ""
+        if not expected or not secrets.compare_digest(key.encode(), expected.encode()):
             raise HTTPException(403, "неверный ключ ведущего")
 
     def event(event_id: str) -> dict:
@@ -104,7 +105,8 @@ def create_app() -> FastAPI:
 
     def host_event(event_id: str, slug: str) -> dict:
         ev = event(event_id)
-        if not secrets.compare_digest(slug.encode(), str(ev["host_slug"]).encode()):
+        expected = ev["host_slug"] or ""
+        if not expected or not secrets.compare_digest(slug.encode(), expected.encode()):
             raise HTTPException(403, "ссылка ведущего недействительна")
         return ev
 
@@ -151,7 +153,7 @@ def create_app() -> FastAPI:
         if phase == "Q_ANSWER" and deadline and now >= deadline + G.ANSWER_GRACE:
             return False
         auto = row.get("auto_step_ts")
-        return not (auto and now >= auto)
+        return not (phase == "RECAP" and auto and now >= auto)
 
     def load_ticked(event_id: str) -> G.Game:
         """Загружает игру и продвигает фазу по дедлайну (ленивый tick)."""
