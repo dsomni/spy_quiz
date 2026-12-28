@@ -345,6 +345,17 @@ def create_app() -> FastAPI:
         ):
             raise HTTPException(403, "неверный CSRF-токен")
 
+    def check_session_csrf(request: Request, token: str | None = None) -> None:
+        """CSRF для сессионных POST: заголовок X-CSRF-Token или поле _csrf."""
+        expected = request.session.get("csrf_token") or ""
+        provided = request.headers.get("x-csrf-token") or (token or "")
+        if (
+            not expected
+            or not provided
+            or not secrets.compare_digest(provided.encode(), expected.encode())
+        ):
+            raise HTTPException(403, "неверный CSRF-токен")
+
     def flash(request: Request, text: str, kind: str = "ok") -> None:
         request.session.setdefault("_flash", []).append({"text": text, "kind": kind})
 
@@ -2050,7 +2061,9 @@ def create_app() -> FastAPI:
             if questions_missing(event_id):
                 return collecting_page(event_id)
             g = load_ticked(event_id)
-            return page("host.html", session_host_view(g))
+            view = session_host_view(g)
+            view["csrf"] = csrf_token(request)
+            return page("host.html", view)
 
     @app.get("/e/{event_id}/host/frag")
     def host_session_frag(event_id: str, request: Request, v: int = -1):
@@ -2064,12 +2077,15 @@ def create_app() -> FastAPI:
             if unchanged(event_id, v):
                 return Response(status_code=304)
             g = load_ticked(event_id)
-            return fragment(session_host_view(g), "_app_host.html", v)
+            view = session_host_view(g)
+            view["csrf"] = csrf_token(request)
+            return fragment(view, "_app_host.html", v)
 
     @app.post("/e/{event_id}/host/cmd/{cmd}")
     async def host_session_cmd(event_id: str, cmd: str, request: Request, v: int = -1):
         require_host_session(request, event_id)
         form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
+        check_session_csrf(request, str(form.get("_csrf", "")))
         try:
             return await run_in_threadpool(do_host_core, event_id, cmd, form, v, True)
         except service.RuleError as e:
@@ -2107,6 +2123,7 @@ def create_app() -> FastAPI:
     @app.post("/e/{event_id}/host/fallback")
     def host_session_fallback_regen(event_id: str, request: Request):
         require_host_session(request, event_id)
+        check_session_csrf(request)
         with G.LOCK:
             exports.regenerate_fallback(settings(), db(), event(event_id))
         return RedirectResponse(f"/e/{event_id}/host", status_code=303)
@@ -2197,7 +2214,9 @@ def create_app() -> FastAPI:
                 raise HTTPException(403, "приём вопросов ещё открыт")
             activate_member(event_id, user)
             g = load_ticked(event_id)
-            return page("player.html", session_player_view(g, user))
+            view = session_player_view(g, user)
+            view["csrf"] = csrf_token(request)
+            return page("player.html", view)
 
     @app.get("/e/{event_id}/play/frag")
     def play_frag(event_id: str, request: Request, v: int = -1):
@@ -2209,23 +2228,28 @@ def create_app() -> FastAPI:
             if unchanged(event_id, v):
                 return Response(status_code=304)
             g = load_ticked(event_id)
-            return fragment(session_player_view(g, user), "_app_player.html", v)
+            view = session_player_view(g, user)
+            view["csrf"] = csrf_token(request)
+            return fragment(view, "_app_player.html", v)
 
     @app.post("/e/{event_id}/play/answer")
     async def play_answer(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         form = await request.form()
+        check_session_csrf(request, str(form.get("_csrf", "")))
         return await run_in_threadpool(do_player, event_id, user, "answer", dict(form), v, True)
 
     @app.post("/e/{event_id}/play/accuse")
     async def play_accuse(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         form = await request.form()
+        check_session_csrf(request, str(form.get("_csrf", "")))
         return await run_in_threadpool(do_player, event_id, user, "accuse", dict(form), v, True)
 
     @app.post("/e/{event_id}/play/skip")
     def play_skip(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
+        check_session_csrf(request)
         return do_player(event_id, user, "skip", {}, v, True)
 
     # ---------- форма вопросов участника (ТЗ 7) ----------
