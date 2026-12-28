@@ -13,6 +13,7 @@ import time
 import zipfile
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
+from html import escape
 from pathlib import Path
 from urllib.parse import quote
 
@@ -2426,6 +2427,8 @@ def create_app() -> FastAPI:
         comment_md: str = Form(""),
         time_sec: str = Form(""),
         idx: str = Form(""),
+        remove_question_image: str = Form(""),
+        remove_answer_image: str = Form(""),
         question_image: UploadFile | None = File(None),  # noqa: B008
         answer_image: UploadFile | None = File(None),  # noqa: B008
         csrf: str = Form("", alias="_csrf"),
@@ -2449,12 +2452,22 @@ def create_app() -> FastAPI:
         if idx.strip().isdigit():
             existing = db().get_question(event_id, user, int(idx))
         try:
-            q_image = _preview_data_uri(q_data, q_name, (existing or {}).get("question_image"))
-            a_image = _preview_data_uri(a_data, a_name, (existing or {}).get("answer_image"))
+            q_image = _preview_data_uri(
+                q_data,
+                q_name,
+                None if remove_question_image else (existing or {}).get("question_image"),
+            )
+            a_image = _preview_data_uri(
+                a_data,
+                a_name,
+                None if remove_answer_image else (existing or {}).get("answer_image"),
+            )
             seconds = I.parse_time_sec(time_sec)
         except I.IntakeError as e:
             return HTMLResponse(
-                f'<p class="error">{e}</p>', status_code=400, headers={"Cache-Control": "no-store"}
+                f'<p class="error">{escape(str(e))}</p>',
+                status_code=400,
+                headers={"Cache-Control": "no-store"},
             )
         q_html = sanitize_html(md_to_html(question_md or ""))
         answer_html = sanitize_html(md_to_html(answer_md or ""))
