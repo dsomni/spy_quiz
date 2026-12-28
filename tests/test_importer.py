@@ -373,7 +373,13 @@ def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch)
         token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
         r = client.post(
             "/admin/new",
-            data={"name": "Тест", "id": "new", "min_round_size": "1", "_csrf": token},
+            data={
+                "name": "Тест",
+                "id": "new",
+                "min_round_size": "1",
+                "access_mode": "open",
+                "_csrf": token,
+            },
             files=[
                 (
                     "files",

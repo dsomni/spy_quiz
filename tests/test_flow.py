@@ -160,7 +160,7 @@ def test_admin_login_rate_limit(world):
     ip = "203.0.113.9"
     page = client.get("/admin/login", headers={"X-Forwarded-For": ip})
     token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
-    for _ in range(5):
+    for _ in range(10):
         r = client.post(
             "/admin/login",
             data={"username": "admin", "password": "wrong", "_csrf": token, "next": "/admin"},

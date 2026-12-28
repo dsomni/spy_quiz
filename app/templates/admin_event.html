@@ -3,26 +3,44 @@
 {% block content %}
 <nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <b>{{ v.event.name }}</b></nav>
 <div class="admin-page-head">
-  <div><h1>{{ v.event.name }}</h1><p class="muted"><code>{{ v.event.id }}</code> · <span class="badge badge-{{ 'ok' if v.status == 'Готово' else 'info' }}">{{ v.status }}</span></p></div>
+  <div><h1>{{ v.event.name }}</h1><p class="muted"><code>{{ v.event.id }}</code> · <span class="badge badge-{{ 'ok' if v.status in ('Готово', 'Приём закрыт') else 'info' }}">{{ v.status }}</span> · {{ 'Аккаунты' if v.is_accounts else 'Файлы' }}</p></div>
   <div class="admin-actions">
-    <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">Пульт</a>
+    {% if v.is_accounts %}<a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/host">Пульт</a>
+    {% else %}<a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">Пульт</a>{% endif %}
     <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/tv">ТВ</a>
     <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/join">Вход</a>
     <button class="btn btn-danger btn-sm" type="button" data-delete="{{ v.event.id }}" data-name="{{ v.event.name }}">Удалить</button>
   </div>
 </div>
 <nav class="tabs">
-  {% for key, label in [('overview','Обзор'),('presentations','Презентации'),('preview','Просмотр (спойлеры)'),('settings','Настройки'),('fallback','Резервный комплект')] %}
-  <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
-  {% endfor %}
+  {% if v.is_accounts %}
+    {% for key, label in [('overview','Обзор'),('members','Участники'),('questions','Вопросы'),('settings','Настройки'),('fallback','Резервный комплект')] %}
+      <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
+    {% endfor %}
+  {% else %}
+    {% for key, label in [('overview','Обзор'),('presentations','Презентации'),('preview','Просмотр (спойлеры)'),('settings','Настройки'),('fallback','Резервный комплект')] %}
+      <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
+    {% endfor %}
+  {% endif %}
 </nav>
 {% if v.tab == 'overview' %}
 <section class="panel">
   <h2>Обзор</h2>
+  {% if v.is_accounts %}
+  <p>Режим: <b>Аккаунты и форма вопросов</b> · статус: <b>{{ v.status }}</b> · фаза: <b>{{ v.phase }}</b></p>
+  <p>Участников: <b>{{ v.members|length }}</b> · вопросов: <b>{{ v.questions }}</b> · приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b></p>
+  {% if v.intake_deadline %}<p>Срок приёма: {{ v.intake_deadline|dt }}</p>{% endif %}
+  <p>Раундов: {{ v.rounds_count }}{% if v.round_sizes %} (размеры: {{ v.round_sizes|join(', ') }}){% endif %}</p>
+  {% else %}
   <p>Статус: <b>{{ v.phase }}</b> · авторов: {{ v.authors }} · вопросов: {{ v.questions }} · предупреждений: {{ v.warnings|length }}</p>
   <p>Раундов: {{ v.rounds_count }}{% if v.round_sizes %} (размеры: {{ v.round_sizes|join(', ') }}){% endif %}</p>
+  {% endif %}
   <div class="link-grid">
+    {% if v.is_accounts %}
+    <div><b>Пульт ведущего</b><br><a href="/e/{{ v.event.id }}/host">открыть пульт</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/host.svg" alt="QR ведущего"></div>
+    {% else %}
     <div><b>Пульт ведущего</b><br><a href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">{{ v.event.host_slug }}</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/host.svg" alt="QR ведущего"></div>
+    {% endif %}
     <div><b>ТВ</b><br><a href="/e/{{ v.event.id }}/tv">открыть ТВ</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/join.svg" alt="QR игроков"></div>
   </div>
   <div class="admin-actions">
@@ -32,6 +50,96 @@
     {% if v.snapshot %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/state.json">Скачать состояние (JSON)</a>{% endif %}
   </div>
   {% if v.warnings %}<h3>Предупреждения импорта</h3><ul class="warn-list">{% for w in v.warnings %}<li><code>{{ w.id }}</code>: {{ w.problem }}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% elif v.tab == 'members' %}
+<section class="panel">
+  <h2>Участники</h2>
+  <p class="muted">Логин — латиница, цифры, <code>. _ -</code>, длина 2–32. Пароль показывается один раз после создания или сброса.</p>
+  {% if v.members %}
+  <form method="post" action="/admin/events/{{ v.event.id }}/members/reset-selected" id="reset-selected-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <table class="admin-table">
+      <thead><tr><th>Логин</th><th>Лимиты (мин / макс)</th><th>Вопросов</th><th>Готовность</th><th>Роль</th><th>Действия</th></tr></thead>
+      <tbody>
+        {% for m in v.members %}
+        <tr>
+          <td><label class="checkbox"><input type="checkbox" name="logins" value="{{ m.login }}" form="reset-selected-form"> {{ m.login }}</label></td>
+          <td>
+            <form method="post" action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/limits" class="inline-form">
+              <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+              <input name="min_questions" type="number" min="0" max="1000" value="{{ m.min }}" class="num" aria-label="Минимум для {{ m.login }}">
+              <input name="max_questions" type="number" min="1" max="1000" value="{{ m.max }}" class="num" aria-label="Максимум для {{ m.login }}">
+              <button class="btn btn-secondary btn-sm" type="submit">Сохранить</button>
+            </form>
+          </td>
+          <td>{{ m.count }}</td>
+          <td>{{ m.count }} из {{ m.min }}–{{ m.max }}{% if m.below_min %} <span class="badge badge-warn">меньше минимума</span>{% endif %}</td>
+          <td>{% if m.is_host %}<span class="badge badge-info">ведущий</span>{% endif %}</td>
+          <td>
+            <div class="admin-actions">
+              <form method="post" action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/reset" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary btn-sm" type="submit">Сбросить пароль</button></form>
+              <form method="post" action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/delete" class="inline-form" onsubmit="return confirm('Удалить участника {{ m.login }}?')"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-danger btn-sm" type="submit">Удалить</button></form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="admin-actions"><button class="btn btn-secondary" type="submit">Сбросить пароль выбранным</button></div>
+  </form>
+  {% else %}<div class="empty-state">Участников пока нет.</div>{% endif %}
+</section>
+<section class="panel">
+  <h2>Добавить участника</h2>
+  <form method="post" action="/admin/events/{{ v.event.id }}/members/add" class="settings-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <label>Логин<input name="login" required placeholder="anna" autocomplete="off"></label>
+    <div class="wizard-grid">
+      <label>Минимум вопросов<input name="min_questions" type="number" min="0" max="1000" value="0"></label>
+      <label>Максимум вопросов<input name="max_questions" type="number" min="1" max="1000" value="10"></label>
+      <label>Длина пароля<input name="password_length" type="number" min="4" max="16" value="4"></label>
+      <label>Набор символов<select name="password_charset"><option value="digits">цифры</option><option value="alnum">буквы и цифры</option></select></label>
+    </div>
+    <button class="btn btn-primary" type="submit">Добавить</button>
+  </form>
+</section>
+<section class="panel">
+  <h2>Массовое добавление</h2>
+  <form method="post" action="/admin/events/{{ v.event.id }}/members/bulk" class="settings-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <label>Логины списком, по одному в строке<textarea name="logins" rows="6" placeholder="anna&#10;boris&#10;vera"></textarea></label>
+    <div class="wizard-grid">
+      <label>Минимум вопросов<input name="min_questions" type="number" min="0" max="1000" value="0"></label>
+      <label>Максимум вопросов<input name="max_questions" type="number" min="1" max="1000" value="10"></label>
+      <label>Длина пароля<input name="password_length" type="number" min="4" max="16" value="4"></label>
+      <label>Набор символов<select name="password_charset"><option value="digits">цифры</option><option value="alnum">буквы и цифры</option></select></label>
+    </div>
+    <button class="btn btn-primary" type="submit">Добавить всех</button>
+  </form>
+</section>
+<section class="panel">
+  <h2>Ведущий</h2>
+  <p class="muted">Ведущий видит ответы обеих команд и сам их отмечает.</p>
+  <form method="post" action="/admin/events/{{ v.event.id }}/host" class="inline-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <select name="host_login" aria-label="Ведущий">
+      <option value="">админ (по умолчанию)</option>
+      {% for m in v.members %}<option value="{{ m.login }}" {{ 'selected' if m.login == v.host_login }}>{{ m.login }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-secondary" type="submit">Сохранить</button>
+  </form>
+  <div class="admin-actions">
+    <form method="post" action="/admin/events/{{ v.event.id }}/members/add-me" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Добавить меня участником</button></form>
+    <form method="post" action="/admin/events/{{ v.event.id }}/members/login-as-me" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Войти как участник</button></form>
+  </div>
+</section>
+{% elif v.tab == 'questions' %}
+<section class="panel">
+  <h2>Приём вопросов</h2>
+  <p>Приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b> · вопросов: <b>{{ v.questions }}</b> · участников: <b>{{ v.members|length }}</b></p>
+  {% if v.intake_deadline %}<p>Срок приёма: {{ v.intake_deadline|dt }}</p>{% endif %}
+  {% if v.round_sizes %}<p>Раунды: {{ v.rounds_count }} (размеры: {{ v.round_sizes|join(', ') }})</p>{% endif %}
+  <p class="muted">Форма вопросов, прогресс и сборка questions.json появятся на следующем этапе.</p>
 </section>
 {% elif v.tab == 'presentations' %}
 <section class="panel">

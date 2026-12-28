@@ -291,6 +291,36 @@ def create_event(
     )
 
 
+def create_accounts_event(
+    db: Database,
+    events_dir: Path,
+    event_id: str,
+    name: str | None = None,
+    min_round_size: int = 4,
+    intake_deadline_ts: float | None = None,
+    seed: int | None = None,
+) -> dict:
+    """Мероприятие accounts: папка, правила и запись БД; questions.json появится при закрытии."""
+    if db.get_event(event_id):
+        raise RuleError("мероприятие уже существует")
+    folder = event_dir(events_dir, event_id)
+    if folder.exists():
+        raise RuleError("папка мероприятия уже существует")
+    folder.mkdir(parents=True)
+    (folder / "rules.md").write_text(DEFAULT_RULES, encoding="utf-8")
+    return db.create_event(
+        event_id,
+        name or event_id,
+        host_slug=secrets.token_urlsafe(24),
+        seed=int(seed if seed is not None else secrets.randbits(31)),
+        min_round_size=int(min_round_size),
+        managed=True,
+        access_mode="accounts",
+        intake_open=True,
+        intake_deadline_ts=intake_deadline_ts,
+    )
+
+
 def regen_host_slug(db: Database, event_id: str) -> str:
     if db.get_event(event_id) is None:
         raise RuleError("мероприятие не найдено")

@@ -1,0 +1,55 @@
+{% extends 'admin_base.html' %}
+{% block title %}Пароли участников — админка{% endblock %}
+{% block content %}
+<nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <a href="/admin/events/{{ v.event.id }}">{{ v.event.name }}</a> <span>/</span> <b>Пароли</b></nav>
+<div class="admin-page-head">
+  <div><h1>Пароли участников</h1><p class="muted">{{ v.note }} Сохраните их сейчас: повторный просмотр невозможен.</p></div>
+  <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}?tab=members">К участникам</a>
+</div>
+<section class="panel">
+  <table class="admin-table" id="passwords-table">
+    <thead><tr><th>Логин</th><th>Пароль</th><th>Статус</th></tr></thead>
+    <tbody>
+      {% for r in v.rows %}
+      <tr>
+        <td>{{ r.login }}</td>
+        <td>{% if r.password %}<code class="password" data-password="{{ r.password }}">{{ r.password }}</code>{% else %}—{% endif %}</td>
+        <td>{% if r.status == 'created' %}новый пароль показан один раз
+            {% elif r.status == 'existing' %}уже существует, пароль не менялся
+            {% else %}{{ r.note }}{% endif %}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="3" class="muted">Нет строк.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="admin-actions">
+    <button class="btn btn-primary" type="button" data-download-csv>Скачать CSV</button>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  'use strict';
+  const btn = document.querySelector('[data-download-csv]');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    const rows = [['login', 'password', 'status']];
+    document.querySelectorAll('#passwords-table tbody tr').forEach((tr) => {
+      const cells = tr.querySelectorAll('td');
+      if (cells.length < 3) return;
+      const code = cells[1].querySelector('[data-password]');
+      rows.push([cells[0].textContent.trim(), code ? code.dataset.password : '', cells[2].textContent.trim()]);
+    });
+    const csv = rows.map((r) => r.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(';')).join('\r\n');
+    const blob = new Blob(['\ufeff' + csv], {type: 'text/csv;charset=utf-8'});
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'participants.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+})();
+</script>
+{% endblock %}

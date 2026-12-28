@@ -1,0 +1,39 @@
+{% extends 'base.html' %}
+{% block title %}Мои мероприятия — ЧГК с кротами{% endblock %}
+{% block bodyclass %}home{% endblock %}
+{% block body %}
+<header class="phead">
+  <span class="login">{{ v.user }}</span>
+  <form method="post" action="/logout" class="inline-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <button type="submit">Выйти</button>
+  </form>
+</header>
+<main class="app">
+  <h1>Мои мероприятия</h1>
+  {% for f in v.flash %}<div class="flash flash-{{ f.kind }}">{{ f.text }}</div>{% endfor %}
+  {% if v.events %}
+  <div class="event-cards">
+    {% for e in v.events %}
+    <article class="event-card">
+      <h2>{{ e.name }}</h2>
+      <p class="muted"><span class="badge badge-{{ 'info' if e.intake_open else 'ok' }}">{{ e.status }}</span> · фаза {{ e.phase }}</p>
+      {% if e.is_member %}
+      <p>Вопросов: <b>{{ e.count }}</b> из {{ e.min }}–{{ e.max }}
+        {% if e.intake_open and e.count < e.min %}<span class="warn-inline">добавьте ещё {{ e.min - e.count }}</span>{% endif %}
+      </p>
+      {% endif %}
+      <div class="row">
+        {% if e.is_member and e.intake_open %}<a class="btn btn-primary" href="/e/{{ e.id }}/questions">Вопросы</a>{% endif %}
+        {% if not e.intake_open %}<a class="btn" href="/e/{{ e.id }}/play">Играть</a>{% endif %}
+        {% if e.is_host %}<a class="btn" href="/e/{{ e.id }}/host">Ведущий</a>{% endif %}
+        {% if v.is_admin %}<a class="btn btn-secondary" href="/admin/events/{{ e.id }}">В админку</a>{% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty-state"><b>Вас пока не добавили ни в одно мероприятие.</b><p>Попросите администратора добавить ваш логин.</p></div>
+  {% endif %}
+</main>
+{% endblock %}

@@ -1,6 +1,7 @@
 """SQLite (стандартный sqlite3): только изменяемые данные игры — схема раздела 4.2 дизайна v2.1."""
 
 import sqlite3
+import time
 from pathlib import Path
 
 SCHEMA = """
@@ -23,6 +24,32 @@ CREATE TABLE IF NOT EXISTS accusations(event_id TEXT, round INTEGER, accuser TEX
   suspect TEXT, PRIMARY KEY(event_id, round, accuser));   -- один жетон на раунд
 CREATE TABLE IF NOT EXISTS skips(event_id TEXT, round INTEGER, player TEXT,
   PRIMARY KEY(event_id, round, player));
+CREATE TABLE IF NOT EXISTS users(
+  login TEXT PRIMARY KEY,
+  password_hash TEXT NOT NULL,
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memberships(
+  event_id TEXT NOT NULL,
+  login TEXT NOT NULL,
+  min_questions INTEGER NOT NULL DEFAULT 0,
+  max_questions INTEGER NOT NULL DEFAULT 10,
+  PRIMARY KEY(event_id, login)
+);
+CREATE TABLE IF NOT EXISTS questions(
+  event_id TEXT NOT NULL,
+  author TEXT NOT NULL,
+  idx INTEGER NOT NULL,
+  question_md TEXT NOT NULL,
+  answer_md TEXT NOT NULL,
+  accepted_md TEXT NOT NULL DEFAULT '',
+  comment_md TEXT NOT NULL DEFAULT '',
+  question_image TEXT,
+  answer_image TEXT,
+  time_sec INTEGER,
+  updated_at REAL NOT NULL,
+  PRIMARY KEY(event_id, author, idx)
+);
 """
 
 GAME_FIELDS = (
@@ -55,6 +82,18 @@ class Database:
             )
         if "managed" not in cols:
             self.conn.execute("ALTER TABLE events ADD COLUMN managed INTEGER NOT NULL DEFAULT 0")
+        # миграция режима аккаунтов (ТЗ 3.2): существующие базы остаются в режиме open
+        for name, ddl in (
+            (
+                "access_mode",
+                "ALTER TABLE events ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'open'",
+            ),
+            ("host_login", "ALTER TABLE events ADD COLUMN host_login TEXT"),
+            ("intake_open", "ALTER TABLE events ADD COLUMN intake_open INTEGER NOT NULL DEFAULT 0"),
+            ("intake_deadline_ts", "ALTER TABLE events ADD COLUMN intake_deadline_ts REAL"),
+        ):
+            if name not in cols:
+                self.conn.execute(ddl)
         self.conn.commit()
 
     def close(self) -> None:
@@ -83,10 +122,15 @@ class Database:
         min_round_size: int = 4,
         is_mock: bool = False,
         managed: bool = False,
+        access_mode: str = "open",
+        host_login: str | None = None,
+        intake_open: bool = False,
+        intake_deadline_ts: float | None = None,
     ) -> dict:
         self.conn.execute(
-            "INSERT INTO events(id, name, host_slug, seed, min_round_size, is_mock, managed)"
-            " VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO events(id, name, host_slug, seed, min_round_size, is_mock, managed,"
+            " access_mode, host_login, intake_open, intake_deadline_ts)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (
                 event_id,
                 name,
@@ -95,6 +139,10 @@ class Database:
                 int(min_round_size),
                 int(is_mock),
                 int(managed),
+                access_mode,
+                host_login,
+                int(bool(intake_open)),
+                intake_deadline_ts,
             ),
         )
         self.conn.commit()
@@ -103,7 +151,18 @@ class Database:
         return ev
 
     def update_event(self, event_id: str, **fields) -> None:
-        allowed = {"name", "host_slug", "seed", "min_round_size", "is_mock", "managed"}
+        allowed = {
+            "name",
+            "host_slug",
+            "seed",
+            "min_round_size",
+            "is_mock",
+            "managed",
+            "access_mode",
+            "host_login",
+            "intake_open",
+            "intake_deadline_ts",
+        }
         if not fields or set(fields) - allowed:
             raise ValueError("bad event fields")
         sets = ", ".join(f"{k}=?" for k in fields)
@@ -111,7 +170,17 @@ class Database:
         self.conn.commit()
 
     def delete_event(self, event_id: str) -> None:
-        for table in ("skips", "accusations", "marks", "answers", "game", "teams", "players"):
+        for table in (
+            "skips",
+            "accusations",
+            "marks",
+            "answers",
+            "game",
+            "teams",
+            "players",
+            "memberships",
+            "questions",
+        ):
             self.conn.execute(f"DELETE FROM {table} WHERE event_id=?", (event_id,))
         self.conn.execute("DELETE FROM events WHERE id=?", (event_id,))
         self.conn.commit()
@@ -232,4 +301,131 @@ class Database:
             "DELETE FROM accusations WHERE event_id=? AND round=? AND accuser=?",
             (event_id, round_no, player),
         )
+        self.conn.commit()
+
+    # ---- users / memberships / questions (режим accounts) ----
+    def get_user(self, login: str) -> dict | None:
+        return self._one("SELECT * FROM users WHERE login=?", (login,))
+
+    def create_user(self, login: str, password_hash: str) -> None:
+        self.conn.execute(
+            "INSERT INTO users(login, password_hash, created_at) VALUES(?,?,?)",
+            (login, password_hash, time.time()),
+        )
+        self.conn.commit()
+
+    def update_user_password(self, login: str, password_hash: str) -> None:
+        self.conn.execute("UPDATE users SET password_hash=? WHERE login=?", (password_hash, login))
+        self.conn.commit()
+
+    def get_membership(self, event_id: str, login: str) -> dict | None:
+        return self._one(
+            "SELECT * FROM memberships WHERE event_id=? AND login=?", (event_id, login)
+        )
+
+    def list_memberships(self, event_id: str) -> list[dict]:
+        return self._rows("SELECT * FROM memberships WHERE event_id=? ORDER BY rowid", (event_id,))
+
+    def list_user_memberships(self, login: str) -> list[dict]:
+        return self._rows("SELECT * FROM memberships WHERE login=? ORDER BY rowid", (login,))
+
+    def add_membership(
+        self, event_id: str, login: str, min_questions: int = 0, max_questions: int = 10
+    ) -> None:
+        self.conn.execute(
+            "INSERT OR REPLACE INTO memberships(event_id, login, min_questions, max_questions)"
+            " VALUES(?,?,?,?)",
+            (event_id, login, int(min_questions), int(max_questions)),
+        )
+        self.conn.commit()
+
+    def update_membership(self, event_id: str, login: str, **fields) -> None:
+        allowed = {"min_questions", "max_questions"}
+        if not fields or set(fields) - allowed:
+            raise ValueError("bad membership fields")
+        sets = ", ".join(f"{k}=?" for k in fields)
+        self.conn.execute(
+            f"UPDATE memberships SET {sets} WHERE event_id=? AND login=?",
+            (*fields.values(), event_id, login),
+        )
+        self.conn.commit()
+
+    def delete_membership(self, event_id: str, login: str) -> None:
+        self.conn.execute("DELETE FROM memberships WHERE event_id=? AND login=?", (event_id, login))
+        self.conn.commit()
+
+    def list_questions(self, event_id: str, author: str | None = None) -> list[dict]:
+        if author is None:
+            return self._rows(
+                "SELECT * FROM questions WHERE event_id=? ORDER BY author, idx", (event_id,)
+            )
+        return self._rows(
+            "SELECT * FROM questions WHERE event_id=? AND author=? ORDER BY idx",
+            (event_id, author),
+        )
+
+    def get_question(self, event_id: str, author: str, idx: int) -> dict | None:
+        return self._one(
+            "SELECT * FROM questions WHERE event_id=? AND author=? AND idx=?",
+            (event_id, author, int(idx)),
+        )
+
+    def count_questions(self, event_id: str, author: str | None = None) -> int:
+        if author is None:
+            row = self._one("SELECT COUNT(*) AS n FROM questions WHERE event_id=?", (event_id,))
+        else:
+            row = self._one(
+                "SELECT COUNT(*) AS n FROM questions WHERE event_id=? AND author=?",
+                (event_id, author),
+            )
+        return int(row["n"]) if row else 0
+
+    def next_question_idx(self, event_id: str, author: str) -> int:
+        row = self._one(
+            "SELECT COALESCE(MAX(idx), 0) AS m FROM questions WHERE event_id=? AND author=?",
+            (event_id, author),
+        )
+        return int(row["m"]) + 1 if row else 1
+
+    def upsert_question(self, event_id: str, author: str, idx: int, **fields) -> None:
+        allowed = {
+            "question_md",
+            "answer_md",
+            "accepted_md",
+            "comment_md",
+            "question_image",
+            "answer_image",
+            "time_sec",
+        }
+        if not fields or set(fields) - allowed:
+            raise ValueError("bad question fields")
+        cols = ["event_id", "author", "idx", *fields.keys(), "updated_at"]
+        marks = ",".join("?" * len(cols))
+        self.conn.execute(
+            f"INSERT OR REPLACE INTO questions({','.join(cols)}) VALUES({marks})",
+            (event_id, author, int(idx), *fields.values(), time.time()),
+        )
+        self.conn.commit()
+
+    def delete_question(self, event_id: str, author: str, idx: int) -> None:
+        self.conn.execute(
+            "DELETE FROM questions WHERE event_id=? AND author=? AND idx=?",
+            (event_id, author, int(idx)),
+        )
+        self.conn.commit()
+
+    def shift_questions(self, event_id: str, author: str, from_idx: int) -> None:
+        self.conn.execute(
+            "UPDATE questions SET idx=idx-1 WHERE event_id=? AND author=? AND idx>?",
+            (event_id, author, int(from_idx)),
+        )
+        self.conn.commit()
+
+    def delete_questions(self, event_id: str, author: str | None = None) -> None:
+        if author is None:
+            self.conn.execute("DELETE FROM questions WHERE event_id=?", (event_id,))
+        else:
+            self.conn.execute(
+                "DELETE FROM questions WHERE event_id=? AND author=?", (event_id, author)
+            )
         self.conn.commit()

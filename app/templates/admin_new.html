@@ -2,7 +2,7 @@
 {% block title %}Новое мероприятие — админка{% endblock %}
 {% block content %}
 <nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <b>Новое мероприятие</b></nav>
-<div class="admin-page-head"><div><h1>Новое мероприятие</h1><p class="muted">Шаг 1 — название и id, шаг 2 — презентации авторов, шаг 3 — проверка и создание. Уже есть папка? <a href="/admin#import">Импортировать существующую папку</a>.</p></div></div>
+<div class="admin-page-head"><div><h1>Новое мероприятие</h1><p class="muted">По умолчанию — аккаунты и форма вопросов. Режим «Файлы и QR» — как раньше: презентации и вход по логину без пароля.</p></div></div>
 <form method="post" action="/admin/new" enctype="multipart/form-data" class="panel wizard" data-upload>
   <input type="hidden" name="_csrf" value="{{ v.csrf }}">
   <h2>1. Название и id</h2>
@@ -10,13 +10,41 @@
     <label>Название<input name="name" placeholder="Название мероприятия"></label>
     <label>Id (папка events/&lt;id&gt;)<input name="id" pattern="[a-z0-9][a-z0-9_-]{0,63}" placeholder="например, new-year-2026" required></label>
     <label>Минимум вопросов в раунде<input name="min_round_size" type="number" min="1" max="20" value="4"></label>
+    <label>Режим
+      <select name="access_mode" id="access-mode">
+        <option value="accounts" selected>Аккаунты и форма вопросов</option>
+        <option value="open">Файлы и QR</option>
+      </select>
+    </label>
+    <label>Срок приёма вопросов (UTC, необязательно)<input name="intake_deadline" id="intake-deadline" type="datetime-local"></label>
   </div>
-  <h2>2. Презентации авторов</h2>
-  <p class="muted">Файлы <code>&lt;login&gt;.pptx</code> по шаблону. Логин берётся из имени файла. До 50 файлов, до 50 МБ каждый.</p>
-  <input type="file" name="files" accept=".pptx" multiple required>
+  <h2 id="files-title">2. Презентации авторов</h2>
+  <p class="muted" id="files-hint">Для режима «Файлы и QR» нужны файлы <code>&lt;login&gt;.pptx</code> по шаблону. Для аккаунтов файлы не требуются.</p>
+  <input type="file" name="files" accept=".pptx" multiple id="files-input">
   <h2>3. Проверка и создание</h2>
   <p class="muted">После отправки файлы проверяются, вопросы пересобираются, и только затем создаётся мероприятие.</p>
   <button class="btn btn-primary" type="submit">Проверить и создать</button>
   <progress class="upload-progress" value="0" max="100" hidden></progress>
 </form>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  'use strict';
+  const mode = document.getElementById('access-mode');
+  const files = document.getElementById('files-input');
+  const title = document.getElementById('files-title');
+  const hint = document.getElementById('files-hint');
+  const deadline = document.getElementById('intake-deadline');
+  function sync() {
+    const accounts = mode.value === 'accounts';
+    if (files) files.required = !accounts;
+    if (title) title.textContent = accounts ? '2. Презентации (не требуются)' : '2. Презентации авторов';
+    if (hint) hint.style.display = accounts ? 'none' : '';
+    if (files) files.style.display = accounts ? 'none' : '';
+    if (deadline) deadline.disabled = !accounts;
+  }
+  if (mode) { mode.addEventListener('change', sync); sync(); }
+})();
+</script>
 {% endblock %}

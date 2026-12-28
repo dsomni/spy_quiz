@@ -23,6 +23,13 @@ def load_env(path: Path | None = None) -> bool:
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
+# Ограничение попыток входа (ТЗ 4.5): скользящее окно и порог блокировки.
+LOGIN_WINDOW_SEC = 60
+LOGIN_MAX_FAILS = 10
+# Лимиты загрузок (ТЗ 11): архив целиком и распакованный.
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_UNPACKED_BYTES = 200 * 1024 * 1024
+
 
 def _host_of(url: str) -> str:
     return url.split("//", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0].strip("[]")

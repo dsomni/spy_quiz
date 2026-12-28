@@ -216,3 +216,16 @@ dialog article h2 { margin-top: 0.8em; }
   body { background: #fff; color: #000; }
   .phead, .host-footer, .answer-form, .rules-btn { display: none !important; }
 }
+
+/* ---------- аккаунты: главная участника ---------- */
+.event-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 16px; }
+.event-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.event-card h2 { margin: 0; font-size: 1.2rem; }
+.badge { display: inline-flex; align-items: center; padding: .15em .6em; border-radius: 999px; font-size: .78rem; font-weight: 800; white-space: nowrap; }
+.badge-ok { background: #12361d; color: #9fe3ab; }
+.badge-info { background: #1d2a40; color: #b9c7e0; }
+.badge-warn { background: #3a2e12; color: #ffd479; }
+.warn-inline { color: var(--accent); font-weight: 700; }
+.flash { padding: 10px 14px; border-radius: 10px; font-weight: 600; margin: 8px 0; }
+.flash-ok { background: #12361d; color: #9fe3ab; }
+.flash-bad { background: #3b1518; color: #ffb3b6; }

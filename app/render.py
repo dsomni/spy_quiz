@@ -2,6 +2,7 @@
 
 import hashlib
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,17 @@ templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates"))
 
 
 templates.env.filters["md"] = md_to_html
+
+
+def format_ts(value) -> str:
+    """Метка времени UTC в человекочитаемый вид для шаблонов (срок приёма)."""
+    try:
+        return datetime.fromtimestamp(float(value), UTC).strftime("%d.%m.%Y %H:%M UTC")
+    except (TypeError, ValueError, OSError):
+        return "—"
+
+
+templates.env.filters["dt"] = format_ts
 
 
 def image_urls(g: Game) -> dict[str, str]:
