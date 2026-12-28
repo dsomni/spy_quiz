@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import random
 import re
 import secrets
@@ -14,6 +15,8 @@ from pathlib import Path
 from . import loader
 from .db import Database
 from .loader import Question
+from .sanitize import sanitize_html, text_of
+from .textutil import md_to_html
 
 EVENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 DEFAULT_RULES = (Path(__file__).with_name("default_rules.md")).read_text(encoding="utf-8")
@@ -410,6 +413,157 @@ def rebuild_event_from_sources(
     shutil.rmtree(Path(settings.data_dir) / "public" / event_id, ignore_errors=True)
     _CACHE.clear()
     return report
+
+
+QUESTION_MD_LIMITS = {
+    "question_md": 4000,
+    "answer_md": 1000,
+    "accepted_md": 1000,
+    "comment_md": 4000,
+}
+
+
+def _question_from_row(row: dict) -> dict:
+    return {
+        "id": f"{row['author']}-{int(row['idx'])}",
+        "author": row["author"],
+        "index": int(row["idx"]),
+        "question_html": sanitize_html(md_to_html(row["question_md"] or "")),
+        "answer_html": sanitize_html(md_to_html(row["answer_md"] or "")),
+        "accepted_html": sanitize_html(md_to_html(row["accepted_md"] or "")),
+        "comment_html": sanitize_html(md_to_html(row["comment_md"] or "")),
+        "question_image": None,
+        "answer_image": None,
+        "time_sec": int(row["time_sec"] or 60),
+    }
+
+
+def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
+    """Собирает questions.json и assets/ из таблицы questions (ТЗ 9).
+
+    Валидирует результат через loader.load_event во временной папке; при ошибке текущие
+    файлы не меняются. При успехе атомарно подменяет questions.json и assets/, очищает
+    data/public/<id>, сбрасывает кэш и пересоздаёт резервный HTML.
+    """
+    ev = db.get_event(event_id)
+    if ev is None:
+        return {
+            "ok": False,
+            "errors": [{"id": event_id, "problem": "мероприятие не найдено"}],
+            "warnings": [],
+        }
+    rows = db.list_questions(event_id)
+    if not rows:
+        return {
+            "ok": False,
+            "errors": [{"id": event_id, "problem": "нечего собирать: нет ни одного вопроса"}],
+            "warnings": [],
+        }
+    questions: list[dict] = []
+    authors: list[str] = []
+    assets: dict[str, bytes] = {}
+    errors: list[dict] = []
+    warnings: list[dict] = []
+    for row in rows:
+        qid = f"{row['author']}-{int(row['idx'])}"
+        q = _question_from_row(row)
+        if not text_of(q["question_html"]) and not row.get("question_image"):
+            errors.append({"id": qid, "problem": "пустой вопрос"})
+            continue
+        if not text_of(q["answer_html"]):
+            errors.append({"id": qid, "problem": "пустой ответ"})
+            continue
+        for field_name, kind in (("question_image", "q"), ("answer_image", "a")):
+            rel = row.get(field_name)
+            if not rel:
+                continue
+            src = Path(settings.data_dir) / rel
+            if not src.is_file():
+                errors.append({"id": qid, "problem": f"картинка {field_name} не найдена"})
+                continue
+            target = f"assets/{row['author']}-{int(row['idx'])}-{kind}{src.suffix.lower()}"
+            assets[target] = src.read_bytes()
+            q[field_name] = target
+        if errors and errors[-1]["id"] == qid:
+            continue
+        questions.append(q)
+        if row["author"] not in authors:
+            authors.append(row["author"])
+    if errors:
+        return {"ok": False, "errors": errors, "warnings": warnings}
+    for m in db.list_memberships(event_id):
+        count = db.count_questions(event_id, m["login"])
+        if count < int(m["min_questions"]):
+            warnings.append(
+                {
+                    "id": m["login"],
+                    "problem": f"вопросов {count} меньше минимума {m['min_questions']}",
+                }
+            )
+    payload = {
+        "event": ev["name"],
+        "authors": authors,
+        "questions": questions,
+        "warnings": [{"source": "intake", **w} for w in warnings],
+    }
+    root = event_dir(Path(settings.events_dir), event_id)
+    root.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(8)
+    build_dir = root / f".build-{token}"
+    build_dir.mkdir()
+    try:
+        (build_dir / "assets").mkdir()
+        for rel, data in assets.items():
+            (build_dir / rel).write_bytes(data)
+        (build_dir / "questions.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8"
+        )
+        loaded = loader.load_event(build_dir)
+        if not loaded.ok:
+            return {"ok": False, "errors": [dict(e) for e in loaded.errors], "warnings": warnings}
+        assets_dir = root / "assets"
+        backup_assets = root / f".assets-bak-{token}"
+        backup_questions = root / f".questions-bak-{token}"
+        questions_path = root / "questions.json"
+        swapped = False
+        try:
+            if assets_dir.exists():
+                os.replace(assets_dir, backup_assets)
+                swapped = True
+            os.replace(build_dir / "assets", assets_dir)
+            if questions_path.exists():
+                shutil.copy2(questions_path, backup_questions)
+            os.replace(build_dir / "questions.json", questions_path)
+        except Exception:
+            shutil.rmtree(assets_dir, ignore_errors=True)
+            if swapped and backup_assets.exists():
+                os.replace(backup_assets, assets_dir)
+            if backup_questions.exists():
+                os.replace(backup_questions, questions_path)
+            raise
+        finally:
+            shutil.rmtree(backup_assets, ignore_errors=True)
+            backup_questions.unlink(missing_ok=True)
+            shutil.rmtree(build_dir, ignore_errors=True)
+    except Exception as e:  # noqa: BLE001 — любая ошибка сборки не должна ломать мероприятие
+        shutil.rmtree(build_dir, ignore_errors=True)
+        return {
+            "ok": False,
+            "errors": [{"id": event_id, "problem": f"ошибка сборки: {type(e).__name__}"}],
+            "warnings": warnings,
+        }
+    shutil.rmtree(Path(settings.data_dir) / "public" / event_id, ignore_errors=True)
+    _CACHE.clear()
+    from .fallback import ensure_fallback
+
+    ensure_fallback(settings, ev, db)
+    return {
+        "ok": True,
+        "errors": [],
+        "warnings": warnings,
+        "questions": len(questions),
+        "authors": len(authors),
+    }
 
 
 def apply_source_change(

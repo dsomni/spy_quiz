@@ -1,0 +1,276 @@
+"""Приём вопросов через форму и сборка questions.json (ТЗ 5.3, 7, 9)."""
+
+import io
+import json
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import accounts as A
+from app import config, service
+from app import game as G
+from app import intake as I
+from app.config import Settings
+from app.main import app
+
+
+def make_settings(tmp_path):
+    return Settings(
+        port=8000,
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://testserver",
+        admin_username="admin",
+        admin_password="secret",
+        trust_proxy=True,
+    )
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    settings = make_settings(tmp_path)
+    monkeypatch.setattr(config, "settings", settings)
+    with TestClient(app) as client:
+        page = client.get("/admin/login")
+        token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+        r = client.post(
+            "/admin/login",
+            data={"username": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+        with G.LOCK:
+            service.create_accounts_event(
+                app.state.db, settings.events_dir, "acct", name="Аккаунты", min_round_size=2
+            )
+        yield client, app.state.db, settings
+
+
+def add_member(db, login, password="1234", min_q=0, max_q=10):
+    db.create_user(login, A.hash_password(password))
+    db.add_membership("acct", login, min_q, max_q)
+
+
+def login_user(client, login, password="1234"):
+    page = client.get("/")
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = client.post(
+        "/login",
+        data={"login": login, "password": password, "_csrf": token, "next": "/"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+
+
+def user_csrf(client, path="/e/acct/questions/new"):
+    page = client.get(path)
+    assert page.status_code == 200, page.text
+    return re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+
+
+def png_bytes(color=(255, 0, 0), size=(12, 12)):
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def post_question(client, **fields):
+    token = user_csrf(client)
+    data = {"_csrf": token}
+    files = []
+    for key in ("question_image", "answer_image"):
+        if key in fields:
+            value = fields.pop(key)
+            files.append((key, ("q.png", value, "image/png")))
+    data.update(fields)
+    return client.post(
+        "/e/acct/questions/new", data=data, files=files or None, follow_redirects=False
+    )
+
+
+def test_question_create_edit_delete_and_limits(world):
+    client, db, settings = world
+    add_member(db, "alice", max_q=2)
+    user = TestClient(app)
+    login_user(user, "alice")
+    r = post_question(
+        user,
+        question_md="**жирный** <script>alert(1)</script>",
+        answer_md="Ответ",
+        time_sec="45",
+    )
+    assert r.status_code == 303, r.text
+    row = db.get_question("acct", "alice", 1)
+    assert row and row["time_sec"] == 45 and "<script>" in row["question_md"]
+    assert service._question_from_row(row)["question_html"].find("<script>") == -1
+    assert "<b>жирный</b>" in service._question_from_row(row)["question_html"]
+    # второй вопрос, затем максимум
+    r = post_question(user, question_md="Второй", answer_md="Ответ2")
+    assert r.status_code == 303
+    r = post_question(user, question_md="Третий", answer_ms="x", answer_md="Ответ3")
+    assert r.status_code == 303 and db.count_questions("acct", "alice") == 2
+    # редактирование
+    token = user_csrf(user, "/e/acct/questions/1")
+    r = user.post(
+        "/e/acct/questions/1",
+        data={
+            "question_md": "Изменён",
+            "answer_md": "Новый ответ",
+            "time_sec": "60",
+            "_csrf": token,
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert db.get_question("acct", "alice", 1)["question_md"] == "Изменён"
+    # удаление сдвигает idx
+    token = user_csrf(user, "/e/acct/questions/1")
+    r = user.post("/e/acct/questions/1/delete", data={"_csrf": token}, follow_redirects=False)
+    assert r.status_code == 303
+    assert db.count_questions("acct", "alice") == 1
+    assert db.get_question("acct", "alice", 1)["question_md"] == "Второй"
+    # чужой idx
+    assert user.get("/e/acct/questions/99").status_code == 404
+
+
+def test_question_access_and_closed_intake(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    add_member(db, "bob")
+    db.upsert_question("acct", "bob", 1, question_md="Вопрос Боба", answer_md="Ответ")
+    alice = TestClient(app)
+    login_user(alice, "alice")
+    assert alice.get("/e/acct/questions/1").status_code == 404  # чужой автор
+    outsider = TestClient(app)
+    db.create_user("carol", A.hash_password("1234"))
+    login_user(outsider, "carol")
+    assert outsider.get("/e/acct/questions").status_code == 403
+    db.update_event("acct", intake_open=0)
+    page = alice.get("/e/acct/questions")
+    assert page.status_code == 200 and "только для чтения" in page.text
+    r = alice.get("/e/acct/questions/new", follow_redirects=False)
+    assert r.status_code == 303
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = alice.post("/e/acct/questions/1/delete", data={"_csrf": token}, follow_redirects=False)
+    assert r.status_code == 303 and db.get_question("acct", "bob", 1) is not None
+
+
+def test_images_validation_quota_and_removal(world, monkeypatch):
+    client, db, settings = world
+    add_member(db, "alice")
+    user = TestClient(app)
+    login_user(user, "alice")
+    r = post_question(
+        user,
+        question_md="С картинкой",
+        answer_md="Ответ",
+        question_image=png_bytes((0, 255, 0)),
+    )
+    assert r.status_code == 303, r.text
+    row = db.get_question("acct", "alice", 1)
+    assert row["question_image"] and (settings.data_dir / row["question_image"]).is_file()
+    # неверный формат
+    r = post_question(
+        user,
+        question_md="Плохая",
+        answer_md="Ответ",
+        question_image=b"not an image",
+    )
+    assert r.status_code == 400 and db.count_questions("acct", "alice") == 1
+    # квота
+    monkeypatch.setattr(I, "UPLOAD_QUOTA_BYTES", 100)
+    r = post_question(
+        user,
+        question_md="Квота",
+        answer_md="Ответ",
+        question_image=png_bytes(),
+    )
+    assert r.status_code == 400 and "квота" in r.text
+    monkeypatch.undo()
+    # замена картинки удаляет старый файл
+    old = row["question_image"]
+    token = user_csrf(user, "/e/acct/questions/1")
+    r = user.post(
+        "/e/acct/questions/1",
+        data={"question_md": "С картинкой", "answer_md": "Ответ", "time_sec": "", "_csrf": token},
+        files={"question_image": ("q.png", png_bytes((0, 0, 255)), "image/png")},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert not (settings.data_dir / old).exists()
+
+
+def test_build_questions_from_db_and_atomicity(world):
+    client, db, settings = world
+    add_member(db, "alice", min_q=1, max_q=5)
+    add_member(db, "bob", min_q=1, max_q=5)
+    db.upsert_question("acct", "alice", 1, question_md="Вопрос А", answer_md="Ответ А", time_sec=60)
+    report = service.build_questions_from_db(settings, db, "acct")
+    assert report["ok"], report
+    assert any(w["id"] == "bob" for w in report["warnings"])
+    data = json.loads((settings.events_dir / "acct" / "questions.json").read_text(encoding="utf-8"))
+    assert data["authors"] == ["alice"]
+    assert data["questions"][0]["id"] == "alice-1"
+    assert (settings.events_dir / "acct" / "fallback" / "acct_game.html").is_file()
+    # атомарность: пустой ответ не должен ломать существующий файл
+    before = (settings.events_dir / "acct" / "questions.json").read_bytes()
+    db.upsert_question("acct", "alice", 2, question_md="Плохой", answer_md="")
+    report = service.build_questions_from_db(settings, db, "acct")
+    assert not report["ok"]
+    assert (settings.events_dir / "acct" / "questions.json").read_bytes() == before
+    # повторное открытие и закрытие
+    db.delete_question("acct", "alice", 2)
+    db.update_event("acct", intake_open=1)
+    token = re.findall(
+        r'name="_csrf" value="([^"]+)"', client.get("/admin/events/acct?tab=questions").text
+    )[0]
+    r = client.post(
+        "/admin/events/acct/intake/close", data={"_csrf": token}, follow_redirects=False
+    )
+    assert r.status_code == 303 and db.get_event("acct")["intake_open"] == 0
+
+
+def test_admin_close_open_rebuild_and_preview(world):
+    client, db, settings = world
+    add_member(db, "alice", min_q=1)
+    db.upsert_question(
+        "acct", "alice", 1, question_md="Вопрос", answer_md="СекретныйОтвет", time_sec=60
+    )
+    tab = "/admin/events/acct?tab=questions"
+    assert "Если вы играете" in client.get(tab).text
+    preview = client.get("/admin/events/acct/questions-preview")
+    assert "СекретныйОтвет" not in preview.text
+    token = re.findall(r'name="_csrf" value="([^"]+)"', preview.text)[0]
+    r = client.post(
+        "/admin/events/acct/preview/unlock", data={"_csrf": token}, follow_redirects=False
+    )
+    assert r.status_code == 303
+    assert "СекретныйОтвет" in client.get("/admin/events/acct/questions-preview").text
+    token = re.findall(r'name="_csrf" value="([^"]+)"', client.get(tab).text)[0]
+    r = client.post(
+        "/admin/events/acct/intake/close", data={"_csrf": token}, follow_redirects=False
+    )
+    assert r.status_code == 303 and db.get_event("acct")["intake_open"] == 0
+    token = re.findall(r'name="_csrf" value="([^"]+)"', client.get(tab).text)[0]
+    r = client.post(
+        "/admin/events/acct/intake/rebuild", data={"_csrf": token}, follow_redirects=False
+    )
+    assert r.status_code == 303
+    token = re.findall(r'name="_csrf" value="([^"]+)"', client.get(tab).text)[0]
+    r = client.post("/admin/events/acct/intake/open", data={"_csrf": token}, follow_redirects=False)
+    assert r.status_code == 303 and db.get_event("acct")["intake_open"] == 1
+
+
+def test_deadline_autoclose(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    db.upsert_question("acct", "alice", 1, question_md="Вопрос", answer_md="Ответ")
+    db.update_event("acct", intake_deadline_ts=1.0)
+    user = TestClient(app)
+    login_user(user, "alice")
+    page = user.get("/e/acct/questions")
+    assert page.status_code == 200
+    assert db.get_event("acct")["intake_open"] == 0
+    assert (settings.events_dir / "acct" / "questions.json").is_file()

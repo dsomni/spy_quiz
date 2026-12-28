@@ -138,8 +138,36 @@
   <h2>Приём вопросов</h2>
   <p>Приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b> · вопросов: <b>{{ v.questions }}</b> · участников: <b>{{ v.members|length }}</b></p>
   {% if v.intake_deadline %}<p>Срок приёма: {{ v.intake_deadline|dt }}</p>{% endif %}
+  <form method="post" action="/admin/events/{{ v.event.id }}/intake/deadline" class="inline-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <label>Срок приёма (UTC)<input name="intake_deadline" type="datetime-local"></label>
+    <button class="btn btn-secondary" type="submit">Сохранить срок</button>
+  </form>
+  <div class="admin-actions">
+    {% if v.intake_open %}
+    <form method="post" action="/admin/events/{{ v.event.id }}/intake/close" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-primary" type="submit">Закрыть приём</button></form>
+    {% else %}
+    <form method="post" action="/admin/events/{{ v.event.id }}/intake/open" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Открыть приём снова</button></form>
+    <form method="post" action="/admin/events/{{ v.event.id }}/intake/rebuild" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Собрать заново</button></form>
+    {% endif %}
+  </div>
   {% if v.round_sizes %}<p>Раунды: {{ v.rounds_count }} (размеры: {{ v.round_sizes|join(', ') }})</p>{% endif %}
-  <p class="muted">Форма вопросов, прогресс и сборка questions.json появятся на следующем этапе.</p>
+  <h3>Прогресс участников</h3>
+  {% if v.members %}
+  <table class="admin-table">
+    <thead><tr><th>Участник</th><th>Вопросов</th><th>Лимит</th><th>Статус</th></tr></thead>
+    <tbody>
+      {% for m in v.members %}
+      <tr><td>{{ m.login }}</td><td>{{ m.count }}</td><td>{{ m.min }}–{{ m.max }}</td>
+        <td>{% if m.below_min %}<span class="badge badge-warn">меньше минимума</span>{% else %}<span class="badge badge-ok">норма</span>{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<div class="empty-state">Участников пока нет.</div>{% endif %}
+  <div class="spoiler-warning">
+    <p><b>Внимание:</b> на экране просмотра видны вопросы и ответы всех участников. Если вы играете, это раскроет их.</p>
+    <a class="btn btn-primary" href="/admin/events/{{ v.event.id }}/questions-preview">Просмотр вопросов</a>
+  </div>
 </section>
 {% elif v.tab == 'presentations' %}
 <section class="panel">

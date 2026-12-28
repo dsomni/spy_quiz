@@ -1,0 +1,54 @@
+{% extends 'base.html' %}
+{% block title %}Вопросы — {{ v.event.name }}{% endblock %}
+{% block body %}
+<header class="phead">
+  <span class="login">{{ v.user }}</span>
+  <span class="muted">{{ v.count }} из {{ v.min_questions }}–{{ v.max_questions }}</span>
+  <a class="btn btn-secondary" href="/">На главную</a>
+  <form method="post" action="/logout" class="inline-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <button type="submit">Выйти</button>
+  </form>
+</header>
+<main class="app">
+  <h1>{{ v.event.name }}</h1>
+  {% for f in v.flash %}<div class="flash flash-{{ f.kind }}">{{ f.text }}</div>{% endfor %}
+  {% if not v.intake_open %}<div class="notice">Приём вопросов закрыт — список доступен только для чтения.</div>{% endif %}
+  {% if v.intake_open and v.count < v.min_questions %}
+  <div class="notice">Добавьте ещё {{ v.min_questions - v.count }} — минимум для этого мероприятия {{ v.min_questions }}.</div>
+  {% endif %}
+  {% if v.questions %}
+  <table class="admin-table">
+    <thead><tr><th>№</th><th>Вопрос</th><th>Ответ</th><th>Картинки</th><th>Действия</th></tr></thead>
+    <tbody>
+      {% for q in v.questions %}
+      <tr>
+        <td>{{ q.idx }}</td>
+        <td class="question-cell">{{ q.question_md|truncate(140, true) }}</td>
+        <td class="question-cell">{{ q.answer_md|truncate(100, true) }}</td>
+        <td>{{ 'вопрос' if q.question_image }}{{ ', ответ' if q.answer_image }}</td>
+        <td>
+          {% if v.intake_open %}
+          <div class="admin-actions">
+            <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/questions/{{ q.idx }}">Изменить</a>
+            <form method="post" action="/e/{{ v.event.id }}/questions/{{ q.idx }}/delete" class="inline-form" onsubmit="return confirm('Удалить вопрос {{ q.idx }}?')">
+              <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+              <button class="btn btn-danger btn-sm" type="submit">Удалить</button>
+            </form>
+          </div>
+          {% else %}<span class="muted">только чтение</span>{% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty-state"><b>Пока нет вопросов.</b>{% if v.intake_open %}<p>Добавьте первый вопрос.</p>{% endif %}</div>
+  {% endif %}
+  {% if v.intake_open %}
+    {% if v.count < v.max_questions %}
+    <p><a class="btn btn-primary" href="/e/{{ v.event.id }}/questions/new">+ Добавить вопрос</a></p>
+    {% else %}<p class="notice">Достигнут максимум вопросов ({{ v.max_questions }}).</p>{% endif %}
+  {% endif %}
+</main>
+{% endblock %}

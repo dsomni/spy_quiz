@@ -229,3 +229,16 @@ dialog article h2 { margin-top: 0.8em; }
 .flash { padding: 10px 14px; border-radius: 10px; font-weight: 600; margin: 8px 0; }
 .flash-ok { background: #12361d; color: #9fe3ab; }
 .flash-bad { background: #3b1518; color: #ffb3b6; }
+
+/* ---------- форма вопроса и превью ---------- */
+.question-page { max-width: 960px; }
+.question-form { display: grid; gap: 14px; }
+.question-form textarea { width: 100%; resize: vertical; }
+.question-form .hint { font-size: .85rem; color: var(--muted); font-weight: 500; }
+.form-image { display: block; max-width: 100%; max-height: 220px; width: auto; border-radius: 10px; }
+.checkbox { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.preview-section { margin-top: 24px; }
+.preview-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.tv-preview { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border-radius: 12px; }
+.tv-preview iframe { width: 1920px; height: 1080px; border: 0; transform-origin: top left; }
+.notice { background: var(--panel-2); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 8px; margin: 10px 0; }

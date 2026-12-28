@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 import zipfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -24,6 +24,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from . import accounts as A
 from . import config, exports, service
 from . import game as G
+from . import intake as I
 from .config import Settings, get_settings
 from .db import Database
 from .fallback import ensure_fallback
@@ -244,6 +245,7 @@ def create_app() -> FastAPI:
             hosted = {ev["id"] for ev in db().list_events() if ev.get("host_login") == user}
             ids = list(dict.fromkeys([*memberships.keys(), *hosted]))
             for event_id in ids:
+                maybe_autoclose(event_id)
                 ev = db().get_event(event_id)
                 if ev is None or ev.get("access_mode") != "accounts":
                     continue
@@ -449,6 +451,136 @@ def create_app() -> FastAPI:
                 return "Приём закрыт"
             return "Игра"
         return ("Готово" if questions else "Черновик") if phase == "SETUP" else phase
+
+    def maybe_autoclose(event_id: str) -> None:
+        """Ленивое закрытие приёма по сроку (ТЗ 5.3): сборка и intake_open=0."""
+        ev = db().get_event(event_id)
+        if not ev or ev.get("access_mode") != "accounts" or not ev.get("intake_open"):
+            return
+        deadline = ev.get("intake_deadline_ts")
+        if not deadline or time.time() < float(deadline):
+            return
+        report = service.build_questions_from_db(settings(), db(), event_id)
+        if report["ok"]:
+            db().update_event(event_id, intake_open=0)
+
+    def question_form_values(q: dict | None = None) -> dict:
+        if q:
+            return {
+                "question_md": q["question_md"],
+                "answer_md": q["answer_md"],
+                "accepted_md": q["accepted_md"],
+                "comment_md": q["comment_md"],
+                "time_sec": "" if q["time_sec"] is None else str(q["time_sec"]),
+            }
+        return {
+            "question_md": "",
+            "answer_md": "",
+            "accepted_md": "",
+            "comment_md": "",
+            "time_sec": "",
+        }
+
+    def _process_question_sync(
+        event_id: str,
+        author: str,
+        existing: dict | None,
+        raw: dict,
+        q_data: bytes | None,
+        q_name: str,
+        a_data: bytes | None,
+        a_name: str,
+    ) -> tuple[dict, str | None, list[str], list[str]]:
+        """Проверка полей и картинок; возвращает (поля, ошибка, новые файлы, старые к удалению)."""
+        try:
+            fields = {
+                "question_md": I.md_field(
+                    raw.get("question_md"), 4000, "Текст вопроса", required=True
+                ),
+                "answer_md": I.md_field(raw.get("answer_md"), 1000, "Ответ", required=True),
+                "accepted_md": I.md_field(raw.get("accepted_md"), 1000, "Зачётные ответы"),
+                "comment_md": I.md_field(raw.get("comment_md"), 4000, "Комментарий"),
+                "time_sec": I.parse_time_sec(raw.get("time_sec")),
+            }
+        except I.IntakeError as e:
+            return {}, str(e), [], []
+        old_q = (existing or {}).get("question_image")
+        old_a = (existing or {}).get("answer_image")
+        saved: list[str] = []
+        to_delete: list[str] = []
+        try:
+            if q_data is not None:
+                cleaned, ext = I.validate_image(q_name, q_data)
+                I.check_quota(
+                    settings(),
+                    event_id,
+                    author,
+                    len(cleaned),
+                    replace=[old_q] if old_q else [],
+                )
+                rel = I.save_upload(settings(), event_id, author, cleaned, ext)
+                saved.append(rel)
+                fields["question_image"] = rel
+                if old_q:
+                    to_delete.append(old_q)
+            elif raw.get("remove_question_image"):
+                fields["question_image"] = None
+                if old_q:
+                    to_delete.append(old_q)
+            else:
+                fields["question_image"] = old_q
+            if a_data is not None:
+                cleaned, ext = I.validate_image(a_name, a_data)
+                I.check_quota(
+                    settings(),
+                    event_id,
+                    author,
+                    len(cleaned),
+                    replace=[old_a] if old_a else [],
+                )
+                rel = I.save_upload(settings(), event_id, author, cleaned, ext)
+                saved.append(rel)
+                fields["answer_image"] = rel
+                if old_a:
+                    to_delete.append(old_a)
+            elif raw.get("remove_answer_image"):
+                fields["answer_image"] = None
+                if old_a:
+                    to_delete.append(old_a)
+            else:
+                fields["answer_image"] = old_a
+        except I.IntakeError as e:
+            for rel in saved:
+                I.delete_upload(settings(), rel)
+            return {}, str(e), [], []
+        return fields, None, saved, to_delete
+
+    def _question_error_page(
+        request: Request,
+        ev: dict,
+        m: dict,
+        values: dict,
+        error: str,
+        q: dict | None = None,
+    ) -> HTMLResponse:
+        return page(
+            "question_form.html",
+            user_view(
+                request,
+                event=ev,
+                membership=m,
+                q=q,
+                values=values,
+                error=error,
+                count=db().count_questions(ev["id"], request.session.get("user") or ""),
+                min_questions=int(m["min_questions"]),
+                max_questions=int(m["max_questions"]),
+                q_image_url=I.upload_url(ev["id"], (q or {}).get("question_image")),
+                a_image_url=I.upload_url(ev["id"], (q or {}).get("answer_image")),
+                title="Вопрос",
+            ),
+            status_code=400,
+        )
 
     def session_player_view(g: G.Game, login: str, error: str | None = None) -> dict:
         v = build_view(g, "player", settings(), login=login, error=error)
@@ -671,6 +803,8 @@ def create_app() -> FastAPI:
     def admin_event(request: Request, event_id: str, tab: str = "overview"):
         with G.LOCK:
             ev = event(event_id)
+            maybe_autoclose(event_id)
+            ev = db().get_event(event_id) or ev
             row = db().load_game(event_id) or {}
             phase = row.get("phase") or "SETUP"
             is_accounts = ev.get("access_mode") == "accounts"
@@ -1530,21 +1664,76 @@ def create_app() -> FastAPI:
             ),
         )
 
+    @app.get(
+        "/admin/events/{event_id}/questions-preview",
+        response_class=HTMLResponse,
+        dependencies=[Depends(require_admin)],
+    )
+    def admin_questions_preview(request: Request, event_id: str):
+        with G.LOCK:
+            ev = event(event_id)
+            if ev.get("access_mode") != "accounts":
+                raise HTTPException(404, "мероприятие не найдено")
+            unlocked = _preview_unlocked(request)
+            items = []
+            if unlocked:
+                for row in db().list_questions(event_id):
+                    rendered = service._question_from_row(row)
+                    image = ""
+                    answer_image = ""
+                    if row.get("question_image"):
+                        path = Path(settings().data_dir) / row["question_image"]
+                        if path.is_file():
+                            with suppress(I.IntakeError):
+                                image = I.data_uri(path)
+                    if row.get("answer_image"):
+                        path = Path(settings().data_dir) / row["answer_image"]
+                        if path.is_file():
+                            with suppress(I.IntakeError):
+                                answer_image = I.data_uri(path)
+                    items.append(
+                        {
+                            "author": row["author"],
+                            "idx": row["idx"],
+                            "question_html": rendered["question_html"],
+                            "answer_html": rendered["answer_html"],
+                            "accepted_html": rendered["accepted_html"],
+                            "comment_html": rendered["comment_html"],
+                            "image": image,
+                            "answer_image": answer_image,
+                            "time": rendered["time_sec"],
+                        }
+                    )
+            return page(
+                "admin_questions_preview.html",
+                admin_view(
+                    request,
+                    event=ev,
+                    unlocked=unlocked,
+                    questions=items,
+                    title=f"Просмотр вопросов — {ev['name']}",
+                ),
+            )
+
     @app.post("/admin/events/{event_id}/preview/unlock")
     def admin_preview_unlock(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
         require_admin(request)
         check_csrf(request, csrf)
         with G.LOCK:
-            event(event_id)
+            ev = event(event_id)
+        target = "questions-preview" if ev.get("access_mode") == "accounts" else "preview"
         request.session["preview_unlocked"] = time.time()
-        return RedirectResponse(f"/admin/events/{event_id}/preview", status_code=303)
+        return RedirectResponse(f"/admin/events/{event_id}/{target}", status_code=303)
 
     @app.post("/admin/events/{event_id}/preview/hide")
     def admin_preview_hide(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
         require_admin(request)
         check_csrf(request, csrf)
+        with G.LOCK:
+            ev = event(event_id)
+        target = "questions-preview" if ev.get("access_mode") == "accounts" else "preview"
         request.session["preview_unlocked"] = 0
-        return RedirectResponse(f"/admin/events/{event_id}/preview", status_code=303)
+        return RedirectResponse(f"/admin/events/{event_id}/{target}", status_code=303)
 
     @app.post("/admin/events/{event_id}/settings")
     def admin_settings(
@@ -1892,6 +2081,378 @@ def create_app() -> FastAPI:
     def play_skip(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         return do_player(event_id, user, "skip", {}, v, True)
+
+    # ---------- форма вопросов участника (ТЗ 7) ----------
+    @app.get("/e/{event_id}/questions", response_class=HTMLResponse)
+    def questions_list(event_id: str, request: Request):
+        ev, user = require_member(request, event_id)
+        with G.LOCK:
+            maybe_autoclose(event_id)
+            ev = db().get_event(event_id) or ev
+            m = db().get_membership(event_id, user)
+            if m is None:
+                raise HTTPException(403, "вы не участник этого мероприятия")
+            rows = db().list_questions(event_id, user)
+            return page(
+                "questions.html",
+                user_view(
+                    request,
+                    event=ev,
+                    membership=m,
+                    questions=rows,
+                    count=len(rows),
+                    min_questions=int(m["min_questions"]),
+                    max_questions=int(m["max_questions"]),
+                    intake_open=bool(ev.get("intake_open")),
+                    title=f"Вопросы — {ev['name']}",
+                ),
+            )
+
+    @app.get("/e/{event_id}/questions/new", response_class=HTMLResponse)
+    def question_new_page(event_id: str, request: Request):
+        ev, user = require_member(request, event_id)
+        with G.LOCK:
+            maybe_autoclose(event_id)
+            ev = db().get_event(event_id) or ev
+            m = db().get_membership(event_id, user)
+            if m is None:
+                raise HTTPException(403, "вы не участник этого мероприятия")
+            if not ev.get("intake_open"):
+                flash(request, "Приём вопросов закрыт", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+            if db().count_questions(event_id, user) >= int(m["max_questions"]):
+                flash(request, "Достигнут максимум вопросов", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+            return page(
+                "question_form.html",
+                user_view(
+                    request,
+                    event=ev,
+                    membership=m,
+                    q=None,
+                    values=question_form_values(),
+                    error="",
+                    count=db().count_questions(event_id, user),
+                    min_questions=int(m["min_questions"]),
+                    max_questions=int(m["max_questions"]),
+                    q_image_url="",
+                    a_image_url="",
+                    title="Новый вопрос",
+                ),
+            )
+
+    @app.post("/e/{event_id}/questions/new")
+    async def question_create(
+        request: Request,
+        event_id: str,
+        question_md: str = Form(""),
+        answer_md: str = Form(""),
+        accepted_md: str = Form(""),
+        comment_md: str = Form(""),
+        time_sec: str = Form(""),
+        remove_question_image: str = Form(""),
+        remove_answer_image: str = Form(""),
+        question_image: UploadFile | None = File(None),  # noqa: B008
+        answer_image: UploadFile | None = File(None),  # noqa: B008
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        check_csrf(request, csrf)
+        ev, user = require_member(request, event_id)
+        q_data = await question_image.read() if question_image and question_image.filename else None
+        a_data = await answer_image.read() if answer_image and answer_image.filename else None
+        q_name = question_image.filename or "" if question_image else ""
+        a_name = answer_image.filename or "" if answer_image else ""
+        raw = {
+            "question_md": question_md,
+            "answer_md": answer_md,
+            "accepted_md": accepted_md,
+            "comment_md": comment_md,
+            "time_sec": time_sec,
+            "remove_question_image": remove_question_image,
+            "remove_answer_image": remove_answer_image,
+        }
+        with G.LOCK:
+            maybe_autoclose(event_id)
+            ev = db().get_event(event_id) or ev
+            m = db().get_membership(event_id, user)
+            if m is None:
+                raise HTTPException(403, "вы не участник этого мероприятия")
+            if not ev.get("intake_open"):
+                flash(request, "Приём вопросов закрыт", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+            if db().count_questions(event_id, user) >= int(m["max_questions"]):
+                flash(request, "Достигнут максимум вопросов", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+            fields, error, saved, to_delete = _process_question_sync(
+                event_id, user, None, raw, q_data, q_name, a_data, a_name
+            )
+            if error:
+                values = question_form_values()
+                values.update(
+                    {
+                        "question_md": question_md,
+                        "answer_md": answer_md,
+                        "accepted_md": accepted_md,
+                        "comment_md": comment_md,
+                        "time_sec": time_sec,
+                    }
+                )
+                return _question_error_page(request, ev, m, values, error)
+            try:
+                idx = db().next_question_idx(event_id, user)
+                db().upsert_question(event_id, user, idx, **fields)
+            except Exception:
+                for rel in saved:
+                    I.delete_upload(settings(), rel)
+                raise
+            for rel in to_delete:
+                I.delete_upload(settings(), rel)
+            flash(request, "Вопрос сохранён", "ok")
+            return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+
+    @app.get("/e/{event_id}/questions/{idx}", response_class=HTMLResponse)
+    def question_edit_page(event_id: str, request: Request, idx: int):
+        ev, user = require_member(request, event_id)
+        with G.LOCK:
+            maybe_autoclose(event_id)
+            ev = db().get_event(event_id) or ev
+            m = db().get_membership(event_id, user)
+            if m is None:
+                raise HTTPException(403, "вы не участник этого мероприятия")
+            q = db().get_question(event_id, user, idx)
+            if q is None:
+                raise HTTPException(404, "вопрос не найден")
+            if not ev.get("intake_open"):
+                flash(request, "Приём вопросов закрыт", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+            return page(
+                "question_form.html",
+                user_view(
+                    request,
+                    event=ev,
+                    membership=m,
+                    q=q,
+                    values=question_form_values(q),
+                    error="",
+                    count=db().count_questions(event_id, user),
+                    min_questions=int(m["min_questions"]),
+                    max_questions=int(m["max_questions"]),
+                    q_image_url=I.upload_url(event_id, q.get("question_image")),
+                    a_image_url=I.upload_url(event_id, q.get("answer_image")),
+                    title=f"Вопрос {idx}",
+                ),
+            )
+
+    @app.post("/e/{event_id}/questions/{idx}")
+    async def question_edit(
+        request: Request,
+        event_id: str,
+        idx: int,
+        question_md: str = Form(""),
+        answer_md: str = Form(""),
+        accepted_md: str = Form(""),
+        comment_md: str = Form(""),
+        time_sec: str = Form(""),
+        remove_question_image: str = Form(""),
+        remove_answer_image: str = Form(""),
+        question_image: UploadFile | None = File(None),  # noqa: B008
+        answer_image: UploadFile | None = File(None),  # noqa: B008
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        check_csrf(request, csrf)
+        ev, user = require_member(request, event_id)
+        q_data = await question_image.read() if question_image and question_image.filename else None
+        a_data = await answer_image.read() if answer_image and answer_image.filename else None
+        q_name = question_image.filename or "" if question_image else ""
+        a_name = answer_image.filename or "" if answer_image else ""
+        raw = {
+            "question_md": question_md,
+            "answer_md": answer_md,
+            "accepted_md": accepted_md,
+            "comment_md": comment_md,
+            "time_sec": time_sec,
+            "remove_question_image": remove_question_image,
+            "remove_answer_image": remove_answer_image,
+        }
+        with G.LOCK:
+            maybe_autoclose(event_id)
+            ev = db().get_event(event_id) or ev
+            m = db().get_membership(event_id, user)
+            if m is None:
+                raise HTTPException(403, "вы не участник этого мероприятия")
+            q = db().get_question(event_id, user, idx)
+            if q is None:
+                raise HTTPException(404, "вопрос не найден")
+            if not ev.get("intake_open"):
+                flash(request, "Приём вопросов закрыт", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+            fields, error, saved, to_delete = _process_question_sync(
+                event_id, user, q, raw, q_data, q_name, a_data, a_name
+            )
+            if error:
+                values = question_form_values(q)
+                values.update(
+                    {
+                        "question_md": question_md,
+                        "answer_md": answer_md,
+                        "accepted_md": accepted_md,
+                        "comment_md": comment_md,
+                        "time_sec": time_sec,
+                    }
+                )
+                return _question_error_page(request, ev, m, values, error, q)
+            try:
+                db().upsert_question(event_id, user, idx, **fields)
+            except Exception:
+                for rel in saved:
+                    I.delete_upload(settings(), rel)
+                raise
+            for rel in to_delete:
+                I.delete_upload(settings(), rel)
+            flash(request, "Вопрос обновлён", "ok")
+            return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+
+    @app.post("/e/{event_id}/questions/{idx}/delete")
+    def question_delete(
+        event_id: str,
+        request: Request,
+        idx: int,
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        check_csrf(request, csrf)
+        ev, user = require_member(request, event_id)
+        with G.LOCK:
+            ev = db().get_event(event_id) or ev
+            if not ev.get("intake_open"):
+                flash(request, "Приём вопросов закрыт", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+            q = db().get_question(event_id, user, idx)
+            if q is None:
+                raise HTTPException(404, "вопрос не найден")
+            db().delete_question(event_id, user, idx)
+            db().shift_questions(event_id, user, idx)
+            for rel in (q.get("question_image"), q.get("answer_image")):
+                I.delete_upload(settings(), rel)
+            flash(request, "Вопрос удалён", "ok")
+        return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+
+    @app.get("/e/{event_id}/uploads/{author}/{name}")
+    def uploaded_image(event_id: str, request: Request, author: str, name: str):
+        """Просмотр собственной загрузки: владелец проверяется по сессии (ТЗ 8)."""
+        _, user = require_member(request, event_id)
+        if author != user or not I.valid_upload_name(name):
+            raise HTTPException(404, "картинка не найдена")
+        path = Path(settings().data_dir) / "uploads" / event_id / author / name
+        if not path.is_file():
+            raise HTTPException(404, "картинка не найдена")
+        return FileResponse(path)
+
+    # ---------- управление приёмом в админке (ТЗ 5.3, 9) ----------
+    def _close_intake(event_id: str) -> tuple[bool, str]:
+        report = service.build_questions_from_db(settings(), db(), event_id)
+        if not report["ok"]:
+            return False, "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"])
+        db().update_event(event_id, intake_open=0)
+        message = "Приём закрыт, вопросы собраны"
+        warnings = report.get("warnings") or []
+        if warnings:
+            message += "; предупреждения: " + "; ".join(
+                f"{w['id']}: {w['problem']}" for w in warnings
+            )
+        return True, message
+
+    @app.post("/admin/events/{event_id}/intake/close")
+    def admin_intake_close(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
+        require_admin(request)
+        check_csrf(request, csrf)
+        with G.LOCK:
+            ev = event(event_id)
+            if ev.get("access_mode") != "accounts":
+                raise HTTPException(404, "мероприятие не найдено")
+            if not ev.get("intake_open"):
+                flash(request, "Приём уже закрыт", "bad")
+            else:
+                ok, message = _close_intake(event_id)
+                flash(request, message, "ok" if ok else "bad")
+        return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
+
+    @app.post("/admin/events/{event_id}/intake/open")
+    def admin_intake_open(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
+        require_admin(request)
+        check_csrf(request, csrf)
+        with G.LOCK:
+            ev = event(event_id)
+            if ev.get("access_mode") != "accounts":
+                raise HTTPException(404, "мероприятие не найдено")
+            row = db().load_game(event_id) or {}
+            if (row.get("phase") or "SETUP") != "SETUP":
+                flash(request, "Сначала сбросьте игру", "bad")
+            else:
+                db().update_event(event_id, intake_open=1)
+                flash(request, "Приём вопросов открыт", "ok")
+        return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
+
+    @app.post("/admin/events/{event_id}/intake/rebuild")
+    def admin_intake_rebuild(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
+        require_admin(request)
+        check_csrf(request, csrf)
+        with G.LOCK:
+            ev = event(event_id)
+            if ev.get("access_mode") != "accounts":
+                raise HTTPException(404, "мероприятие не найдено")
+            if ev.get("intake_open"):
+                flash(request, "Сначала закройте приём", "bad")
+            else:
+                ok, message = _close_intake(event_id)
+                flash(request, "Пересобрано: " + message, "ok" if ok else "bad")
+        return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
+
+    @app.post("/admin/events/{event_id}/intake/deadline")
+    def admin_intake_deadline(
+        request: Request,
+        event_id: str,
+        intake_deadline: str = Form(""),
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        try:
+            deadline = parse_deadline(intake_deadline)
+        except HTTPException:
+            flash(request, "Неверный срок приёма", "bad")
+            return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
+        with G.LOCK:
+            ev = event(event_id)
+            if ev.get("access_mode") != "accounts":
+                raise HTTPException(404, "мероприятие не найдено")
+            db().update_event(event_id, intake_deadline_ts=deadline)
+            flash(request, "Срок приёма обновлён", "ok")
+        return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
+
+    @app.post("/admin/events/{event_id}/intake")
+    def admin_intake_toggle(
+        request: Request,
+        event_id: str,
+        intake_open: str = Form(""),
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        with G.LOCK:
+            ev = event(event_id)
+            if ev.get("access_mode") != "accounts":
+                raise HTTPException(404, "мероприятие не найдено")
+            if intake_open:
+                row = db().load_game(event_id) or {}
+                if (row.get("phase") or "SETUP") != "SETUP":
+                    flash(request, "Сначала сбросьте игру", "bad")
+                else:
+                    db().update_event(event_id, intake_open=1)
+                    flash(request, "Приём вопросов открыт", "ok")
+            else:
+                ok, message = _close_intake(event_id)
+                flash(request, message, "ok" if ok else "bad")
+        return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
 
     # ---------- QR и картинки ----------
     @app.get("/e/{event_id}/qr/join.svg")
