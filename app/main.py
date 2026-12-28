@@ -403,7 +403,7 @@ def create_app() -> FastAPI:
             return dt.timestamp()
         dt = dt.replace(tzinfo=UTC)
         if tz_offset_min is not None:
-            dt -= timedelta(minutes=int(tz_offset_min))
+            dt += timedelta(minutes=int(tz_offset_min))
         return dt.timestamp()
 
     def require_member(request: Request, event_id: str) -> tuple[dict, str]:
