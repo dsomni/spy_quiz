@@ -310,6 +310,12 @@
   }
 
   host.addEventListener('click', (e) => {
+    const slipSummary = e.target.closest('.slip-round > summary');
+    if (slipSummary) {
+      const d = slipSummary.parentElement;
+      const r = Number(d.dataset.round);
+      if (d.open) openRounds.delete(r); else openRounds.add(r);
+    }
     const open = e.target.closest('[data-open-dialog]');
     if (open) {
       e.preventDefault();

@@ -178,6 +178,68 @@ def test_admin_login_rate_limit(world):
     assert r.status_code == 429
 
 
+def test_admin_settings_and_rules(world):
+    from app.service import DEFAULT_RULES, rules_text
+
+    client, slug, db = world
+    r = client.post(
+        "/admin/events/mock/settings",
+        data={"name": "Новое название", "min_per_author": "2", "seed": "42", "_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    ev = db.get_event("mock")
+    assert ev["name"] == "Новое название" and ev["min_per_author"] == 2 and ev["seed"] == 42
+    r = client.post(
+        "/admin/events/mock/settings",
+        data={"name": "Новое название", "min_per_author": "3", "seed": "42", "_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert (
+        r.status_code == 303 and db.get_event("mock")["min_per_author"] == 2
+    )  # 3 невалидно для мока
+    r = client.post(
+        "/admin/events/mock/settings",
+        data={
+            "name": "Новое название",
+            "min_per_author": "2",
+            "seed": "42",
+            "shuffle": "1",
+            "_csrf": csrf(client),
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and db.get_event("mock")["seed"] != 42
+    r = client.post(
+        "/admin/events/mock/rules",
+        data={"rules": "Новые правила", "_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "Новые правила" in rules_text(
+        config.settings.events_dir, "mock"
+    )
+    r = client.post(
+        "/admin/events/mock/rules",
+        data={"reset": "1", "_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and rules_text(config.settings.events_dir, "mock") == DEFAULT_RULES
+    # вне SETUP изменения запрещены
+    host_cmd(client, slug, "start_game")
+    before = db.get_event("mock")["name"]
+    r = client.post(
+        "/admin/events/mock/settings",
+        data={
+            "name": "Не должно сохраниться",
+            "min_per_author": "3",
+            "seed": "1",
+            "_csrf": csrf(client),
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and db.get_event("mock")["name"] == before
+
+
 def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):
     client, slug, db = world
     page = client.get("/admin/events/mock/preview")

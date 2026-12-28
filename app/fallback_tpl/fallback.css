@@ -135,6 +135,7 @@ body.mode-host { padding: 0 0 104px; background: radial-gradient(1100px 500px at
 .btn-danger { background: var(--danger); color: #fff; }
 .btn-sm { min-height: 38px; padding: 6px 12px; font-size: .9rem; }
 .btn:disabled { opacity: .45; cursor: not-allowed; filter: none; }
+.host-grid > *, .panel, .mini-frame, .mini-inner, .team-card, .checks { min-width: 0; }
 .host-grid { display: grid; grid-template-columns: minmax(340px, 1fr) minmax(300px, 1fr); gap: 16px; align-items: start; padding: 16px clamp(14px, 2.4vw, 28px) 0; }
 .host-grid .data { grid-column: 1 / -1; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; box-shadow: 0 10px 28px #0005; }
@@ -184,6 +185,7 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-w
 .checks.ok { background: #12361d; color: #9fe3ab; }
 .checks.bad { background: #3b1518; color: #ffb3b6; }
 .checks.warn { background: #3a2e12; color: #ffd479; }
+.check-list li, .problem-list li { overflow-wrap: anywhere; }
 .check-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
 .check-mark { display: inline-block; width: 1.2em; margin-right: .35em; font-weight: 900; }
 .problem-list { margin: 8px 0 0; padding-left: 1.2em; }
@@ -246,3 +248,19 @@ body.mode-tv .timer-num { letter-spacing: -.02em; }
 body.mode-tv .scores, body.mode-tv table.scores { font-variant-numeric: tabular-nums; }
 body.mode-tv .stage.review .qtext, body.mode-tv .stage.recap .answer { text-wrap: pretty; }
 body.mode-tv .stage.center .muted + .muted { margin-top: .2em; }
+.teams-editor > *, .team-names, .team-columns, .recovery, .recovery label, .recovery input { min-width: 0; }
+.recovery input { width: 100%; }
+
+:root {
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --radius-sm: 10px; --radius-md: 14px;
+  --shadow-host: 0 14px 32px #0008;
+  --font-sm: .9rem; --font-md: 1rem; --font-lg: 1.2rem;
+}
+.btn { border-radius: var(--radius-sm); }
+.btn-sm { min-height: 44px; }
+.team-card, .review-question, .answer-box, .mark-row, .slip-round, .host-dialog { border-radius: var(--radius-md); }
+.host-dialog, .menu-pop { box-shadow: var(--shadow-host); }
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; animation: none !important; }
+}
