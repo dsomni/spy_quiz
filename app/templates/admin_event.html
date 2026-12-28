@@ -86,6 +86,7 @@
     <button class="btn btn-secondary" type="submit" name="shuffle" value="1" {{ 'disabled' if v.phase != 'SETUP' }}>Перемешать раунды</button>
   </form>
   <h3>Правила</h3>
+  <p class="muted">Поддерживается: <code># Заголовок</code>, <code>## Подзаголовок</code>, <code>**жирный**</code>, списки <code>- пункт</code> и нумерация <code>1. пункт</code>.</p>
   <form method="post" action="/admin/events/{{ v.event.id }}/rules" class="settings-form">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <textarea name="rules" rows="12" maxlength="20000">{{ v.rules }}</textarea>
