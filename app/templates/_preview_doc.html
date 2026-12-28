@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; }
+  .preview-view[hidden] { display: none; }
+</style>
+</head>
+<body class="tv preview-doc">
+<div class="preview-view" data-view="question">{{ question_stage|safe }}</div>
+<div class="preview-view" data-view="review" hidden>{{ review_stage|safe }}</div>
+<script src="/static/common.js"></script>
+<script>
+(function () {
+  'use strict';
+  function show(view) {
+    document.querySelectorAll('.preview-view').forEach(function (el) {
+      el.hidden = el.dataset.view !== view;
+    });
+    if (window.CommonUI) { CommonUI.fitQuestionText(); CommonUI.fitReviewText(); }
+  }
+  window.addEventListener('message', function (e) {
+    if (e.data && e.data.spyquizPreview) show(e.data.spyquizPreview);
+  });
+  show('question');
+})();
+</script>
+</body>
+</html>

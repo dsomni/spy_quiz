@@ -1,8 +1,10 @@
 """FastAPI-приложение: пути-роли, опрос HTML-фрагментов, POST-команды, QR, статика (дизайн v2.1)."""
 
+import base64
 import io
 import logging
 import os
+import re
 import secrets
 import shutil
 import sys
@@ -30,6 +32,7 @@ from .db import Database
 from .fallback import ensure_fallback
 from .loader import LOGIN_RE
 from .render import build_view, render_fragment, templates
+from .sanitize import sanitize_html
 from .snapshot import write_snapshot
 from .textutil import md_to_html
 
@@ -2210,6 +2213,114 @@ def create_app() -> FastAPI:
             flash(request, "Вопрос сохранён", "ok")
             return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
 
+    @app.post("/e/{event_id}/questions/preview")
+    async def question_preview(
+        request: Request,
+        event_id: str,
+        question_md: str = Form(""),
+        answer_md: str = Form(""),
+        accepted_md: str = Form(""),
+        comment_md: str = Form(""),
+        time_sec: str = Form(""),
+        idx: str = Form(""),
+        question_image: UploadFile | None = File(None),  # noqa: B008
+        answer_image: UploadFile | None = File(None),  # noqa: B008
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        """Превью «как на ТВ» по текущей форме, без записи в БД (ТЗ 8)."""
+        check_csrf(request, csrf)
+        ev, user = require_member(request, event_id)
+        q_data = await question_image.read() if question_image and question_image.filename else None
+        a_data = await answer_image.read() if answer_image and answer_image.filename else None
+        q_name = question_image.filename or "" if question_image else ""
+        a_name = answer_image.filename or "" if answer_image else ""
+        existing = None
+        if idx.strip().isdigit():
+            existing = db().get_question(event_id, user, int(idx))
+        try:
+            q_image = _preview_data_uri(q_data, q_name, (existing or {}).get("question_image"))
+            a_image = _preview_data_uri(a_data, a_name, (existing or {}).get("answer_image"))
+            seconds = I.parse_time_sec(time_sec)
+        except I.IntakeError as e:
+            return HTMLResponse(
+                f'<p class="error">{e}</p>', status_code=400, headers={"Cache-Control": "no-store"}
+            )
+        q_html = sanitize_html(md_to_html(question_md or ""))
+        answer_html = sanitize_html(md_to_html(answer_md or ""))
+        accepted_html = sanitize_html(md_to_html(accepted_md or ""))
+        comment_html = sanitize_html(md_to_html(comment_md or ""))
+        title = re.sub(r"<[^>]+>", " ", q_html)
+        title = re.sub(r"\s+", " ", title).strip() or "Вопрос"
+        now = time.time()
+        base_view = {
+            "role": "tv",
+            "event_id": event_id,
+            "event_name": ev["name"],
+            "round": 1,
+            "rounds_total": 1,
+            "pos": 1,
+            "pos_total": 1,
+            "step": 0,
+            "version": 0,
+            "server_time": now,
+            "deadline_ts": now + seconds,
+            "paused_left": None,
+            "paused": False,
+            "timer_left": seconds,
+            "timer_pct": 100,
+            "timer_total": seconds,
+            "teams": [],
+            "players": [],
+            "join_url": "",
+            "qr_join_src": "",
+            "qr_host_src": None,
+            "host_url": None,
+            "error": None,
+            "rules_html": "",
+            "me": None,
+            "mole": None,
+            "recap": None,
+            "totals": None,
+            "team_scores": None,
+        }
+        qv = {
+            **base_view,
+            "phase": "Q_DISCUSS",
+            "question": {
+                "num": 1,
+                "round": 1,
+                "pos": 1,
+                "title": title[:70],
+                "html": q_html,
+                "image": q_image,
+                "time_sec": seconds,
+            },
+        }
+        rv = {
+            **base_view,
+            "phase": "REVIEW",
+            "deadline_ts": None,
+            "timer_left": None,
+            "timer_pct": None,
+            "review": {
+                "num": 1,
+                "round": 1,
+                "pos": 1,
+                "title": title[:70],
+                "html": q_html,
+                "answer_html": answer_html,
+                "accepted_html": accepted_html,
+                "comment_html": comment_html,
+                "answer_image": a_image,
+                "teams": [],
+            },
+        }
+        html = templates.env.get_template("_preview_doc.html").render(
+            question_stage=render_fragment("_stage.html", qv),
+            review_stage=render_fragment("_stage.html", rv),
+        )
+        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+
     @app.get("/e/{event_id}/questions/{idx}", response_class=HTMLResponse)
     def question_edit_page(event_id: str, request: Request, idx: int):
         ev, user = require_member(request, event_id)
@@ -2335,6 +2446,22 @@ def create_app() -> FastAPI:
                 I.delete_upload(settings(), rel)
             flash(request, "Вопрос удалён", "ok")
         return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+
+    def _preview_data_uri(data: bytes | None, name: str, rel: str | None) -> str:
+        if data is not None:
+            cleaned, ext = I.validate_image(name, data)
+            mime = {
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".gif": "image/gif",
+                ".webp": "image/webp",
+            }[ext]
+            return f"data:{mime};base64,{base64.b64encode(cleaned).decode('ascii')}"
+        if rel:
+            path = Path(settings().data_dir) / rel
+            if path.is_file():
+                return I.data_uri(path)
+        return ""
 
     @app.get("/e/{event_id}/uploads/{author}/{name}")
     def uploaded_image(event_id: str, request: Request, author: str, name: str):

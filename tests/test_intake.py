@@ -274,3 +274,26 @@ def test_deadline_autoclose(world):
     assert page.status_code == 200
     assert db.get_event("acct")["intake_open"] == 0
     assert (settings.events_dir / "acct" / "questions.json").is_file()
+
+
+def test_preview_returns_both_views_without_db_changes(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    user = TestClient(app)
+    login_user(user, "alice")
+    token = user_csrf(user)
+    r = user.post(
+        "/e/acct/questions/preview",
+        data={
+            "question_md": "Длинный **вопрос**",
+            "answer_md": "Ответ",
+            "accepted_md": "вариант",
+            "comment_md": "комментарий",
+            "time_sec": "60",
+            "_csrf": token,
+        },
+    )
+    assert r.status_code == 200, r.text
+    assert 'data-view="question"' in r.text and 'data-view="review"' in r.text
+    assert "Длинный" in r.text and "Ответ" in r.text
+    assert db.count_questions("acct", "alice") == 0

@@ -11,6 +11,7 @@
   {% if v.error %}<div class="error" role="alert">{{ v.error }}</div>{% endif %}
   <form method="post" action="{{ '/e/' ~ v.event.id ~ '/questions/' ~ v.q.idx if v.q else '/e/' ~ v.event.id ~ '/questions/new' }}" enctype="multipart/form-data" class="question-form" id="question-form" data-preview-url="/e/{{ v.event.id }}/questions/preview">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <input type="hidden" name="idx" value="{{ v.q.idx if v.q else '' }}">
     <label>Текст вопроса *<textarea name="question_md" maxlength="4000" rows="6" required>{{ v.values.question_md }}</textarea>
       <span class="hint">Markdown: <code># Заголовок</code>, <code>## Подзаголовок</code>, <code>**жирный**</code>, <code>- пункт</code>, <code>1. пункт</code></span>
     </label>

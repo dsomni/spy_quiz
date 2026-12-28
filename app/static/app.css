@@ -242,3 +242,4 @@ dialog article h2 { margin-top: 0.8em; }
 .tv-preview { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border-radius: 12px; }
 .tv-preview iframe { width: 1920px; height: 1080px; border: 0; transform-origin: top left; }
 .notice { background: var(--panel-2); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 8px; margin: 10px 0; }
+.preview-doc { margin: 0; }
