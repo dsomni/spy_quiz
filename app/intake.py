@@ -31,6 +31,8 @@ def validate_image(filename: str, data: bytes) -> tuple[bytes, str]:
     if len(data) > MAX_IMAGE_BYTES:
         raise IntakeError("картинка больше 5 МБ")
     suffix = Path(filename or "").suffix.lower()
+    if suffix == ".jpeg":
+        suffix = ".jpg"
     if suffix not in ALLOWED_IMAGE_EXTS:
         raise IntakeError("формат картинки: PNG, JPEG, GIF или WebP")
     try:

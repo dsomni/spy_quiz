@@ -297,3 +297,23 @@ def test_preview_returns_both_views_without_db_changes(world):
     assert 'data-view="question"' in r.text and 'data-view="review"' in r.text
     assert "Длинный" in r.text and "Ответ" in r.text
     assert db.count_questions("acct", "alice") == 0
+
+
+def test_jpeg_suffix_is_accepted(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    user = TestClient(app)
+    login_user(user, "alice")
+    buf = io.BytesIO()
+    Image.new("RGB", (10, 10), (200, 10, 10)).save(buf, "JPEG")
+    token = user_csrf(user)
+    r = user.post(
+        "/e/acct/questions/new",
+        data={"question_md": "JPEG", "answer_md": "Ответ", "_csrf": token},
+        files={"question_image": ("photo.jpeg", buf.getvalue(), "image/jpeg")},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    row = db.get_question("acct", "alice", 1)
+    assert row["question_image"].endswith(".jpg")
+    assert (settings.data_dir / row["question_image"]).is_file()
