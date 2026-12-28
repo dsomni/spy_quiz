@@ -263,7 +263,6 @@ def create_app() -> FastAPI:
             hosted = {ev["id"] for ev in db().list_events() if ev.get("host_login") == user}
             ids = list(dict.fromkeys([*memberships.keys(), *hosted]))
             for event_id in ids:
-                maybe_autoclose(event_id)
                 ev = db().get_event(event_id)
                 if ev is None or ev.get("access_mode") != "accounts":
                     continue
@@ -525,17 +524,30 @@ def create_app() -> FastAPI:
             return "Игра"
         return ("Готово" if questions else "Черновик") if phase == "SETUP" else phase
 
+    _autoclose_attempts: dict[str, float] = {}
+    _autoclose_errors: dict[str, str] = {}
+    AUTOCLOSE_RETRY_SEC = 60
+
     def maybe_autoclose(event_id: str) -> None:
-        """Ленивое закрытие приёма по сроку (ТЗ 5.3): сборка и intake_open=0."""
+        """Ленивое закрытие приёма по сроку (ТЗ 5.3): сборка не чаще раза в минуту."""
         ev = db().get_event(event_id)
         if not ev or ev.get("access_mode") != "accounts" or not ev.get("intake_open"):
             return
         deadline = ev.get("intake_deadline_ts")
         if not deadline or time.time() < float(deadline):
             return
+        now = time.time()
+        if now - _autoclose_attempts.get(event_id, 0) < AUTOCLOSE_RETRY_SEC:
+            return
+        _autoclose_attempts[event_id] = now
         report = service.build_questions_from_db(settings(), db(), event_id)
         if report["ok"]:
             db().update_event(event_id, intake_open=0)
+            _autoclose_errors.pop(event_id, None)
+        else:
+            _autoclose_errors[event_id] = "; ".join(
+                f"{e['id']}: {e['problem']}" for e in report["errors"]
+            )
 
     def questions_missing(event_id: str) -> bool:
         ev = db().get_event(event_id)
@@ -978,6 +990,7 @@ def create_app() -> FastAPI:
                 members=members,
                 intake_open=bool(ev.get("intake_open")),
                 intake_deadline=ev.get("intake_deadline_ts"),
+                intake_error=_autoclose_errors.get(event_id, ""),
                 host_login=ev.get("host_login") or "",
                 title=ev["name"],
             ),

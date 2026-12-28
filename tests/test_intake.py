@@ -415,3 +415,25 @@ def test_read_limited_stops_at_limit():
         asyncio.run(read_limited(fake, I.MAX_IMAGE_BYTES + 1, "big"))
     assert exc.value.status_code == 413
     assert fake.pos <= I.MAX_IMAGE_BYTES + 1 + 64 * 1024
+
+
+def test_autoclose_is_throttled_and_not_on_home(world, monkeypatch):
+    client, db, settings = world
+    add_member(db, "alice")
+    db.update_event("acct", intake_deadline_ts=1.0)
+    calls = {"n": 0}
+    orig = service.build_questions_from_db
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(service, "build_questions_from_db", counting)
+    for _ in range(3):
+        page = client.get("/admin/events/acct?tab=questions")
+        assert "Автозакрытие не удалось" in page.text
+    assert calls["n"] == 1
+    user = TestClient(app)
+    login_user(user, "alice")
+    assert user.get("/").status_code == 200
+    assert calls["n"] == 1

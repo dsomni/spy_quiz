@@ -139,6 +139,7 @@
 {% elif v.tab == 'questions' %}
 <section class="panel">
   <h2>Приём вопросов</h2>
+  {% if v.intake_error %}<div class="flash flash-bad">Автозакрытие не удалось: {{ v.intake_error }}</div>{% endif %}
   <p>Приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b> · вопросов: <b>{{ v.questions }}</b> · участников: <b>{{ v.members|length }}</b></p>
   {% if v.intake_deadline %}<p>Срок приёма: <time data-ts="{{ v.intake_deadline }}">{{ v.intake_deadline|dt }}</time></p>{% endif %}
   <form method="post" action="/admin/events/{{ v.event.id }}/intake/deadline" class="inline-form">
