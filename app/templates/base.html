@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="csrf-token" content="{{ v.csrf|default('') }}">
 <title>{% block title %}ЧГК с кротами{% endblock %}</title>
 <link rel="stylesheet" href="/static/app.css">
 <script src="/static/htmx.min.js" defer></script>
@@ -10,7 +11,7 @@
 <script src="/static/common.js" defer></script>
 <script src="/static/app.js" defer></script>
 </head>
-<body class="{% block bodyclass %}{% endblock %}">
+<body class="{% block bodyclass %}{% endblock %}" hx-headers='{"X-CSRF-Token": "{{ v.csrf|default('') }}"}'>
 {% block body %}{% endblock %}
 {% block scripts %}{% endblock %}
 </body>

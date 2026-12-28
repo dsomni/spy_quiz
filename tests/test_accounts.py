@@ -346,3 +346,29 @@ def test_login_redirect_uses_real_path(world):
     assert r.headers["location"] == "/?next=/e/acct/questions"
     login_user(anon, "alice", "1234", next="/e/acct/questions")
     assert anon.get("/e/acct/questions").status_code == 200
+
+
+def test_session_post_requires_csrf(world):
+    client, db, settings = world
+    write_questions(settings)
+    add_member(db, "alice")
+    db.update_event("acct", intake_open=0, host_login="alice")
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    page = alice.get("/e/acct/play")
+    token = re.findall(r'name="csrf-token" content="([^"]+)"', page.text)[0]
+    assert alice.post("/e/acct/play/answer", data={"text": "x"}).status_code == 403
+    r = alice.post(
+        "/e/acct/play/answer",
+        data={"text": "x"},
+        headers={"X-CSRF-Token": token},
+    )
+    assert r.status_code == 200
+    host_page = alice.get("/e/acct/host")
+    assert host_page.status_code == 200
+    assert alice.post("/e/acct/host/cmd/start_game", data={}).status_code == 403
+    r = alice.post("/e/acct/host/cmd/start_game", data={}, headers={"X-CSRF-Token": token})
+    assert r.status_code == 200
+    assert alice.post("/e/acct/host/fallback").status_code == 403
+    r = alice.post("/e/acct/host/fallback", headers={"X-CSRF-Token": token})
+    assert r.status_code == 303
