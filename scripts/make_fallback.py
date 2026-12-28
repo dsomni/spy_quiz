@@ -2,8 +2,8 @@
 """Резервный комплект events/<id>/fallback/<id>_game.html: ТВ, пульт и очки в одном файле."""
 
 import argparse
-import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # запуск из папки scripts
@@ -15,12 +15,13 @@ from app.service import RuleError
 
 
 def main(argv=None) -> int:
+    base = Settings.from_env()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("event_id", help="id мероприятия (папка events/<id>)")
-    ap.add_argument("--events-dir", default=os.environ.get("EVENTS_DIR", "events"))
-    ap.add_argument("--data-dir", default=os.environ.get("DATA_DIR", "data"))
+    ap.add_argument("--events-dir", default=str(base.events_dir))
+    ap.add_argument("--data-dir", default=str(base.data_dir))
     args = ap.parse_args(argv)
-    settings = Settings.from_env(data_dir=Path(args.data_dir), events_dir=Path(args.events_dir))
+    settings = replace(base, data_dir=Path(args.data_dir), events_dir=Path(args.events_dir))
     db = Database(settings.data_dir / "game.db")
     try:
         ev = db.get_event(args.event_id)
