@@ -48,7 +48,7 @@ def to_mole(db, g, skip_first: bool = False) -> None:
 def test_mock_fixture_and_load(world):
     db, events, ev = world
     g = load(world)
-    assert g.phase == "SETUP" and g.version == 0 and g.host_qr_visible
+    assert g.phase == "SETUP" and g.version == 0
     assert g.teams == {1: "Команда 1", 2: "Команда 2"} and g.rounds_total() == 2
     assert {p.login: p.team for p in g.players} == {"u1": 1, "u3": 1, "u2": 2, "u4": 2}
     cap1, cap2 = g.captain_of(1), g.captain_of(2)
@@ -71,16 +71,12 @@ def test_start_game_validation(world):
     with pytest.raises(RuleError, match="капитан"):
         host_command(db, g, "start_game", {}, T0)
     g = load(world)
-    g.players.append(Player("u9", status="pending"))
-    with pytest.raises(RuleError, match="неподтвержд"):
-        host_command(db, g, "start_game", {}, T0)
-    g = load(world)
     with pytest.raises(RuleError, match="недопустимо"):
         host_command(db, g, "start_round", {}, T0)
     with pytest.raises(RuleError, match="неизвестная"):
         host_command(db, g, "blow_up", {}, T0)
     host_command(db, g, "start_game", {}, T0)
-    assert g.phase == "READY" and g.round == 1 and g.version == 1 and g.host_qr_visible
+    assert g.phase == "READY" and g.round == 1 and g.version == 1
 
 
 def test_round_flow_tick_pause_adjust(world):
@@ -89,7 +85,7 @@ def test_round_flow_tick_pause_adjust(world):
     q = g.current_question()
     assert q is not None
     assert g.phase == "Q_DISCUSS" and g.pos == 1 and g.deadline_ts == T0 + q.time_sec
-    assert g.version == 2 and not g.host_qr_visible  # QR ведущего скрыт при старте раунда
+    assert g.version == 2
     host_command(db, g, "pause", {}, T0 + 20)
     assert g.paused_left == q.time_sec - 20 and g.deadline_ts is None and g.version == 3
     assert not g.tick(T0 + 500)  # на паузе фаза не меняется
@@ -122,13 +118,7 @@ def test_round_flow_tick_pause_adjust(world):
     host_command(db, g, "next", {}, T0)
     assert g.phase == "MOLE" and g.pos == 4
     g2 = Game.load(db, events, ev["id"])  # состояние восстановлено из SQLite
-    assert (g2.phase, g2.round, g2.pos, g2.version, g2.host_qr_visible) == (
-        "MOLE",
-        1,
-        4,
-        g.version,
-        False,
-    )
+    assert (g2.phase, g2.round, g2.pos, g2.version) == ("MOLE", 1, 4, g.version)
 
 
 def test_captain_answer_rules(world):
@@ -170,8 +160,7 @@ def test_mole_token_per_round_and_skip(world):
         accuse(db, g, "u1", q_num, "u2")
     with pytest.raises(RuleError, match="не из этого раунда"):
         accuse(db, g, "u1", 5, "u3")  # №5 — второй раунд
-    g.join(db, "u9")  # поздний игрок без вопросов
-    g.players[-1].team, g.players[-1].status = 1, "active"
+    g.players.append(Player("u9", team=1, status="active"))  # игрок без вопросов
     with pytest.raises(RuleError, match="не писал вопросы"):
         accuse(db, g, "u1", q_num, "u9")
     accuse(db, g, "u1", q_num, "u3")
@@ -264,44 +253,21 @@ def test_review_scores_and_recap(world):
     assert g.step == 17 and g.auto_step_ts is None and g.phase == "RECAP"  # остановился на сводке
 
 
-def test_pending_player_join_and_setup_commands(world):
+def test_setup_commands(world):
     db, events, ev = world
     g = load(world)
-    assert g.join(db, "U1").status == "active"  # известный автор
-    v = g.version
-    p = g.join(db, " Newbie ")
-    assert p.login == "newbie" and p.status == "pending" and not g.has_questions("newbie")
-    assert g.version == v + 1 and g.pending_players()[0].login == "newbie"
-    with pytest.raises(RuleError, match="логин"):
-        g.join(db, "bad login!")
-    with pytest.raises(RuleError, match="не подтверждён"):
-        host_command(db, g, "assign_team", {"login": "newbie", "team": 1}, T0)
-    host_command(db, g, "approve_player", {"login": "newbie"}, T0)
-    host_command(db, g, "assign_team", {"login": "newbie", "team": 1}, T0)
-    newbie = g.player("newbie")
-    assert newbie is not None and newbie.team == 1 and newbie.status == "active"
-    host_command(db, g, "add_player", {"login": "guest"}, T0)
-    guest = g.player("guest")
-    assert guest is not None and guest.status == "pending"
-    host_command(db, g, "reject_player", {"login": "guest"}, T0)
-    assert g.player("guest") is None
     host_command(db, g, "set_captain", {"login": "u3", "captain": "1"}, T0)
     cap, u1 = g.captain_of(1), g.player("u1")
     assert cap is not None and u1 is not None
     assert cap.login == "u3" and not u1.is_captain
     host_command(db, g, "draw_teams", {}, T0)
-    assert len(g.team_players(1)) == 3 and len(g.team_players(2)) == 2
+    assert len(g.team_players(1)) == 2 and len(g.team_players(2)) == 2
     assert not any(p.is_captain for p in g.players)
     host_command(db, g, "set_team_name", {"team": 1, "name": "Синие"}, T0)
     assert g.teams[1] == "Синие" and db.list_teams("mock")[1] == "Синие"
-    host_command(db, g, "hide_qr", {}, T0)
-    assert not g.host_qr_visible and not Game.load(db, events, "mock").host_qr_visible
-    old = g.event["host_slug"]
-    host_command(db, g, "regen_slug", {}, T0)
-    assert g.event["host_slug"] != old and db.get_event("mock")["host_slug"] == g.event["host_slug"]
     before = g.version
     host_command(db, g, "reset", {}, T0)
-    assert g.phase == "SETUP" and g.version == before + 1 and g.host_qr_visible  # версия монотонна
+    assert g.phase == "SETUP" and g.version == before + 1
     assert Game.load(db, events, "mock").phase == "SETUP"
 
 
@@ -392,7 +358,7 @@ def test_reset_keeps_version_monotonic(world):
         first_game.add(g.version)
     before = g.version
     host_command(db, g, "reset", {}, T0)
-    assert g.phase == "SETUP" and g.version == before + 1 and g.host_qr_visible
+    assert g.phase == "SETUP" and g.version == before + 1
     assert Game.load(db, events, "mock").version == before + 1
     second_game = {g.version}
     host_command(db, g, "start_game", {}, T0)
@@ -405,8 +371,7 @@ def test_reset_keeps_version_monotonic(world):
     admin_game.reset(db)
     admin_game.save(db)
     row = db.load_game("mock")
-    assert row["phase"] == "SETUP" and row["version"] == v + 1 and row["host_qr_visible"] == 1
-    assert Game.load(db, events, "mock").host_qr_visible
+    assert row["phase"] == "SETUP" and row["version"] == v + 1
 
 
 def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
@@ -444,7 +409,6 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
         host_command(db, g, "next", {}, T0)
     accuse(db, g, "u1", g.round_questions()[0].num, "u3")
     skip(db, g, "u2")
-    g.join(db, "newbie")  # pending — не в снимке
     data = snapshot_data(g)
     assert data["event_id"] == "mock" and data["phase"] == "MOLE" and data["round"] == 2
     assert data["marks"] == {f"q{q.num}|1": True, f"q{q.num}|2": False}
@@ -461,37 +425,3 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
     assert path and json.loads(path.read_text(encoding="utf-8")) == data
     assert [p.name for p in path.parent.iterdir() if p.suffix == ".tmp"] == []
     assert os.access(path, os.R_OK)
-
-
-def test_managed_migration_from_old_db(tmp_path):
-    """Старая БД без managed и с файлом .managed мигрирует в managed=1; файл удаляется."""
-    import sqlite3
-    from types import SimpleNamespace
-
-    from app.service import migrate_managed
-
-    db_path = tmp_path / "old.db"
-    conn = sqlite3.connect(db_path)
-    conn.executescript(
-        """
-        CREATE TABLE events(id TEXT PRIMARY KEY, name TEXT NOT NULL, host_slug TEXT NOT NULL,
-          seed INTEGER NOT NULL, min_per_author INTEGER NOT NULL DEFAULT 5,
-          is_mock INTEGER NOT NULL DEFAULT 0);
-        INSERT INTO events(id,name,host_slug,seed,min_per_author,is_mock)
-          VALUES('old','Old','slug',1,5,0);
-        INSERT INTO events(id,name,host_slug,seed,min_per_author,is_mock)
-          VALUES('demo','Demo','slug2',1,5,1);
-        """
-    )
-    conn.commit()
-    conn.close()
-    db = Database(db_path)
-    events = tmp_path / "events"
-    (events / "old").mkdir(parents=True)
-    (events / "old" / ".managed").write_text("x", encoding="utf-8")
-    migrate_managed(SimpleNamespace(events_dir=events, data_dir=tmp_path), db)
-    old = db.get_event("old")
-    demo = db.get_event("demo")
-    assert old is not None and old["managed"] == 1
-    assert demo is not None and demo["managed"] == 1
-    assert not (events / "old" / ".managed").exists()

@@ -2,7 +2,6 @@
 
 import json
 import re
-import shutil
 
 import pytest
 from fastapi.testclient import TestClient
@@ -271,10 +270,8 @@ def test_play_host_and_old_routes(world):
     assert alice.get("/e/acct/play").status_code == 200
     row = next(p for p in db.list_players("acct") if p["login"] == "alice")
     assert row["status"] == "active"
-    # старый URL с логином ведёт на /play
-    r = alice.get("/e/acct/p/alice", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/e/acct/play"
-    assert alice.get("/e/acct/p/alice/frag").status_code == 403
+    # старые маршруты по логину удалены
+    assert alice.get("/e/acct/p/alice").status_code == 404
     # QR: без сессии редирект на вход, с сессией — на /play
     anon = TestClient(app)
     r = anon.get("/e/acct/join", follow_redirects=False)
@@ -287,8 +284,6 @@ def test_play_host_and_old_routes(world):
     login_user(bob, "bob", "1234")
     assert bob.get("/e/acct/host").status_code == 403
     assert client.get("/e/acct/host").status_code == 200  # админ
-    slug = db.get_event("acct")["host_slug"]
-    assert client.get(f"/e/acct/h/{slug}").status_code == 200
     # пока приём открыт играть нельзя
     db.update_event("acct", intake_open=1)
     assert alice.get("/e/acct/play").status_code == 403
@@ -373,19 +368,6 @@ def test_session_post_requires_csrf(world):
     assert alice.post("/e/acct/host/fallback", follow_redirects=False).status_code == 403
     r = alice.post("/e/acct/host/fallback", headers={"X-CSRF-Token": token}, follow_redirects=False)
     assert r.status_code == 303
-
-
-def test_host_command_blocks_manual_players_in_accounts(world):
-    client, db, settings = world
-    write_questions(settings)
-    g = G.Game.load(db, settings.events_dir, "acct")
-    with pytest.raises(service.RuleError, match="администратор"):
-        G.host_command(db, g, "add_player", {"login": "newbie"})
-    shutil.copytree(settings.events_dir / "acct", settings.events_dir / "open1")
-    db.create_event("open1", "Open", host_slug="x", seed=1, min_round_size=2, access_mode="open")
-    g2 = G.Game.load(db, settings.events_dir, "open1")
-    G.host_command(db, g2, "add_player", {"login": "newbie"})
-    assert any(p["login"] == "newbie" for p in db.list_players("open1"))
 
 
 def test_login_throttle_cleans_old_keys():

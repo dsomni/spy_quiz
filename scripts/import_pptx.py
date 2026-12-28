@@ -2,11 +2,10 @@
 """Импорт вопросов из <login>.pptx в events/<event_id>/questions.json (+ assets/) с проверкой.
 
     uv run python scripts/import_pptx.py <папка_с_pptx> <event_id> [--name "Название"]
-        [--min-round-size N] [--create]
 
-Папка — где лежат файлы авторов (alice.pptx, bob.pptx…). Каталоги и настройки берутся из
-переменных окружения / .env (EVENTS_DIR, DATA_DIR, PUBLIC_URL). --create после успешной проверки
-создаёт мероприятие в БД и печатает ссылку ведущего.
+Папка — где лежат файлы авторов (alice.pptx, bob.pptx…). Каталоги берутся из переменных
+окружения / .env (EVENTS_DIR). Записывает только файлы, без изменения БД: мероприятие
+создаётся в админке кнопкой «Импортировать существующую папку».
 """
 
 import argparse
@@ -17,7 +16,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # запуск из папки scripts
 
 from app.config import Settings  # noqa: E402
-from app.service import rebuild_event_from_sources  # noqa: E402
+from app.importer import import_folder, validate, write_event  # noqa: E402
+from app.service import EVENT_ID_RE  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -27,16 +27,10 @@ def main(argv=None) -> int:
     ap.add_argument("folder", help="папка с файлами <login>.pptx")
     ap.add_argument("event_id", help="id мероприятия (папка events/<id>)")
     ap.add_argument("--name", default=None, help="название мероприятия")
-    ap.add_argument("--min-round-size", type=int, default=4, help="минимум вопросов в раунде")
-    ap.add_argument("--create", action="store_true", help="создать мероприятие после проверки")
     args = ap.parse_args(argv)
 
-    from app import service
-    from app.db import Database
-    from app.fallback import ensure_fallback
-
     settings = Settings.from_env()
-    if not service.EVENT_ID_RE.match(args.event_id or ""):
+    if not EVENT_ID_RE.match(args.event_id or ""):
         print(f"Ошибка: недопустимый id мероприятия: {args.event_id!r}")
         return 1
     source = settings.events_dir / args.event_id / "source"
@@ -45,31 +39,20 @@ def main(argv=None) -> int:
         if path.name.startswith("~$") or path.name.lower() == "template.pptx":
             continue
         shutil.copy2(path, source / path.name)
-    report = rebuild_event_from_sources(
-        settings,
-        args.event_id,
-        name=args.name,
-        source_dir=source,
-    )
-    for w in report["warnings"]:
+    result = import_folder(source)
+    for w in result.warnings:
         print(f"Предупреждение: {w['id']}: {w['problem']}")
-    for e in report["errors"]:
+    for e in result.errors:
         print(f"Ошибка: {e['id'] or '-'}: {e['problem']}")
-    if not report["ok"]:
+    if not result.ok:
         return 1
-    print(f"Записано: вопросов: {report['questions']}, авторы: {', '.join(report['authors'])}")
-    if args.create:
-        db = Database(settings.data_dir / "game.db")
-        ev = service.create_event(
-            db,
-            settings.events_dir,
-            args.event_id,
-            name=args.name,
-            min_round_size=args.min_round_size,
-        )
-        service.announce_host_link(settings.public_url, ev["id"], ev["host_slug"])
-        kit = ensure_fallback(settings, ev, db)
-        print(f"Резервный комплект: {kit}")
+    write_event(settings.events_dir, args.event_id, result, name=args.name)
+    errors = validate(settings.events_dir, args.event_id)
+    for e in errors:
+        print(f"Ошибка: {e['id'] or '-'}: {e['problem']}")
+    if errors:
+        return 1
+    print(f"Записано: вопросов: {len(result.questions)}, авторы: {', '.join(result.authors)}")
     return 0
 
 

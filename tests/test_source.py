@@ -121,7 +121,7 @@ def test_create_event_from_questions_json(world):
 
 def test_demo_accounts_and_passwords(world):
     client, db, settings = world
-    ev = service.setup_demo_event(settings, db, "demo", 4, 4, 2, announce=False)
+    ev = service.setup_demo_event(settings, db, "demo", 4, 4, 2)
     assert ev["access_mode"] == "accounts"
     assert ev["questions_source"] == "file"
     assert ev["intake_open"] == 0

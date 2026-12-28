@@ -3,10 +3,9 @@
 {% block content %}
 <nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <b>{{ v.event.name }}</b></nav>
 <div class="admin-page-head">
-  <div><h1>{{ v.event.name }}</h1><p class="muted"><code>{{ v.event.id }}</code> · <span class="badge badge-{{ 'ok' if v.status in ('Готово', 'Приём закрыт') else 'info' }}">{{ v.status }}</span> · {{ 'Аккаунты' if v.is_accounts else 'Файлы' }}</p></div>
+  <div><h1>{{ v.event.name }}</h1><p class="muted"><code>{{ v.event.id }}</code> · <span class="badge badge-{{ 'ok' if v.status in ('Готово', 'Приём закрыт') else 'info' }}">{{ v.status }}</span></p></div>
   <div class="admin-actions">
-    {% if v.is_accounts %}<a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/host">Пульт</a>
-    {% else %}<a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">Пульт</a>{% endif %}
+    <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/host">Пульт</a>
     <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/tv">ТВ</a>
     <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/join">Вход</a>
     <button class="btn btn-danger btn-sm" type="button" data-delete="{{ v.event.id }}" data-name="{{ v.event.name }}">Удалить</button>
@@ -27,30 +26,20 @@
 {% if v.tab == 'overview' %}
 <section class="panel">
   <h2>Обзор</h2>
-  {% if v.is_accounts %}
-  <p>Режим: <b>Аккаунты и форма вопросов</b> · статус: <b>{{ v.status }}</b> · фаза: <b>{{ v.phase }}</b></p>
-  <p>Участников: <b>{{ v.members|length }}</b> · вопросов: <b>{{ v.questions }}</b> · приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b></p>
+  <p>Статус: <b>{{ v.status }}</b> · фаза: <b>{{ v.phase }}</b> · вопросов: <b>{{ v.questions }}</b> · приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b></p>
+  <p>Участников: <b>{{ v.members|length }}</b> · авторов: {{ v.authors }} · предупреждений: {{ v.warnings|length }}</p>
   {% if v.intake_deadline %}<p>Срок приёма: <time data-ts="{{ v.intake_deadline }}">{{ v.intake_deadline|dt }}</time></p>{% endif %}
   <p>Раундов: {{ v.rounds_count }}{% if v.round_sizes %} (размеры: {{ v.round_sizes|join(', ') }}){% endif %}</p>
-  {% else %}
-  <p>Статус: <b>{{ v.phase }}</b> · авторов: {{ v.authors }} · вопросов: {{ v.questions }} · предупреждений: {{ v.warnings|length }}</p>
-  <p>Раундов: {{ v.rounds_count }}{% if v.round_sizes %} (размеры: {{ v.round_sizes|join(', ') }}){% endif %}</p>
-  {% endif %}
   <div class="link-grid">
-    {% if v.is_accounts %}
-    <div><b>Пульт ведущего</b><br><a href="/e/{{ v.event.id }}/host">открыть пульт</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/host.svg" alt="QR ведущего"></div>
-    {% else %}
-    <div><b>Пульт ведущего</b><br><a href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">{{ v.event.host_slug }}</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/host.svg" alt="QR ведущего"></div>
-    {% endif %}
+    <div><b>Пульт ведущего</b><br><a href="/e/{{ v.event.id }}/host">открыть пульт</a></div>
     <div><b>ТВ</b><br><a href="/e/{{ v.event.id }}/tv">открыть ТВ</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/join.svg" alt="QR игроков"></div>
   </div>
   <div class="admin-actions">
     <form method="post" action="/admin/events/{{ v.event.id }}/reset" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary">Сбросить игру</button></form>
-    <form method="post" action="/admin/events/{{ v.event.id }}/regen-slug" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary">Перевыпустить ссылку ведущего</button></form>
     {% if v.phase == 'TOTALS' %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/totals.csv">Скачать итоги (CSV)</a>{% endif %}
     {% if v.snapshot %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/state.json">Скачать состояние (JSON)</a>{% endif %}
     <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/export.zip">Скачать ZIP</a>
-    <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/export.zip?include_optional=1">ZIP + презентации и резервный HTML</a>
+    <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/export.zip?include_optional=1">ZIP + резервный HTML</a>
   </div>
   <p class="muted warn-note">Внимание: ZIP-архив содержит хэши паролей участников. Не передавайте его третьим лицам.</p>
   {% if v.warnings %}<h3>Предупреждения импорта</h3><ul class="warn-list">{% for w in v.warnings %}<li><code>{{ w.id }}</code>: {{ w.problem }}</li>{% endfor %}</ul>{% endif %}
@@ -178,41 +167,6 @@
     <a class="btn btn-primary" href="/admin/events/{{ v.event.id }}/questions-preview">Просмотр вопросов</a>
   </div>
   {% endif %}
-</section>
-{% elif v.tab == 'presentations' %}
-<section class="panel">
-  <h2>Презентации авторов</h2>
-  <p class="muted">Файлы лежат в <code>events/{{ v.event.id }}/source/</code>. Имя файла — логин автора. Изменения возможны только в фазе SETUP.</p>
-  {% if v.sources %}
-  <div class="source-list">
-    {% for s in v.sources %}
-    <div class="source-row">
-      <div><b>{{ s.login }}</b> <span class="muted">{{ s.count }} вопросов · {{ (s.size / 1024)|round }} КБ · {{ s.date }}</span>
-        {% if s.warn %}<span class="badge badge-warn">{{ s.warn }} предупреждений</span>{% endif %}</div>
-      <div class="admin-actions">
-        <form method="post" action="/admin/events/{{ v.event.id }}/sources/{{ s.login }}/replace" enctype="multipart/form-data" class="inline-form" data-upload>
-          <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-          <input type="file" name="files" accept=".pptx" required>
-          <button class="btn btn-secondary btn-sm" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Заменить</button>
-          <progress class="upload-progress" value="0" max="100" hidden></progress>
-        </form>
-        <form method="post" action="/admin/events/{{ v.event.id }}/sources/{{ s.login }}/delete" class="inline-form">
-          <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-          <button class="btn btn-danger btn-sm" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Удалить</button>
-        </form>
-      </div>
-    </div>
-    {% endfor %}
-  </div>
-  {% else %}<div class="empty-state">Презентаций пока нет.</div>{% endif %}
-  <form method="post" action="/admin/events/{{ v.event.id }}/sources" enctype="multipart/form-data" class="upload-form" data-upload>
-    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-    <input type="file" name="files" accept=".pptx" multiple required>
-    <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Загрузить презентации</button>
-    <progress class="upload-progress" value="0" max="100" hidden></progress>
-    {% if v.phase != 'SETUP' %}<span class="muted">Сначала сбросьте игру.</span>{% endif %}
-  </form>
-  <p><a class="btn btn-secondary btn-sm" href="/admin/template.pptx">Скачать шаблон</a></p>
 </section>
 {% elif v.tab == 'preview' %}
 <section class="panel">

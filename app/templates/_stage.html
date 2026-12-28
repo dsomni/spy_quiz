@@ -5,9 +5,6 @@
     <h1 class="event">{{ v.event_name }}</h1>
     {# Стабильные id: morph сохраняет узлы <img>, меняя только src при перевыпуске ссылки ведущего #}
     <div class="qr-grid" id="qr-grid">
-      {% if v.qr_host_src %}
-      <div class="qr-card" id="qr-card-host"><h2>Ведущий</h2><img class="qr" id="qr-host" src="{{ v.qr_host_src }}" alt="QR ведущего"></div>
-      {% endif %}
       <div class="qr-card" id="qr-card-join"><h2>Игроки</h2><img class="qr" id="qr-join" src="{{ v.qr_join_src }}" alt="QR игроков"></div>
     </div>
     <p class="join-hint">Войдите по QR или по ссылке <span class="join-url">{{ v.join_url }}</span></p>

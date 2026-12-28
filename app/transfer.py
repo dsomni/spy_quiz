@@ -126,7 +126,6 @@ def export_event(settings, db, event_id: str, include_optional: bool = False) ->
                 "deadline_ts",
                 "paused_left",
                 "auto_step_ts",
-                "host_qr_visible",
                 "version",
             ),
         ),
@@ -513,7 +512,7 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                     g = game["game"]
                     db.conn.execute(
                         "INSERT INTO game(event_id,phase,round,pos,step,deadline_ts,paused_left,"
-                        "auto_step_ts,host_qr_visible,version) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                        "auto_step_ts,version) VALUES(?,?,?,?,?,?,?,?,?)",
                         (
                             event_id,
                             g.get("phase", "SETUP"),
@@ -523,7 +522,6 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                             g.get("deadline_ts"),
                             g.get("paused_left"),
                             g.get("auto_step_ts"),
-                            int(bool(g.get("host_qr_visible", 1))),
                             int(g.get("version", 0)),
                         ),
                     )

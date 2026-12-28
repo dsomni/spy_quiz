@@ -166,17 +166,20 @@ def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
         r = client.get("/admin/events/mock/fallback/game.html")
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
         assert 'id="pub"' in r.text and 'id="sec"' in r.text
-        db = app.state.db
-        slug = db.get_event("mock")["host_slug"]
-        assert client.get(f"/e/mock/h/{slug}/fallback/game.html").status_code == 200
-        assert client.get("/e/mock/h/wrong/fallback/game.html").status_code == 403
-        host = client.get(f"/e/mock/h/{slug}").text
+        assert client.get("/e/mock/host/fallback/game.html").status_code == 200
+        host = client.get("/e/mock/host").text
         assert "Резервный комплект (HTML)" in host and "game.html" in host
         # повторная генерация берёт состав из БД
-        client.post("/e/mock/join", data={"login": "u5"}, follow_redirects=False)
+        db = app.state.db
         db.upsert_player("mock", "u5", team=2, is_captain=False, status="active")
         db.set_team("mock", 1, "Синие")
-        assert client.post(f"/e/mock/h/{slug}/fallback", follow_redirects=False).status_code == 303
+        token = admin_csrf(client)
+        r = client.post(
+            "/e/mock/host/fallback",
+            headers={"X-CSRF-Token": token},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
         pub, _ = public_view_of(settings.events_dir / "mock" / "fallback" / "mock_game.html")
         assert pub["team_names"][0] == "Синие"
         assert {p["login"]: p["team"] for p in pub["roster"]}["u5"] == 2
@@ -265,7 +268,7 @@ def test_kit_images_have_no_exif(tmp_path, mock):
 
     from PIL import Image
 
-    from app.fallback_html import _data_uri
+    from app.service import image_data_uri as _data_uri
 
     ev, data, rules, tmp, db = mock
     src = tmp / "events" / "mock" / "assets" / "u1-1-q.jpg"
@@ -315,8 +318,7 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
             follow_redirects=False,
         )
         db = app.state.db
-        slug = db.get_event("mock")["host_slug"]
-        first = client.get(f"/e/mock/h/{slug}/fallback/game.html").text
+        first = client.get("/e/mock/host/fallback/game.html").text
         pub = _pub_of(first)
         assert {p["login"]: p["team"] for p in pub["roster"]} == {
             "u1": 1,
@@ -327,7 +329,7 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
         assert pub["generated_at"]
         db.upsert_player("mock", "u3", team=2, is_captain=False, status="active")  # смена команды
         db.set_team("mock", 1, "Синие")
-        second = client.get(f"/e/mock/h/{slug}/fallback/game.html").text
+        second = client.get("/e/mock/host/fallback/game.html").text
         pub2 = _pub_of(second)
         assert {p["login"]: p["team"] for p in pub2["roster"]}["u3"] == 2
         assert pub2["team_names"][0] == "Синие" and "Синие" in second

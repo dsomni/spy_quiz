@@ -6,9 +6,12 @@ from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, name TEXT NOT NULL,
-  host_slug TEXT NOT NULL, seed INTEGER NOT NULL, min_per_author INTEGER NOT NULL DEFAULT 5,
+  host_slug TEXT NOT NULL,  -- устарело: не используется
+  seed INTEGER NOT NULL,
+  min_per_author INTEGER NOT NULL DEFAULT 5,  -- устарело: не используется
   min_round_size INTEGER NOT NULL DEFAULT 4, is_mock INTEGER NOT NULL DEFAULT 0,
   managed INTEGER NOT NULL DEFAULT 0,
+  access_mode TEXT NOT NULL DEFAULT 'accounts',  -- устарело: все мероприятия accounts
   questions_source TEXT NOT NULL DEFAULT 'form');  -- form | file
 CREATE TABLE IF NOT EXISTS players(event_id TEXT, login TEXT, team INTEGER,
   is_captain INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',  -- active | pending
@@ -61,7 +64,6 @@ GAME_FIELDS = (
     "deadline_ts",
     "paused_left",
     "auto_step_ts",
-    "host_qr_visible",
     "version",
 )
 

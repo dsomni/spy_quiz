@@ -7,7 +7,6 @@
 import copy
 import json
 import os
-import re
 from pathlib import Path
 
 import pytest
@@ -263,18 +262,13 @@ def test_service_clean_image_data_matches_file_version(tmp_path):
     assert service.clean_image_bytes(src) == service.clean_image_data(src.read_bytes(), ".png")
 
 
-def test_import_script_writes_validates_and_creates(tmp_path, decks, monkeypatch):
+def test_import_script_writes_files_without_db(tmp_path, decks):
     import subprocess
     import sys
 
     root = Path(__file__).resolve().parents[1]
-    events, data = tmp_path / "events", tmp_path / "data"
-    env = {
-        **os.environ,
-        "EVENTS_DIR": str(events),
-        "DATA_DIR": str(data),
-        "PUBLIC_URL": "http://q:8000",
-    }
+    events = tmp_path / "events"
+    env = {**os.environ, "EVENTS_DIR": str(events), "DATA_DIR": str(tmp_path / "data")}
 
     def run(*extra):
         return subprocess.run(
@@ -286,18 +280,11 @@ def test_import_script_writes_validates_and_creates(tmp_path, decks, monkeypatch
             timeout=120,
         )
 
-    r = run("--name", "Вечеринка", "--min-round-size", "1", "--create")
+    r = run("--name", "Вечеринка")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Записано:" in r.stdout and "авторы: alice, bob" in r.stdout
-    assert "Вход ведущего" in r.stdout and "http://q:8000/e/party/h/" in r.stdout
     assert (events / "party" / "questions.json").is_file()
-    assert (events / "party" / "fallback" / "party_game.html").is_file()
-    from app.db import Database
-
-    created = Database(data / "game.db").get_event("party")
-    assert created is not None and created["name"] == "Вечеринка"
-    r = run("--min-round-size", "5")  # минимум ограничен числом авторов, вопросы валидны
-    assert r.returncode == 0 and "Записано:" in r.stdout
+    assert not (tmp_path / "data" / "game.db").exists()
     assert "3600" not in r.stdout  # тексты вопросов в вывод не попадают
     r = subprocess.run(
         [sys.executable, str(root / "scripts" / "import_pptx.py"), str(tmp_path / "nope"), "x"],
@@ -308,155 +295,3 @@ def test_import_script_writes_validates_and_creates(tmp_path, decks, monkeypatch
         timeout=120,
     )
     assert r.returncode == 1 and "нет файлов" in r.stdout
-
-
-def test_rebuild_event_from_sources_is_atomic_and_clears_assets(tmp_path, decks):
-    """Пересборка из source/<login>.pptx пишет questions.json и чистит старые assets."""
-    import shutil
-    from types import SimpleNamespace
-
-    events = tmp_path / "events"
-    root = events / "ev"
-    (root / "source").mkdir(parents=True)
-    for path in decks.glob("*.pptx"):
-        shutil.copy2(path, root / "source" / path.name)
-    (root / "assets").mkdir()
-    (root / "assets" / "old.png").write_bytes(b"old")
-    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
-    report = service.rebuild_event_from_sources(settings, "ev", name="Тест")
-    assert report["ok"], report
-    assert report["questions"] == 4 and set(report["authors"]) == {"alice", "bob"}
-    assert (root / "questions.json").is_file()
-    assert (root / "assets").is_dir() and not (root / "assets" / "old.png").exists()
-    assert not list((root / "assets").glob("old*"))
-
-
-def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch):
-    """Мастер: загрузка pptx, пересборка, создание мероприятия с managed=1."""
-    from fastapi.testclient import TestClient
-
-    from app import config
-    from app.config import Settings
-    from app.main import app
-
-    settings = Settings(
-        port=8000,
-        data_dir=tmp_path / "data",
-        events_dir=tmp_path / "events",
-        public_url="http://t",
-        admin_username="admin",
-        admin_password="secret",
-    )
-    monkeypatch.setattr(config, "settings", settings)
-    deck = make_deck(
-        tmp_path / "alice.pptx",
-        [{"question": "Вопрос", "answer": "Ответ"}],
-        template,
-    )
-    with TestClient(app) as client:
-        page = client.get("/admin/login")
-        token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
-        assert (
-            client.post(
-                "/admin/login",
-                data={
-                    "username": "admin",
-                    "password": "secret",
-                    "_csrf": token,
-                    "next": "/admin",
-                },
-                follow_redirects=False,
-            ).status_code
-            == 303
-        )
-        page = client.get("/admin/new")
-        token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
-        r = client.post(
-            "/admin/new",
-            data={
-                "name": "Тест",
-                "id": "new",
-                "min_round_size": "1",
-                "access_mode": "open",
-                "_csrf": token,
-            },
-            files=[
-                (
-                    "files",
-                    (
-                        "alice.pptx",
-                        deck.read_bytes(),
-                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                    ),
-                )
-            ],
-            follow_redirects=False,
-        )
-        assert r.status_code == 303, r.text
-        assert client.get("/admin/new", follow_redirects=False).status_code == 200
-        db = app.state.db
-        assert db.get_event("new") is not None
-        assert db.get_event("new")["managed"] == 1
-        assert (settings.events_dir / "new" / "questions.json").is_file()
-        assert (settings.events_dir / "new" / "source" / "alice.pptx").is_file()
-
-
-def test_apply_source_change_replace_delete_and_last_author(tmp_path, decks, template):
-    """Замена/удаление транзакционны; удаление последнего автора отклоняется."""
-    import shutil
-    from types import SimpleNamespace
-
-    events = tmp_path / "events"
-    source = events / "ev" / "source"
-    source.mkdir(parents=True)
-    for path in decks.glob("*.pptx"):
-        shutil.copy2(path, source / path.name)
-    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
-    ev = {"id": "ev", "name": "Тест"}
-    report = service.rebuild_event_from_sources(settings, "ev", name="Тест")
-    assert report["ok"], report
-    data = json.loads((events / "ev" / "questions.json").read_text(encoding="utf-8"))
-    assert data["event"] == "Тест" and set(data["authors"]) == {"alice", "bob"}
-
-    new_alice = make_deck(
-        tmp_path / "alice2.pptx",
-        [{"question": "Новый вопрос Алисы", "answer": "Новый ответ"}],
-        template,
-    ).read_bytes()
-    report = service.apply_source_change(settings, "ev", ev, upload={"alice": new_alice})
-    assert report["ok"], report
-    data = json.loads((events / "ev" / "questions.json").read_text(encoding="utf-8"))
-    assert "Новый вопрос Алисы" in json.dumps(data, ensure_ascii=False)
-    assert not (settings.data_dir / "public" / "ev").exists()
-
-    report = service.apply_source_change(settings, "ev", ev, remove={"bob"})
-    assert report["ok"], report
-    assert not (source / "bob.pptx").exists()
-    data = json.loads((events / "ev" / "questions.json").read_text(encoding="utf-8"))
-    assert data["authors"] == ["alice"]
-
-    before = (events / "ev" / "questions.json").read_bytes()
-    report = service.apply_source_change(settings, "ev", ev, remove={"alice"})
-    assert not report["ok"]
-    assert (source / "alice.pptx").exists()
-    assert (events / "ev" / "questions.json").read_bytes() == before
-
-
-def test_apply_source_change_invalid_upload_changes_nothing(tmp_path, decks, template):
-    import shutil
-    from types import SimpleNamespace
-
-    events = tmp_path / "events"
-    source = events / "ev" / "source"
-    source.mkdir(parents=True)
-    for path in decks.glob("*.pptx"):
-        shutil.copy2(path, source / path.name)
-    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
-    ev = {"id": "ev", "name": "Тест"}
-    assert service.rebuild_event_from_sources(settings, "ev", name="Тест")["ok"]
-    before_q = (events / "ev" / "questions.json").read_bytes()
-    before_src = {p.name: p.read_bytes() for p in source.glob("*.pptx")}
-    report = service.apply_source_change(settings, "ev", ev, upload={"alice": b"not a pptx"})
-    assert not report["ok"]
-    assert (events / "ev" / "questions.json").read_bytes() == before_q
-    assert {p.name: p.read_bytes() for p in source.glob("*.pptx")} == before_src

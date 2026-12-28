@@ -1,16 +1,12 @@
 """FastAPI-приложение: пути-роли, опрос HTML-фрагментов, POST-команды, QR, статика (дизайн v2.1)."""
 
-import base64
 import io
 import logging
 import os
 import re
 import secrets
 import shutil
-import sys
-import tempfile
 import time
-import zipfile
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from html import escape
@@ -31,7 +27,6 @@ from . import intake as I
 from .config import Settings, get_settings
 from .db import Database
 from .fallback import ensure_fallback
-from .loader import LOGIN_RE
 from .render import build_view, render_fragment, templates
 from .sanitize import sanitize_html
 from .snapshot import write_snapshot
@@ -41,7 +36,7 @@ STATIC_DIR = Path(__file__).resolve().with_name("static")
 log = logging.getLogger("spy_quiz")  # /frag: phase+version; LOG_LEVEL=DEBUG — каждый опрос
 
 
-async def read_limited(upload: UploadFile, limit: int, message: str) -> bytes:
+async def read_limited(upload, limit: int, message: str) -> bytes:
     """Читает загрузку чанками не более limit байт; при превышении — 413."""
     chunks: list[bytes] = []
     total = 0
@@ -82,7 +77,6 @@ def create_app() -> FastAPI:
         app.state.db = Database(settings.data_dir / "game.db")
         _autoclose_attempts.clear()
         _autoclose_errors.clear()
-        service.migrate_managed(settings, app.state.db)
         service.migrate_open_events(settings, app.state.db)
         # публичные копии картинок (токены вместо имён с логинами авторов)
         public_dir = settings.data_dir / "public"
@@ -90,7 +84,7 @@ def create_app() -> FastAPI:
         app.router.routes = [r for r in app.router.routes if getattr(r, "name", "") != "public"]
         app.mount("/public", StaticFiles(directory=str(public_dir)), name="public")
         print(f"Адрес для QR (PUBLIC_URL): {settings.public_url}", flush=True)
-        config.warn_if_loopback(settings.public_url, out=sys.stdout)
+        config.warn_if_loopback(settings.public_url)
         if not settings.admin_configured:
             log.warning("ADMIN_USERNAME/ADMIN_PASSWORD не заданы — админка будет отвечать 503")
         print(f"Админка: {settings.public_url}/admin", flush=True)
@@ -125,13 +119,6 @@ def create_app() -> FastAPI:
             ev = db().get_event(event_id)
         if ev is None:
             raise HTTPException(404, "мероприятие не найдено")
-        return ev
-
-    def host_event(event_id: str, slug: str) -> dict:
-        ev = event(event_id)
-        expected = ev["host_slug"] or ""
-        if not expected or not secrets.compare_digest(slug.encode(), expected.encode()):
-            raise HTTPException(403, "ссылка ведущего недействительна")
         return ev
 
     def page(template: str, v: dict, status_code: int = 200) -> HTMLResponse:
@@ -195,14 +182,7 @@ def create_app() -> FastAPI:
             )
         return g
 
-    def do_host(event_id: str, slug: str, cmd: str, args: dict, v_param: int | None) -> Response:
-        with G.LOCK:
-            host_event(event_id, slug)
-            return do_host_core(event_id, cmd, args, v_param)
-
-    def do_host_core(
-        event_id: str, cmd: str, args: dict, v_param: int | None, session: bool = False
-    ) -> Response:
+    def do_host_core(event_id: str, cmd: str, args: dict, v_param: int | None) -> Response:
         with G.LOCK:
             g = load_ticked(event_id)
             error = None
@@ -212,20 +192,19 @@ def create_app() -> FastAPI:
                 error = str(e)
             if error is None:
                 write_snapshot(settings(), g)
-            v = (
-                session_host_view(g, error)
-                if session
-                else build_view(g, "host", settings(), error=error)
+            v = build_view(
+                g,
+                "host",
+                settings(),
+                error=error,
+                base=f"/e/{event_id}/host",
+                frag_url=f"/e/{event_id}/host/frag",
+                cmd_url=f"/e/{event_id}/host/cmd",
             )
             return fragment(v, "_app_host.html", v_param if error is None else None)
 
     def do_player(
-        event_id: str,
-        login: str,
-        action: str,
-        args: dict,
-        v_param: int | None,
-        session: bool = False,
+        event_id: str, login: str, action: str, args: dict, v_param: int | None
     ) -> Response:
         with G.LOCK:
             event(event_id)
@@ -248,10 +227,15 @@ def create_app() -> FastAPI:
                 # ответ капитана не меняет версию: только статус, без перерисовки приложения
                 html = render_fragment("_answer_status.html", {"error": error})
                 return HTMLResponse(html, headers={"Cache-Control": "no-store"})
-            v = (
-                session_player_view(g, login, error)
-                if session
-                else build_view(g, "player", settings(), login=login, error=error)
+            v = build_view(
+                g,
+                "player",
+                settings(),
+                login=login,
+                error=error,
+                base=f"/e/{event_id}/play",
+                frag_url=f"/e/{event_id}/play/frag",
+                cmd_url=f"/e/{event_id}/play",
             )
             return fragment(v, "_app_player.html", v_param if error is None else None)
 
@@ -268,7 +252,7 @@ def create_app() -> FastAPI:
             ids = list(dict.fromkeys([*memberships.keys(), *hosted]))
             for event_id in ids:
                 ev = db().get_event(event_id)
-                if ev is None or ev.get("access_mode") != "accounts":
+                if ev is None:
                     continue
                 row = db().load_game(event_id) or {}
                 phase = row.get("phase") or "SETUP"
@@ -445,8 +429,6 @@ def create_app() -> FastAPI:
         if not user:
             raise UserLoginRequired(request_target(request))
         ev = event(event_id)
-        if ev.get("access_mode") != "accounts":
-            raise HTTPException(404, "мероприятие не найдено")
         if db().get_membership(event_id, user) is None:
             raise HTTPException(403, "вы не участник этого мероприятия")
         return ev, user
@@ -476,7 +458,7 @@ def create_app() -> FastAPI:
         )
 
     def activate_member(event_id: str, login: str) -> None:
-        """Участник accounts-мероприятия сразу становится активным игроком (без pending)."""
+        """Участник сразу становится активным игроком."""
         row = next((p for p in db().list_players(event_id) if p["login"] == login), None)
         changed = False
         if row is None:
@@ -518,15 +500,13 @@ def create_app() -> FastAPI:
     def event_status(
         ev: dict, phase: str, members_count: int | None = None, questions: int = 0
     ) -> str:
-        if ev.get("access_mode") == "accounts":
-            if not members_count:
-                return "Подготовка"
-            if ev.get("intake_open"):
-                return "Сбор вопросов"
-            if phase == "SETUP":
-                return "Приём закрыт"
-            return "Игра"
-        return ("Готово" if questions else "Черновик") if phase == "SETUP" else phase
+        if not members_count:
+            return "Подготовка"
+        if ev.get("intake_open"):
+            return "Сбор вопросов"
+        if phase == "SETUP":
+            return "Приём закрыт"
+        return "Игра"
 
     _autoclose_attempts: dict[str, float] = {}
     _autoclose_errors: dict[str, str] = {}
@@ -535,7 +515,7 @@ def create_app() -> FastAPI:
     def maybe_autoclose(event_id: str) -> None:
         """Ленивое закрытие приёма по сроку (ТЗ 5.3): сборка не чаще раза в минуту."""
         ev = db().get_event(event_id)
-        if not ev or ev.get("access_mode") != "accounts" or not ev.get("intake_open"):
+        if not ev or not ev.get("intake_open"):
             return
         deadline = ev.get("intake_deadline_ts")
         if not deadline or time.time() < float(deadline):
@@ -555,11 +535,7 @@ def create_app() -> FastAPI:
 
     def questions_missing(event_id: str) -> bool:
         ev = db().get_event(event_id)
-        return bool(
-            ev
-            and ev.get("access_mode") == "accounts"
-            and not (settings().events_dir / event_id / "questions.json").is_file()
-        )
+        return bool(ev and not (settings().events_dir / event_id / "questions.json").is_file())
 
     def collecting_page(event_id: str) -> HTMLResponse:
         ev = db().get_event(event_id) or {"name": event_id}
@@ -599,11 +575,27 @@ def create_app() -> FastAPI:
         try:
             fields = {
                 "question_md": I.md_field(
-                    raw.get("question_md"), 4000, "Текст вопроса", required=True
+                    raw.get("question_md"),
+                    service.QUESTION_MD_LIMITS["question_md"],
+                    "Текст вопроса",
+                    required=True,
                 ),
-                "answer_md": I.md_field(raw.get("answer_md"), 1000, "Ответ", required=True),
-                "accepted_md": I.md_field(raw.get("accepted_md"), 1000, "Зачётные ответы"),
-                "comment_md": I.md_field(raw.get("comment_md"), 4000, "Комментарий"),
+                "answer_md": I.md_field(
+                    raw.get("answer_md"),
+                    service.QUESTION_MD_LIMITS["answer_md"],
+                    "Ответ",
+                    required=True,
+                ),
+                "accepted_md": I.md_field(
+                    raw.get("accepted_md"),
+                    service.QUESTION_MD_LIMITS["accepted_md"],
+                    "Зачётные ответы",
+                ),
+                "comment_md": I.md_field(
+                    raw.get("comment_md"),
+                    service.QUESTION_MD_LIMITS["comment_md"],
+                    "Комментарий",
+                ),
                 "time_sec": I.parse_time_sec(raw.get("time_sec")),
             }
         except I.IntakeError as e:
@@ -686,22 +678,45 @@ def create_app() -> FastAPI:
             status_code=400,
         )
 
-    def session_player_view(g: G.Game, login: str, error: str | None = None) -> dict:
-        v = build_view(g, "player", settings(), login=login, error=error)
-        base = f"/e/{g.event['id']}/play"
-        v["base"] = base
-        v["frag_url"] = f"{base}/frag"
-        v["cmd_url"] = base
-        return v
-
-    def session_host_view(g: G.Game, error: str | None = None) -> dict:
-        v = build_view(g, "host", settings(), error=error)
-        base = f"/e/{g.event['id']}/host"
-        v["base"] = base
-        v["host_base"] = base
-        v["frag_url"] = f"{base}/frag"
-        v["cmd_url"] = f"{base}/cmd"
-        return v
+    def _save_question(
+        request: Request,
+        ev: dict,
+        m: dict,
+        user: str,
+        existing: dict | None,
+        idx: int,
+        raw: dict,
+        q_data: bytes | None,
+        q_name: str,
+        a_data: bytes | None,
+        a_name: str,
+        message: str,
+    ) -> Response:
+        fields, error, saved, to_delete = _process_question_sync(
+            ev["id"], user, existing, raw, q_data, q_name, a_data, a_name
+        )
+        if error:
+            values = question_form_values(existing)
+            values.update(
+                {
+                    "question_md": raw.get("question_md", ""),
+                    "answer_md": raw.get("answer_md", ""),
+                    "accepted_md": raw.get("accepted_md", ""),
+                    "comment_md": raw.get("comment_md", ""),
+                    "time_sec": raw.get("time_sec", ""),
+                }
+            )
+            return _question_error_page(request, ev, m, values, error, existing)
+        try:
+            db().upsert_question(ev["id"], user, idx, **fields)
+        except Exception:
+            for rel in saved:
+                I.delete_upload(settings(), rel)
+            raise
+        for rel in to_delete:
+            I.delete_upload(settings(), rel)
+        flash(request, message, "ok")
+        return RedirectResponse(f"/e/{ev['id']}/questions", status_code=303)
 
     def require_admin(request: Request) -> None:
         if not settings().admin_configured:
@@ -720,58 +735,6 @@ def create_app() -> FastAPI:
 
     def safe_next(value: str) -> str:
         return value if value.startswith("/admin") and not value.startswith("//") else "/admin"
-
-    MAX_UPLOAD_FILES = 50
-    MAX_UPLOAD_BYTES = config.MAX_UPLOAD_BYTES
-    MAX_UNPACKED_BYTES = config.MAX_UNPACKED_BYTES
-
-    def _validate_upload(filename: str, data: bytes) -> tuple[str, str | None]:
-        """Возвращает (login, ошибка). Проверка имени, размера и zip-бомбы."""
-        name = Path(filename or "").name
-        if not name.lower().endswith(".pptx"):
-            return "", "нужен файл .pptx"
-        login = Path(name).stem.strip().lower()
-        if not LOGIN_RE.match(login):
-            return "", "имя файла не является логином (латиница, цифры, . _ -)"
-        if len(data) > MAX_UPLOAD_BYTES:
-            return login, "файл больше 50 МБ"
-        try:
-            with zipfile.ZipFile(io.BytesIO(data)) as zf:
-                total = sum(info.file_size for info in zf.infolist())
-                if total > MAX_UNPACKED_BYTES:
-                    return login, "распакованный размер больше 200 МБ"
-        except (zipfile.BadZipFile, OSError):
-            return login, "файл не является корректным pptx (zip)"
-        return login, None
-
-    def _validate_uploads(
-        event_id: str, payloads: list[tuple[str, bytes]], replace_login: str | None = None
-    ) -> tuple[dict[str, bytes], list[dict]]:
-        """Проверяет файлы без записи в source: имя, размер, zip, пробный import_folder."""
-        if not payloads:
-            return {}, [{"id": event_id, "problem": "нет файлов"}]
-        if len(payloads) > MAX_UPLOAD_FILES:
-            return {}, [{"id": event_id, "problem": "больше 50 файлов за раз"}]
-        staged: dict[str, bytes] = {}
-        for filename, data in payloads:
-            login, error = _validate_upload(filename, data)
-            if error:
-                return {}, [{"id": Path(filename or "").name, "problem": error}]
-            if replace_login is not None and login != replace_login:
-                return {}, [{"id": login, "problem": "имя файла должно совпадать с логином автора"}]
-            if login in staged:
-                return {}, [{"id": login, "problem": "повторяющийся логин в загрузке"}]
-            staged[login] = data
-        with tempfile.TemporaryDirectory(prefix="spyquiz-upload-") as tmp:
-            tmp_source = Path(tmp)
-            for login, data in staged.items():
-                (tmp_source / f"{login}.pptx").write_bytes(data)
-            from .importer import import_folder
-
-            probe = import_folder(tmp_source)
-            if probe.errors:
-                return {}, [dict(e) for e in probe.errors]
-        return staged, []
 
     throttle = A.LoginThrottle()
 
@@ -867,6 +830,10 @@ def create_app() -> FastAPI:
                 authors = questions = warnings = 0
                 rounds_count = 0
                 round_sizes: list[int] = []
+                members = accounts_members(ev["id"])
+                if (ev.get("questions_source") or "form") == "form":
+                    questions = sum(m["count"] for m in members)
+                    authors = len({m["login"] for m in members if m["count"]})
                 try:
                     data = service.event_data(settings().events_dir, ev)
                     authors, questions, warnings = (
@@ -892,9 +859,9 @@ def create_app() -> FastAPI:
                         "fallback": fb.is_file(),
                         "is_mock": bool(ev["is_mock"]),
                         "managed": bool(ev["managed"]),
-                        "status": ("Готово" if questions else "Черновик")
-                        if (row.get("phase") or "SETUP") == "SETUP"
-                        else (row.get("phase") or "SETUP"),
+                        "status": event_status(
+                            ev, row.get("phase") or "SETUP", len(members), questions
+                        ),
                     }
                 )
         return page("admin_events.html", admin_view(request, events=events, title="Мероприятия"))
@@ -911,36 +878,27 @@ def create_app() -> FastAPI:
             ev = db().get_event(event_id) or ev
             row = db().load_game(event_id) or {}
             phase = row.get("phase") or "SETUP"
-            is_accounts = ev.get("access_mode") == "accounts"
             is_file_source = (ev.get("questions_source") or "form") == "file"
             if is_file_source and tab in ("questions", "presentations"):
                 tab = "overview"
             if not is_file_source and tab in ("preview", "presentations"):
                 tab = "questions"
-            if not is_accounts and tab in ("members", "questions"):
-                tab = "overview"
             data = None
             authors = questions = 0
             warnings: list[dict] = []
             round_sizes: list[int] = []
             members: list[dict] = []
-            if is_accounts:
-                members = accounts_members(event_id)
-                questions = sum(m["count"] for m in members)
-                authors = len({m["login"] for m in members if m["count"]})
-                try:
-                    data = service.event_data(settings().events_dir, ev)
-                    round_sizes = [len(rnd) for rnd in data.rounds]
-                except Exception:  # noqa: BLE001 — до сборки questions.json ещё нет
-                    data = None
-            else:
-                try:
-                    data = service.event_data(settings().events_dir, ev)
+            members = accounts_members(event_id)
+            questions = sum(m["count"] for m in members)
+            authors = len({m["login"] for m in members if m["count"]})
+            try:
+                data = service.event_data(settings().events_dir, ev)
+                if is_file_source:
                     authors, questions = len(data.authors), len(data.questions)
                     warnings = list(data.warnings)
-                    round_sizes = [len(rnd) for rnd in data.rounds]
-                except Exception as e:  # noqa: BLE001 — ошибки импорта показываем, но не тексты
-                    warnings = [{"id": "-", "problem": str(e)}]
+                round_sizes = [len(rnd) for rnd in data.rounds]
+            except Exception:  # noqa: BLE001 — до сборки questions.json ещё нет
+                data = None
             fallback = (
                 settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file()
@@ -971,7 +929,7 @@ def create_app() -> FastAPI:
             snapshot = (
                 settings().events_dir / event_id / "fallback" / f"{event_id}_state.json"
             ).is_file()
-            status = event_status(ev, phase, len(members) if is_accounts else None, questions)
+            status = event_status(ev, phase, len(members), questions)
         return page(
             "admin_event.html",
             admin_view(
@@ -980,7 +938,6 @@ def create_app() -> FastAPI:
                 phase=phase,
                 status=status,
                 tab=tab,
-                is_accounts=is_accounts,
                 data=data,
                 authors=authors,
                 questions=questions,
@@ -1086,7 +1043,6 @@ def create_app() -> FastAPI:
                 deadline_ts=None,
                 paused_left=None,
                 auto_step_ts=None,
-                host_qr_visible=1,
                 version=int(row.get("version") or 0) + 1,
             )
         flash(request, "Игра сброшена", "ok")
@@ -1118,15 +1074,6 @@ def create_app() -> FastAPI:
         flash(request, "Резервный комплект пересоздан", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
 
-    @app.post("/admin/events/{event_id}/regen-slug")
-    def admin_regen_slug(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
-        require_admin(request)
-        check_csrf(request, csrf)
-        with G.LOCK:
-            service.regen_host_slug(db(), event_id)
-        flash(request, "Ссылка ведущего перевыпущена", "ok")
-        return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
-
     @app.get("/admin/events/{event_id}/totals.csv", dependencies=[Depends(require_admin)])
     def admin_totals_csv(event_id: str):
         with G.LOCK:
@@ -1148,133 +1095,6 @@ def create_app() -> FastAPI:
             load_ticked(event_id)
             return exports.state_response(settings(), event_id)
 
-    @app.post("/admin/events/{event_id}/sources")
-    async def admin_sources_upload(
-        request: Request,
-        event_id: str,
-        files: list[UploadFile] = File(...),  # noqa: B008
-        csrf: str = Form("", alias="_csrf"),
-    ):
-        require_admin(request)
-        check_csrf(request, csrf)
-        payloads: list[tuple[str, bytes]] = []
-        for upload in files:
-            payloads.append((upload.filename or "", await upload.read()))
-
-        def work():
-            with G.LOCK:
-                row = db().load_game(event_id) or {}
-                if (row.get("phase") or "SETUP") != "SETUP":
-                    raise service.RuleError("презентации можно менять только в фазе SETUP")
-                uploads, errors = _validate_uploads(event_id, payloads)
-                if errors:
-                    return {}, errors, None
-                report = service.apply_source_change(
-                    settings(), event_id, event(event_id), upload=uploads
-                )
-                if report["ok"]:
-                    ensure_fallback(settings(), event(event_id), db())
-                return uploads, [], report
-
-        try:
-            saved, errors, report = await run_in_threadpool(work)
-        except service.RuleError as e:
-            flash(request, str(e), "bad")
-            return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
-        if errors:
-            flash(
-                request,
-                "Файлы не сохранены: " + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
-                "bad",
-            )
-        elif not report or not report["ok"]:
-            flash(
-                request,
-                "Файлы не сохранены: "
-                + "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]),
-                "bad",
-            )
-        else:
-            flash(request, f"Загружено авторов: {len(saved)}. Вопросы пересобраны.", "ok")
-        return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
-
-    @app.post("/admin/events/{event_id}/sources/{login}/replace")
-    async def admin_source_replace(
-        request: Request,
-        event_id: str,
-        login: str,
-        files: list[UploadFile] = File(...),  # noqa: B008
-        csrf: str = Form("", alias="_csrf"),
-    ):
-        require_admin(request)
-        check_csrf(request, csrf)
-        payloads = [(upload.filename or "", await upload.read()) for upload in files]
-
-        def work():
-            with G.LOCK:
-                row = db().load_game(event_id) or {}
-                if (row.get("phase") or "SETUP") != "SETUP":
-                    raise service.RuleError("презентации можно менять только в фазе SETUP")
-                uploads, errors = _validate_uploads(event_id, payloads, replace_login=login.lower())
-                if errors:
-                    return errors, None
-                report = service.apply_source_change(
-                    settings(), event_id, event(event_id), upload=uploads
-                )
-                if report["ok"]:
-                    ensure_fallback(settings(), event(event_id), db())
-                return [], report
-
-        try:
-            errors, report = await run_in_threadpool(work)
-        except service.RuleError as e:
-            flash(request, str(e), "bad")
-            return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
-        if errors:
-            flash(
-                request,
-                "Файл не заменён: " + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
-                "bad",
-            )
-        elif not report or not report["ok"]:
-            flash(
-                request,
-                "Файл не заменён: "
-                + "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]),
-                "bad",
-            )
-        else:
-            flash(request, "Презентация заменена, вопросы пересобраны", "ok")
-        return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
-
-    @app.post("/admin/events/{event_id}/sources/{login}/delete")
-    def admin_source_delete(
-        request: Request, event_id: str, login: str, csrf: str = Form("", alias="_csrf")
-    ):
-        require_admin(request)
-        check_csrf(request, csrf)
-        with G.LOCK:
-            row = db().load_game(event_id) or {}
-            if (row.get("phase") or "SETUP") != "SETUP":
-                flash(request, "Сначала сбросьте игру", "bad")
-                return RedirectResponse(
-                    f"/admin/events/{event_id}?tab=presentations", status_code=303
-                )
-            report = service.apply_source_change(
-                settings(), event_id, event(event_id), remove={login.lower()}
-            )
-            if report["ok"]:
-                ensure_fallback(settings(), event(event_id), db())
-                flash(request, "Автор удалён, вопросы пересобраны", "ok")
-            else:
-                flash(
-                    request,
-                    "Автор не удалён: "
-                    + "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]),
-                    "bad",
-                )
-        return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
-
     @app.get("/admin/new", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
     def admin_new_page(request: Request):
         return page("admin_new.html", admin_view(request, title="Новое мероприятие", report=None))
@@ -1285,10 +1105,8 @@ def create_app() -> FastAPI:
         name: str = Form(""),
         id: str = Form(""),
         min_round_size: int = Form(4),
-        access_mode: str = Form("accounts"),
         intake_deadline: str = Form(""),
         tz_offset_min: str = Form(""),
-        files: list[UploadFile] = File([]),  # noqa: B008
         csrf: str = Form("", alias="_csrf"),
     ):
         require_admin(request)
@@ -1302,6 +1120,11 @@ def create_app() -> FastAPI:
             return RedirectResponse("/admin/new", status_code=303)
         if not 1 <= int(min_round_size) <= 20:
             flash(request, "Минимум вопросов в раунде должен быть от 1 до 20", "bad")
+            return RedirectResponse("/admin/new", status_code=303)
+        try:
+            deadline = parse_deadline(intake_deadline, parse_tz_offset(tz_offset_min))
+        except HTTPException:
+            flash(request, "Неверный срок приёма или часовой пояс", "bad")
             return RedirectResponse("/admin/new", status_code=303)
         if (settings().events_dir / event_id / "questions.json").is_file():
 
@@ -1340,87 +1163,25 @@ def create_app() -> FastAPI:
                     title="Мероприятие создано",
                 ),
             )
-        mode = access_mode if access_mode in ("accounts", "open") else "accounts"
-        try:
-            deadline = parse_deadline(intake_deadline, parse_tz_offset(tz_offset_min))
-        except HTTPException:
-            flash(request, "Неверный срок приёма или часовой пояс", "bad")
-            return RedirectResponse("/admin/new", status_code=303)
-        if mode == "accounts":
 
-            def create_accounts():
-                with G.LOCK:
-                    return service.create_accounts_event(
-                        db(),
-                        settings().events_dir,
-                        event_id,
-                        name=name.strip() or None,
-                        min_round_size=int(min_round_size),
-                        intake_deadline_ts=deadline,
-                    )
-
-            try:
-                await run_in_threadpool(create_accounts)
-            except service.RuleError as e:
-                flash(request, str(e), "bad")
-                return RedirectResponse("/admin/new", status_code=303)
-            flash(request, "Мероприятие создано", "ok")
-            return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-        payloads = [(upload.filename or "", await upload.read()) for upload in files]
-
-        def work():
+        def create_accounts():
             with G.LOCK:
-                root = service.event_dir(settings().events_dir, event_id)
-                if root.exists():
-                    raise service.RuleError("папка мероприятия уже существует")
-                root.mkdir(parents=True)
-                (root / "source").mkdir()
-                created = False
-                ok = False
-                try:
-                    uploads, errors = _validate_uploads(event_id, payloads)
-                    if errors:
-                        return errors, None
-                    for login, data in uploads.items():
-                        (root / "source" / f"{login}.pptx").write_bytes(data)
-                    report = service.rebuild_event_from_sources(
-                        settings(), event_id, name=name.strip() or None
-                    )
-                    if not report["ok"]:
-                        return report["errors"], report
-                    ev = service.create_event(
-                        db(),
-                        settings().events_dir,
-                        event_id,
-                        name=name.strip() or None,
-                        min_round_size=min_round_size,
-                    )
-                    created = True
-                    db().update_event(event_id, managed=1)
-                    ensure_fallback(settings(), ev, db())
-                    ok = True
-                    return [], report
-                finally:
-                    if not ok:
-                        if created:
-                            db().delete_event(event_id)
-                        shutil.rmtree(root, ignore_errors=True)
+                return service.create_accounts_event(
+                    db(),
+                    settings().events_dir,
+                    event_id,
+                    name=name.strip() or None,
+                    min_round_size=int(min_round_size),
+                    intake_deadline_ts=deadline,
+                )
 
         try:
-            errors, report = await run_in_threadpool(work)
+            await run_in_threadpool(create_accounts)
         except service.RuleError as e:
             flash(request, str(e), "bad")
             return RedirectResponse("/admin/new", status_code=303)
-        if errors:
-            flash(
-                request,
-                "Мероприятие не создано: "
-                + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
-                "bad",
-            )
-            return RedirectResponse("/admin/new", status_code=303)
         flash(request, "Мероприятие создано", "ok")
-        return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
+        return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
 
     def _limits_error(min_questions: int, max_questions: int) -> str | None:
         if not 0 <= min_questions <= 1000 or not 1 <= max_questions <= 1000:
@@ -1441,6 +1202,70 @@ def create_app() -> FastAPI:
             ),
         )
 
+    def _add_members(
+        request: Request,
+        ev: dict,
+        logins: list[str],
+        min_q: int,
+        max_q: int,
+        length: int,
+        charset: str,
+        note: str,
+    ):
+        rows: list[dict] = []
+        seen: set[str] = set()
+        for raw in logins:
+            login_norm = A.normalize_login(raw)
+            if not login_norm:
+                continue
+            if login_norm in seen:
+                rows.append(
+                    {
+                        "login": login_norm,
+                        "password": "",
+                        "status": "error",
+                        "note": "повторяющийся логин в списке",
+                    }
+                )
+                continue
+            seen.add(login_norm)
+            if not A.valid_login(login_norm):
+                rows.append(
+                    {
+                        "login": login_norm,
+                        "password": "",
+                        "status": "error",
+                        "note": "логин: латиница, цифры, . _ -, длина 2–32",
+                    }
+                )
+                continue
+            if login_norm == (settings().admin_username or "").lower():
+                rows.append(
+                    {
+                        "login": login_norm,
+                        "password": "",
+                        "status": "error",
+                        "note": (
+                            "зарезервированный логин админа; используйте «Добавить меня участником»"
+                        ),
+                    }
+                )
+                continue
+            user = db().get_user(login_norm)
+            password = ""
+            if user is None:
+                try:
+                    password = A.generate_password(length, charset)
+                except ValueError as e:
+                    return None, str(e)
+                db().create_user(login_norm, A.hash_password(password))
+                status = "created"
+            else:
+                status = "existing"
+            db().add_membership(ev["id"], login_norm, int(min_q), int(max_q))
+            rows.append({"login": login_norm, "password": password, "status": status})
+        return _password_page(request, ev, rows, note), None
+
     @app.post("/admin/events/{event_id}/members/add")
     def admin_member_add(
         request: Request,
@@ -1456,52 +1281,24 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
             error = _limits_error(int(min_questions), int(max_questions))
             if error:
                 flash(request, error, "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            login_norm = A.normalize_login(login)
-            rows = []
-            if not A.valid_login(login_norm):
-                rows.append(
-                    {
-                        "login": login_norm or "-",
-                        "password": "",
-                        "status": "error",
-                        "note": "логин: латиница, цифры, . _ -, длина 2–32",
-                    }
-                )
-            elif login_norm == (settings().admin_username or "").lower():
-                rows.append(
-                    {
-                        "login": login_norm,
-                        "password": "",
-                        "status": "error",
-                        "note": (
-                            "зарезервированный логин админа; используйте «Добавить меня участником»"
-                        ),
-                    }
-                )
-            else:
-                user = db().get_user(login_norm)
-                password = ""
-                if user is None:
-                    try:
-                        password = A.generate_password(password_length, password_charset)
-                    except ValueError as e:
-                        flash(request, str(e), "bad")
-                        return RedirectResponse(
-                            f"/admin/events/{event_id}?tab=members", status_code=303
-                        )
-                    db().create_user(login_norm, A.hash_password(password))
-                    status = "created"
-                else:
-                    status = "existing"
-                db().add_membership(event_id, login_norm, int(min_questions), int(max_questions))
-                rows.append({"login": login_norm, "password": password, "status": status})
-            return _password_page(request, ev, rows, note="Пароль показывается один раз.")
+            response, error = _add_members(
+                request,
+                ev,
+                [login],
+                int(min_questions),
+                int(max_questions),
+                int(password_length),
+                password_charset,
+                "Пароль показывается один раз.",
+            )
+            if error:
+                flash(request, error, "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
+            return response
 
     @app.post("/admin/events/{event_id}/members/bulk")
     def admin_member_bulk(
@@ -1518,71 +1315,24 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
             error = _limits_error(int(min_questions), int(max_questions))
             if error:
                 flash(request, error, "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            rows: list[dict] = []
-            seen: set[str] = set()
-            for raw in logins.splitlines():
-                login_norm = A.normalize_login(raw)
-                if not login_norm:
-                    continue
-                if login_norm in seen:
-                    rows.append(
-                        {
-                            "login": login_norm,
-                            "password": "",
-                            "status": "error",
-                            "note": "повторяющийся логин в списке",
-                        }
-                    )
-                    continue
-                seen.add(login_norm)
-                if not A.valid_login(login_norm):
-                    rows.append(
-                        {
-                            "login": login_norm,
-                            "password": "",
-                            "status": "error",
-                            "note": "недопустимый логин",
-                        }
-                    )
-                    continue
-                if login_norm == (settings().admin_username or "").lower():
-                    rows.append(
-                        {
-                            "login": login_norm,
-                            "password": "",
-                            "status": "error",
-                            "note": "зарезервированный логин админа",
-                        }
-                    )
-                    continue
-                user = db().get_user(login_norm)
-                password = ""
-                if user is None:
-                    try:
-                        password = A.generate_password(password_length, password_charset)
-                    except ValueError as e:
-                        flash(request, str(e), "bad")
-                        return RedirectResponse(
-                            f"/admin/events/{event_id}?tab=members", status_code=303
-                        )
-                    db().create_user(login_norm, A.hash_password(password))
-                    status = "created"
-                else:
-                    status = "existing"
-                db().add_membership(event_id, login_norm, int(min_questions), int(max_questions))
-                rows.append({"login": login_norm, "password": password, "status": status})
-            return _password_page(
+            response, error = _add_members(
                 request,
                 ev,
-                rows,
-                note=("Новые пароли показываются один раз; существующие аккаунты не менялись."),
+                logins.splitlines(),
+                int(min_questions),
+                int(max_questions),
+                int(password_length),
+                password_charset,
+                "Новые пароли показываются один раз; существующие аккаунты не менялись.",
             )
+            if error:
+                flash(request, error, "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
+            return response
 
     @app.post("/admin/events/{event_id}/members/{login}/limits")
     def admin_member_limits(
@@ -1636,10 +1386,7 @@ def create_app() -> FastAPI:
         login_norm = A.normalize_login(login)
         with G.LOCK:
             ev = event(event_id)
-            if (
-                ev.get("access_mode") != "accounts"
-                or db().get_membership(event_id, login_norm) is None
-            ):
+            if db().get_membership(event_id, login_norm) is None:
                 raise HTTPException(404, "участник не найден")
             password = A.generate_password()
             if db().get_user(login_norm) is None:
@@ -1664,8 +1411,6 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
             rows = []
             for raw in logins:
                 login_norm = A.normalize_login(raw)
@@ -1691,10 +1436,7 @@ def create_app() -> FastAPI:
         login_norm = A.normalize_login(login)
         with G.LOCK:
             ev = event(event_id)
-            if (
-                ev.get("access_mode") != "accounts"
-                or db().get_membership(event_id, login_norm) is None
-            ):
+            if db().get_membership(event_id, login_norm) is None:
                 raise HTTPException(404, "участник не найден")
             row = db().load_game(event_id) or {}
             if (row.get("phase") or "SETUP") != "SETUP":
@@ -1729,8 +1471,6 @@ def create_app() -> FastAPI:
             raise HTTPException(503, "Админка не настроена")
         with G.LOCK:
             ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
             password = ""
             if db().get_user(admin_login) is None:
                 password = A.generate_password()
@@ -1761,11 +1501,8 @@ def create_app() -> FastAPI:
         if not admin_login:
             raise HTTPException(503, "Админка не настроена")
         with G.LOCK:
-            ev = event(event_id)
-            if (
-                ev.get("access_mode") != "accounts"
-                or db().get_membership(event_id, admin_login) is None
-            ):
+            event(event_id)
+            if db().get_membership(event_id, admin_login) is None:
                 flash(request, "Сначала добавьте себя участником", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
         request.session["user"] = admin_login
@@ -1782,9 +1519,7 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         host_norm = A.normalize_login(host_login)
         with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
+            event(event_id)
             if host_norm and db().get_membership(event_id, host_norm) is None:
                 flash(request, "Ведущий должен быть участником мероприятия", "bad")
             else:
@@ -1863,8 +1598,6 @@ def create_app() -> FastAPI:
     def admin_questions_preview(request: Request, event_id: str):
         with G.LOCK:
             ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
             unlocked = _preview_unlocked(request)
             items = []
             if unlocked:
@@ -1912,7 +1645,9 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             ev = event(event_id)
-        target = "questions-preview" if ev.get("access_mode") == "accounts" else "preview"
+        target = (
+            "questions-preview" if (ev.get("questions_source") or "form") == "form" else "preview"
+        )
         request.session["preview_unlocked"] = time.time()
         return RedirectResponse(f"/admin/events/{event_id}/{target}", status_code=303)
 
@@ -1922,7 +1657,9 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             ev = event(event_id)
-        target = "questions-preview" if ev.get("access_mode") == "accounts" else "preview"
+        target = (
+            "questions-preview" if (ev.get("questions_source") or "form") == "form" else "preview"
+        )
         request.session["preview_unlocked"] = 0
         return RedirectResponse(f"/admin/events/{event_id}/{target}", status_code=303)
 
@@ -2050,15 +1787,6 @@ def create_app() -> FastAPI:
         with G.LOCK:
             return exports.fallback_response(settings(), db(), event_id)
 
-    @app.get("/admin/template.pptx", dependencies=[Depends(require_admin)])
-    def admin_template():
-        path = Path(__file__).resolve().parent.parent / "template.pptx"
-        return FileResponse(
-            path,
-            filename="template.pptx",
-            media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        )
-
     # ---------- экраны ----------
     def require_host_session(request: Request, event_id: str) -> dict:
         """Ведущий accounts-мероприятия: host_login или админ (ТЗ 10)."""
@@ -2068,8 +1796,6 @@ def create_app() -> FastAPI:
         if not user:
             raise UserLoginRequired(request_target(request))
         ev = event(event_id)
-        if ev.get("access_mode") != "accounts":
-            raise HTTPException(404, "мероприятие не найдено")
         if not (ev.get("host_login") and user == ev["host_login"]):
             raise HTTPException(403, "вы не ведущий этого мероприятия")
         return ev
@@ -2093,77 +1819,6 @@ def create_app() -> FastAPI:
             g = load_ticked(event_id)
             return fragment(build_view(g, "tv", settings()), "_app_tv.html", v)
 
-    @app.get("/e/{event_id}/h/{slug}", response_class=HTMLResponse)
-    def host(event_id: str, slug: str):
-        with G.LOCK:
-            host_event(event_id, slug)
-            if questions_missing(event_id):
-                return collecting_page(event_id)
-            g = load_ticked(event_id)
-            return page("host.html", build_view(g, "host", settings()))
-
-    @app.get("/e/{event_id}/h/{slug}/frag")
-    def host_frag(event_id: str, slug: str, v: int = -1):
-        with G.LOCK:
-            host_event(event_id, slug)
-            if questions_missing(event_id):
-                return HTMLResponse(
-                    '<div class="notice">Вопросы ещё собираются</div>',
-                    headers={"Cache-Control": "no-store"},
-                )
-            if unchanged(event_id, v):
-                return Response(status_code=304)
-            g = load_ticked(event_id)
-            return fragment(build_view(g, "host", settings()), "_app_host.html", v)
-
-    @app.post("/e/{event_id}/h/{slug}/cmd/{cmd}")
-    async def host_cmd(event_id: str, slug: str, cmd: str, request: Request, v: int = -1):
-        form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
-        try:
-            return await run_in_threadpool(
-                do_host, event_id, slug, cmd, form, v
-            )  # LOCK и БД — вне event loop
-        except service.RuleError as e:
-            if questions_missing(event_id):
-                raise HTTPException(409, "Вопросы ещё собираются") from e
-            raise
-
-    @app.get("/e/{event_id}/h/{slug}/totals.csv")
-    def host_totals_csv(event_id: str, slug: str):
-        """Итоги таблицей: «;», UTF-8 с BOM (Excel открывает кириллицу); только данные таблицы."""
-        with G.LOCK:
-            host_event(event_id, slug)
-            g = load_ticked(event_id)
-            if g.phase != "TOTALS":
-                raise HTTPException(409, "итоги ещё не подведены")
-            data = exports.totals_csv(g)
-        return Response(
-            content=data,
-            media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": f'attachment; filename="{event_id}_totals.csv"'},
-        )
-
-    @app.get("/e/{event_id}/h/{slug}/fallback/game.html")
-    def host_fallback(event_id: str, slug: str):
-        with G.LOCK:
-            host_event(event_id, slug)
-            return exports.fallback_response(settings(), db(), event_id)
-
-    @app.get("/e/{event_id}/h/{slug}/fallback/state.json")
-    def host_state(event_id: str, slug: str):
-        """Снимок состояния для продолжения игры в резервном HTML (пишется после каждой команды)."""
-        host_event(event_id, slug)
-        with G.LOCK:
-            load_ticked(event_id)  # дотянуть фазу по дедлайну и записать снимок
-            return exports.state_response(settings(), event_id)
-
-    @app.post("/e/{event_id}/h/{slug}/fallback")
-    def host_fallback_regen(event_id: str, slug: str):
-        host_event(event_id, slug)
-        with G.LOCK:
-            exports.regenerate_fallback(settings(), db(), event(event_id))
-        return RedirectResponse(f"/e/{event_id}/h/{slug}", status_code=303)
-
     # --- ведущий по аккаунту (ТЗ 10): те же экраны, идентичность из сессии ---
     @app.get("/e/{event_id}/host", response_class=HTMLResponse)
     def host_session_page(event_id: str, request: Request):
@@ -2172,7 +1827,14 @@ def create_app() -> FastAPI:
             if questions_missing(event_id):
                 return collecting_page(event_id)
             g = load_ticked(event_id)
-            view = session_host_view(g)
+            view = build_view(
+                g,
+                "host",
+                settings(),
+                base=f"/e/{event_id}/host",
+                frag_url=f"/e/{event_id}/host/frag",
+                cmd_url=f"/e/{event_id}/host/cmd",
+            )
             view["csrf"] = csrf_token(request)
             return page("host.html", view)
 
@@ -2188,7 +1850,14 @@ def create_app() -> FastAPI:
             if unchanged(event_id, v):
                 return Response(status_code=304)
             g = load_ticked(event_id)
-            view = session_host_view(g)
+            view = build_view(
+                g,
+                "host",
+                settings(),
+                base=f"/e/{event_id}/host",
+                frag_url=f"/e/{event_id}/host/frag",
+                cmd_url=f"/e/{event_id}/host/cmd",
+            )
             view["csrf"] = csrf_token(request)
             return fragment(view, "_app_host.html", v)
 
@@ -2198,7 +1867,7 @@ def create_app() -> FastAPI:
         form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
         check_session_csrf(request, str(form.get("_csrf", "")))
         try:
-            return await run_in_threadpool(do_host_core, event_id, cmd, form, v, True)
+            return await run_in_threadpool(do_host_core, event_id, cmd, form, v)
         except service.RuleError as e:
             if questions_missing(event_id):
                 raise HTTPException(409, "Вопросы ещё собираются") from e
@@ -2242,79 +1911,12 @@ def create_app() -> FastAPI:
     @app.get("/e/{event_id}/join", response_class=HTMLResponse)
     def join_page(request: Request, event_id: str, error: str = ""):
         with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") == "accounts":
-                if current_user(request):
-                    return RedirectResponse(f"/e/{event_id}/play", status_code=303)
-                return RedirectResponse(
-                    f"/?next={quote(f'/e/{event_id}/play', safe='/')}", status_code=303
-                )
-            return page(
-                "join.html", {"event_name": ev["name"], "event_id": event_id, "error": error}
-            )
-
-    @app.post("/e/{event_id}/join")
-    def join(event_id: str, login: str = Form(...)):
-        with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") == "accounts":
-                raise HTTPException(403, "вход по логину без пароля отключён")
-            g = load_ticked(event_id)
-            try:
-                g.join(db(), login.strip())
-            except service.RuleError as e:
-                return RedirectResponse(f"/e/{event_id}/join?error={e}", status_code=303)
-        return RedirectResponse(f"/e/{event_id}/p/{login.strip().lower()}", status_code=303)
-
-    @app.get("/e/{event_id}/p/{login}", response_class=HTMLResponse)
-    def player(event_id: str, login: str):
-        with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") == "accounts":
+            event(event_id)
+            if current_user(request):
                 return RedirectResponse(f"/e/{event_id}/play", status_code=303)
-            g = load_ticked(event_id)
-            if g.player(login) is None:
-                return RedirectResponse(f"/e/{event_id}/join", status_code=303)
-            return page("player.html", build_view(g, "player", settings(), login=login))
-
-    @app.get("/e/{event_id}/p/{login}/frag")
-    def player_frag(event_id: str, login: str, v: int = -1):
-        with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") == "accounts":
-                raise HTTPException(403, "вход по логину из URL отключён")
-            if unchanged(event_id, v):
-                return Response(status_code=304)
-            g = load_ticked(event_id)
-            if g.player(login) is None:
-                raise HTTPException(404)
-            return fragment(build_view(g, "player", settings(), login=login), "_app_player.html", v)
-
-    @app.post("/e/{event_id}/p/{login}/answer")
-    async def player_answer(event_id: str, login: str, request: Request, v: int = -1):
-        with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") == "accounts":
-                raise HTTPException(403, "вход по логину из URL отключён")
-        form = await request.form()
-        return await run_in_threadpool(do_player, event_id, login, "answer", dict(form), v)
-
-    @app.post("/e/{event_id}/p/{login}/accuse")
-    async def player_accuse(event_id: str, login: str, request: Request, v: int = -1):
-        with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") == "accounts":
-                raise HTTPException(403, "вход по логину из URL отключён")
-        form = await request.form()
-        return await run_in_threadpool(do_player, event_id, login, "accuse", dict(form), v)
-
-    @app.post("/e/{event_id}/p/{login}/skip")
-    def player_skip(event_id: str, login: str, v: int = -1):
-        with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") == "accounts":
-                raise HTTPException(403, "вход по логину из URL отключён")
-        return do_player(event_id, login, "skip", {}, v)
+            return RedirectResponse(
+                f"/?next={quote(f'/e/{event_id}/play', safe='/')}", status_code=303
+            )
 
     # --- игрок по аккаунту (ТЗ 4.4, 10): /e/{id}/play и действия по сессии ---
     @app.get("/e/{event_id}/play", response_class=HTMLResponse)
@@ -2325,7 +1927,15 @@ def create_app() -> FastAPI:
                 raise HTTPException(403, "приём вопросов ещё открыт")
             activate_member(event_id, user)
             g = load_ticked(event_id)
-            view = session_player_view(g, user)
+            view = build_view(
+                g,
+                "player",
+                settings(),
+                login=user,
+                base=f"/e/{event_id}/play",
+                frag_url=f"/e/{event_id}/play/frag",
+                cmd_url=f"/e/{event_id}/play",
+            )
             view["csrf"] = csrf_token(request)
             return page("player.html", view)
 
@@ -2339,7 +1949,15 @@ def create_app() -> FastAPI:
             if unchanged(event_id, v):
                 return Response(status_code=304)
             g = load_ticked(event_id)
-            view = session_player_view(g, user)
+            view = build_view(
+                g,
+                "player",
+                settings(),
+                login=user,
+                base=f"/e/{event_id}/play",
+                frag_url=f"/e/{event_id}/play/frag",
+                cmd_url=f"/e/{event_id}/play",
+            )
             view["csrf"] = csrf_token(request)
             return fragment(view, "_app_player.html", v)
 
@@ -2348,20 +1966,20 @@ def create_app() -> FastAPI:
         _, user = require_member(request, event_id)
         form = await request.form()
         check_session_csrf(request, str(form.get("_csrf", "")))
-        return await run_in_threadpool(do_player, event_id, user, "answer", dict(form), v, True)
+        return await run_in_threadpool(do_player, event_id, user, "answer", dict(form), v)
 
     @app.post("/e/{event_id}/play/accuse")
     async def play_accuse(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         form = await request.form()
         check_session_csrf(request, str(form.get("_csrf", "")))
-        return await run_in_threadpool(do_player, event_id, user, "accuse", dict(form), v, True)
+        return await run_in_threadpool(do_player, event_id, user, "accuse", dict(form), v)
 
     @app.post("/e/{event_id}/play/skip")
     def play_skip(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         check_session_csrf(request)
-        return do_player(event_id, user, "skip", {}, v, True)
+        return do_player(event_id, user, "skip", {}, v)
 
     # ---------- форма вопросов участника (ТЗ 7) ----------
     @app.get("/e/{event_id}/questions", response_class=HTMLResponse)
@@ -2480,32 +2098,21 @@ def create_app() -> FastAPI:
             if db().count_questions(event_id, user) >= int(m["max_questions"]):
                 flash(request, "Достигнут максимум вопросов", "bad")
                 return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
-            fields, error, saved, to_delete = _process_question_sync(
-                event_id, user, None, raw, q_data, q_name, a_data, a_name
+            idx = db().next_question_idx(event_id, user)
+            return _save_question(
+                request,
+                ev,
+                m,
+                user,
+                None,
+                idx,
+                raw,
+                q_data,
+                q_name,
+                a_data,
+                a_name,
+                "Вопрос сохранён",
             )
-            if error:
-                values = question_form_values()
-                values.update(
-                    {
-                        "question_md": question_md,
-                        "answer_md": answer_md,
-                        "accepted_md": accepted_md,
-                        "comment_md": comment_md,
-                        "time_sec": time_sec,
-                    }
-                )
-                return _question_error_page(request, ev, m, values, error)
-            try:
-                idx = db().next_question_idx(event_id, user)
-                db().upsert_question(event_id, user, idx, **fields)
-            except Exception:
-                for rel in saved:
-                    I.delete_upload(settings(), rel)
-                raise
-            for rel in to_delete:
-                I.delete_upload(settings(), rel)
-            flash(request, "Вопрос сохранён", "ok")
-            return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
 
     @app.post("/e/{event_id}/questions/preview")
     async def question_preview(
@@ -2587,8 +2194,6 @@ def create_app() -> FastAPI:
             "players": [],
             "join_url": "",
             "qr_join_src": "",
-            "qr_host_src": None,
-            "host_url": None,
             "error": None,
             "rules_html": "",
             "me": None,
@@ -2719,31 +2324,20 @@ def create_app() -> FastAPI:
             if not ev.get("intake_open"):
                 flash(request, "Приём вопросов закрыт", "bad")
                 return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
-            fields, error, saved, to_delete = _process_question_sync(
-                event_id, user, q, raw, q_data, q_name, a_data, a_name
+            return _save_question(
+                request,
+                ev,
+                m,
+                user,
+                q,
+                idx,
+                raw,
+                q_data,
+                q_name,
+                a_data,
+                a_name,
+                "Вопрос обновлён",
             )
-            if error:
-                values = question_form_values(q)
-                values.update(
-                    {
-                        "question_md": question_md,
-                        "answer_md": answer_md,
-                        "accepted_md": accepted_md,
-                        "comment_md": comment_md,
-                        "time_sec": time_sec,
-                    }
-                )
-                return _question_error_page(request, ev, m, values, error, q)
-            try:
-                db().upsert_question(event_id, user, idx, **fields)
-            except Exception:
-                for rel in saved:
-                    I.delete_upload(settings(), rel)
-                raise
-            for rel in to_delete:
-                I.delete_upload(settings(), rel)
-            flash(request, "Вопрос обновлён", "ok")
-            return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
 
     @app.post("/e/{event_id}/questions/{idx}/delete")
     def question_delete(
@@ -2775,13 +2369,7 @@ def create_app() -> FastAPI:
     def _preview_data_uri(data: bytes | None, name: str, rel: str | None) -> str:
         if data is not None:
             cleaned, ext = I.validate_image(name, data)
-            mime = {
-                ".png": "image/png",
-                ".jpg": "image/jpeg",
-                ".gif": "image/gif",
-                ".webp": "image/webp",
-            }[ext]
-            return f"data:{mime};base64,{base64.b64encode(cleaned).decode('ascii')}"
+            return service.image_bytes_data_uri(cleaned, ext)
         if rel:
             path = Path(settings().data_dir) / rel
             if path.is_file():
@@ -2822,8 +2410,6 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
             if (ev.get("questions_source") or "form") == "file":
                 flash(request, "Вопросы загружены из файла", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
@@ -2840,8 +2426,6 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
             if (ev.get("questions_source") or "form") == "file":
                 flash(request, "Вопросы загружены из файла", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
@@ -2859,8 +2443,6 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
             if (ev.get("questions_source") or "form") == "file":
                 flash(request, "Вопросы загружены из файла", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
@@ -2890,36 +2472,9 @@ def create_app() -> FastAPI:
             flash(request, "Неверный срок приёма", "bad")
             return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
         with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
+            event(event_id)
             db().update_event(event_id, intake_deadline_ts=deadline)
             flash(request, "Срок приёма обновлён", "ok")
-        return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
-
-    @app.post("/admin/events/{event_id}/intake")
-    def admin_intake_toggle(
-        request: Request,
-        event_id: str,
-        intake_open: str = Form(""),
-        csrf: str = Form("", alias="_csrf"),
-    ):
-        require_admin(request)
-        check_csrf(request, csrf)
-        with G.LOCK:
-            ev = event(event_id)
-            if ev.get("access_mode") != "accounts":
-                raise HTTPException(404, "мероприятие не найдено")
-            if intake_open:
-                row = db().load_game(event_id) or {}
-                if (row.get("phase") or "SETUP") != "SETUP":
-                    flash(request, "Сначала сбросьте игру", "bad")
-                else:
-                    db().update_event(event_id, intake_open=1)
-                    flash(request, "Приём вопросов открыт", "ok")
-            else:
-                ok, message = _close_intake(event_id)
-                flash(request, message, "ok" if ok else "bad")
         return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
 
     # ---------- QR и картинки ----------
@@ -2927,11 +2482,6 @@ def create_app() -> FastAPI:
     def qr_join(event_id: str):
         event(event_id)
         return qr_svg_response(settings().join_url(event_id))
-
-    @app.get("/e/{event_id}/qr/host.svg")
-    def qr_host(event_id: str):
-        ev = event(event_id)
-        return qr_svg_response(service.host_url(settings().public_url, event_id, ev["host_slug"]))
 
     return app
 

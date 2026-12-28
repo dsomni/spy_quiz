@@ -52,11 +52,11 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     page.fill("input[name=name]", "E2E аккаунты")
     page.fill("input[name=id]", EVENT)
     page.fill("input[name=min_round_size]", "2")
-    page.get_by_role("button", name="Проверить и создать").click()
+    page.get_by_role("button", name="Создать").click()
     page.wait_for_url(f"{base}/admin/events/{EVENT}?tab=members")
 
     # --- массовое добавление 4 участников ---
-    page.fill("textarea[name=logins]", "u1\nu2\nu3\nu4")
+    page.fill("textarea[name=logins]", "p1\np2\np3\np4")
     page.fill("input[name=min_questions]", "1")
     page.fill("input[name=max_questions]", "2")
     page.get_by_role("button", name="Добавить всех").click()
@@ -67,13 +67,13 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
         code = row.locator("[data-password]")
         if code.count():
             passwords[login] = code.first.get_attribute("data-password")
-    assert set(passwords) == {"u1", "u2", "u3", "u4"}, passwords
+    assert set(passwords) == {"p1", "p2", "p3", "p4"}, passwords
 
     # --- назначение ведущего u1 ---
     page.get_by_role("link", name="К участникам").click()
     page.wait_for_url(f"{base}/admin/events/{EVENT}?tab=members")
     _shot(page, "02-admin-members")
-    page.locator('form[action$="/host"] select').select_option("u1")
+    page.locator('form[action$="/host"] select').select_option("p1")
     page.locator('form[action$="/host"] button').click()
     page.wait_for_load_state()
 
@@ -81,12 +81,12 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     image_path = tmp_path / "question.png"
     Image.new("RGB", (64, 64), (30, 120, 200)).save(image_path)
     member_pages = {}
-    for login in ("u1", "u2", "u3", "u4"):
+    for login in ("p1", "p2", "p3", "p4"):
         ctx = browser_type.new_context(viewport={"width": 1440, "height": 900})
         p = ctx.new_page()
         p.set_default_timeout(12000)
         _login_user(p, base, login, passwords[login])
-        if login == "u1":
+        if login == "p1":
             _shot(p, "03-home")
         p.get_by_role("link", name="Вопросы").click()
         p.wait_for_url(f"{base}/e/{EVENT}/questions")
@@ -104,7 +104,7 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
             frame.get_by_text(f"Вопрос участника {login} №{n}").first.wait_for()
             p.click('[data-preview-view="review"]')
             frame.get_by_text(f"Ответ участника {login} №{n}").first.wait_for()
-            if login == "u1" and n == 1:
+            if login == "p1" and n == 1:
                 _shot(p, "04-question-preview")
             p.get_by_role("button", name="Сохранить").click()
             p.wait_for_url(f"{base}/e/{EVENT}/questions")
@@ -127,7 +127,7 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
         p.goto(base + "/")
         p.get_by_role("link", name="Играть").click()
         p.wait_for_url(f"{base}/e/{EVENT}/play")
-    host = member_pages["u1"]
+    host = member_pages["p1"]
     host.goto(base + "/")
     host.get_by_role("link", name="Ведущий").click()
     host.wait_for_url(f"{base}/e/{EVENT}/host")
@@ -139,12 +139,12 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     host.get_by_label("Название команды 2").fill("Красные")
     host.locator("form.teams-form").nth(1).get_by_role("button").click()
     host.wait_for_timeout(300)
-    for login, team in (("u1", "1"), ("u2", "1"), ("u3", "2"), ("u4", "2")):
+    for login, team in (("p1", "1"), ("p2", "1"), ("p3", "2"), ("p4", "2")):
         row = host.locator("tr", has_text=login).first
         row.locator('select[name="team"]').select_option(team)
         row.get_by_role("button", name="В команду").click()
         host.wait_for_timeout(250)
-    for login in ("u1", "u3"):
+    for login in ("p1", "p3"):
         row = host.locator("tr", has_text=login).first
         row.get_by_role("button", name="Капитан", exact=False).click()
         host.wait_for_timeout(250)

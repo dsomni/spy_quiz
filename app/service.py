@@ -1,5 +1,6 @@
 """Мероприятия: создание, чтение questions.json с раундами по seed, сброс, мок, ссылки."""
 
+import base64
 import io
 import json
 import logging
@@ -8,8 +9,6 @@ import random
 import re
 import secrets
 import shutil
-import sys
-import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -24,6 +23,14 @@ log = logging.getLogger("spy_quiz")
 
 EVENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 DEFAULT_RULES = (Path(__file__).with_name("default_rules.md")).read_text(encoding="utf-8")
+
+
+QUESTION_MD_LIMITS = {
+    "question_md": 4000,
+    "answer_md": 1000,
+    "accepted_md": 1000,
+    "comment_md": 4000,
+}
 
 
 class RuleError(Exception):
@@ -72,6 +79,37 @@ _RASTER = {
     "GIF": (".gif", {}),
     "WEBP": (".webp", {"quality": 90}),
 }
+
+
+IMAGE_MIME = {
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".svg": "image/svg+xml",
+}
+
+
+def image_bytes_data_uri(data: bytes, ext: str) -> str:
+    mime = IMAGE_MIME.get(str(ext).lower())
+    if not mime:
+        raise PublishError("неподдерживаемый формат картинки")
+    return f"data:{mime};base64,{base64.b64encode(data).decode('ascii')}"
+
+
+def image_data_uri(path: Path) -> str:
+    data, ext = clean_image_bytes(Path(path))
+    return image_bytes_data_uri(data, ext)
+
+
+def html_with_images(html: str, urls: dict[str, str]) -> str:
+    """Заменяет src="assets/..." на публичные адреса; отклонённая картинка не показывается."""
+    return re.sub(
+        r'src="(assets/[^"]+)"',
+        lambda m: f'src="{urls.get(m.group(1))}"' if urls.get(m.group(1)) else "",
+        sanitize_html(html),
+    )
 
 
 def clean_image_bytes(src: Path) -> tuple[bytes, str]:
@@ -268,36 +306,6 @@ def event_data(events_dir: Path, event: dict) -> EventData:
     return EventData(authors, [q for rnd in rounds for q in rnd], rounds, warnings)
 
 
-def create_event(
-    db: Database,
-    events_dir: Path,
-    event_id: str,
-    name: str | None = None,
-    is_mock: bool = False,
-    min_round_size: int = 4,
-    seed: int | None = None,
-) -> dict:
-    if db.get_event(event_id):
-        raise RuleError("мероприятие уже существует")
-    folder = event_dir(events_dir, event_id)
-    if not folder.is_dir():
-        raise RuleError("папка мероприятия не найдена")
-    probe = loader.load_event(folder)
-    if not probe.ok:
-        raise RuleError(
-            "questions.json: "
-            + "; ".join(f"{e['id'] or '-'}: {e['problem']}" for e in probe.errors)
-        )
-    return db.create_event(
-        event_id,
-        name or event_id,
-        host_slug=secrets.token_urlsafe(24),
-        seed=int(seed if seed is not None else secrets.randbits(31)),
-        min_round_size=int(min_round_size),
-        is_mock=is_mock,
-    )
-
-
 def migrate_open_events(settings, db: Database) -> int:
     """Переводит старые open-мероприятия в accounts с источником файла (Д2).
 
@@ -342,6 +350,7 @@ def create_event_from_questions_json(
     event_id: str,
     name: str | None = None,
     min_round_size: int = 4,
+    seed: int | None = None,
 ) -> tuple[dict, list[tuple[str, str | None]]]:
     """Мероприятие accounts из готовой папки questions.json.
 
@@ -369,7 +378,7 @@ def create_event_from_questions_json(
         event_id,
         name or event_id,
         host_slug=secrets.token_urlsafe(24),
-        seed=secrets.randbits(31),
+        seed=int(seed if seed is not None else secrets.randbits(31)),
         min_round_size=int(min_round_size),
         managed=True,
         access_mode="accounts",
@@ -410,14 +419,6 @@ def create_accounts_event(
     )
 
 
-def regen_host_slug(db: Database, event_id: str) -> str:
-    if db.get_event(event_id) is None:
-        raise RuleError("мероприятие не найдено")
-    slug = secrets.token_urlsafe(24)
-    db.update_event(event_id, host_slug=slug)
-    return slug
-
-
 def delete_event(
     db: Database, events_dir: Path, event_id: str, data_dir: Path | None = None
 ) -> None:
@@ -438,76 +439,6 @@ def delete_event(
         # папка создана вручную: исходники (source/, assets/, questions.json, rules.md)
         # не трогаем — это единственная копия вопросов; удаляем только fallback
         shutil.rmtree(root / "fallback", ignore_errors=True)
-
-
-def rebuild_event_from_sources(
-    settings,
-    event_id: str,
-    name: str | None = None,
-    source_dir: Path | None = None,
-) -> dict:
-    """Пересобирает questions.json и assets из source/<login>.pptx.
-
-    Атомарно: сначала во временную папку, валидация, затем подмена. При ошибках текущее
-    состояние мероприятия не меняется. Отчёт содержит только id и тип проблемы, без текстов.
-    """
-    from .importer import import_folder, validate, write_event
-
-    root = event_dir(settings.events_dir, event_id)
-    source = Path(source_dir) if source_dir is not None else root / "source"
-    files = (
-        sorted(
-            p
-            for p in source.glob("*.pptx")
-            if not p.name.startswith("~$") and p.name.lower() != "template.pptx"
-        )
-        if source.is_dir()
-        else []
-    )
-    if not files:
-        return {
-            "ok": False,
-            "authors": [],
-            "questions": 0,
-            "warnings": [],
-            "errors": [{"id": event_id, "problem": "в source нет файлов <login>.pptx"}],
-        }
-    result = import_folder(source)
-    report = {
-        "ok": not result.errors,
-        "authors": list(result.authors),
-        "questions": len(result.questions),
-        "warnings": [dict(w) for w in result.warnings],
-        "errors": [dict(e) for e in result.errors],
-    }
-    if result.errors:
-        return report
-    with tempfile.TemporaryDirectory(prefix="spyquiz-rebuild-") as tmp:
-        tmp_events = Path(tmp)
-        write_event(tmp_events, event_id, result, name=name)
-        errors = validate(tmp_events, event_id)
-        if errors:
-            report["ok"] = False
-            report["errors"] = [dict(e) for e in errors]
-            return report
-        # подмена результатов импорта в реальной папке
-        shutil.rmtree(root / "assets", ignore_errors=True)
-        (root / "assets").mkdir(parents=True, exist_ok=True)
-        for item in (tmp_events / event_id / "assets").iterdir():
-            shutil.copy2(item, root / "assets" / item.name)
-        shutil.copy2(tmp_events / event_id / "questions.json", root / "questions.json")
-    # публичные копии картинок пересоздаются с новыми токенами/содержимым
-    shutil.rmtree(Path(settings.data_dir) / "public" / event_id, ignore_errors=True)
-    _CACHE.clear()
-    return report
-
-
-QUESTION_MD_LIMITS = {
-    "question_md": 4000,
-    "answer_md": 1000,
-    "accepted_md": 1000,
-    "comment_md": 4000,
-}
 
 
 def _question_from_row(row: dict) -> dict:
@@ -667,66 +598,9 @@ def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
     }
 
 
-def apply_source_change(
-    settings,
-    event_id: str,
-    ev: dict,
-    upload: dict[str, bytes] | None = None,
-    remove=(),
-) -> dict:
-    """Применяет добавление/замену/удаление pptx транзакционно.
-
-    Сначала изменения применяются к временной копии source и запускается пересборка.
-    Только при успешном отчёте файлы записываются в реальный source; при ошибке source
-    и questions.json остаются нетронутыми.
-    """
-    root = event_dir(settings.events_dir, event_id)
-    source = root / "source"
-    upload = dict(upload or {})
-    remove = {str(login).lower() for login in remove}
-    with tempfile.TemporaryDirectory(prefix="spyquiz-source-") as tmp:
-        stage = Path(tmp)
-        if source.is_dir():
-            for path in source.glob("*.pptx"):
-                if path.name.startswith("~$") or path.name.lower() == "template.pptx":
-                    continue
-                shutil.copy2(path, stage / path.name)
-        for login in remove:
-            (stage / f"{login}.pptx").unlink(missing_ok=True)
-        for login, data in upload.items():
-            (stage / f"{login.lower()}.pptx").write_bytes(data)
-        report = rebuild_event_from_sources(settings, event_id, name=ev["name"], source_dir=stage)
-        if not report["ok"]:
-            return report
-        source.mkdir(parents=True, exist_ok=True)
-        for login in remove:
-            (source / f"{login}.pptx").unlink(missing_ok=True)
-        for login, data in upload.items():
-            (source / f"{login.lower()}.pptx").write_bytes(data)
-    return report
-
-
 def rules_text(events_dir: Path, event_id: str) -> str:
     path = event_dir(events_dir, event_id) / "rules.md"
     return path.read_text(encoding="utf-8") if path.is_file() else DEFAULT_RULES
-
-
-def host_url(public_url: str, event_id: str, slug: str) -> str:
-    return f"{public_url}/e/{event_id}/h/{slug}"
-
-
-def announce_host_link(public_url: str, event_id: str, slug: str, out=None) -> str:
-    """Печатает ссылку ведущего и её ASCII-QR (segno) в логи — только адрес, без вопросов."""
-    import segno
-
-    url = host_url(public_url, event_id, slug)
-    out = out or sys.stdout
-    print(f"Мероприятие «{event_id}». Вход ведущего по QR: {url}", file=out, flush=True)
-    try:
-        segno.make(url, error="l").terminal(out=out, border=1)
-    except Exception as e:  # noqa: BLE001 — QR в логах — удобство, не критичная функция
-        print(f"(ASCII-QR не построен: {e})", file=out)
-    return url
 
 
 def create_mock_event(
@@ -796,25 +670,11 @@ def setup_demo_event(
     players: int,
     authors: int,
     per_author: int,
-    *,
-    announce: bool = True,
 ) -> dict:
-    """Демо-мероприятие: мок + managed-метка + резервный комплект + ссылка ведущего."""
+    """Демо-мероприятие: мок + managed-метка + резервный комплект."""
     ev = create_mock_event(db, settings.events_dir, event_id, players, authors, per_author)
     db.update_event(event_id, managed=1)
     from .fallback import ensure_fallback
 
     ensure_fallback(settings, ev, db)
-    if announce:
-        announce_host_link(settings.public_url, event_id, ev["host_slug"])
     return ev
-
-
-def migrate_managed(settings, db: Database) -> None:
-    """Миграция старых баз: .managed/is_mock -> events.managed; файл больше не нужен."""
-    for ev in db.list_events():
-        root = event_dir(settings.events_dir, ev["id"])
-        marker = root / ".managed"
-        if ev["is_mock"] or marker.is_file():
-            db.update_event(ev["id"], managed=1)
-            marker.unlink(missing_ok=True)

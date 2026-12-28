@@ -1,6 +1,5 @@
 """Приём вопросов через форму: картинки, квоты, очистка Markdown (ТЗ 7)."""
 
-import base64
 import re
 import secrets
 from pathlib import Path
@@ -11,12 +10,6 @@ from .service import PublishError, clean_image_data
 UPLOAD_QUOTA_BYTES = 50 * 1024 * 1024
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 ALLOWED_IMAGE_EXTS = {".png", ".jpg", ".gif", ".webp"}
-_MIME = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-}
 _UPLOAD_NAME_RE = re.compile(r"^[a-f0-9]{32}\.(png|jpg|gif|webp)$")
 
 
@@ -123,8 +116,9 @@ def valid_upload_name(name: str) -> bool:
 
 
 def data_uri(path: Path) -> str:
-    ext = path.suffix.lower()
-    mime = _MIME.get(ext)
-    if not mime:
-        raise IntakeError("неподдерживаемый формат картинки")
-    return f"data:{mime};base64,{base64.b64encode(path.read_bytes()).decode('ascii')}"
+    from .service import PublishError, image_data_uri
+
+    try:
+        return image_data_uri(path)
+    except PublishError as e:
+        raise IntakeError(str(e)) from e

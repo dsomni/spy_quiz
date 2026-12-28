@@ -10,7 +10,6 @@ from fastapi.templating import Jinja2Templates
 
 from . import scoring
 from .game import ANSWER_WINDOW, Game
-from .sanitize import sanitize_html
 from .textutil import md_to_html
 
 templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates")))
@@ -35,22 +34,13 @@ def image_urls(g: Game) -> dict[str, str]:
 
     Исходные имена файлов содержат логин автора; наружу уходят только адреса со случайным токеном.
     """
-    return dict(getattr(g, "public_images", None) or {})
+    return dict(g.public_images or {})
 
 
 def html_with_images(g: Game, html: str, urls: dict[str, str]) -> str:
-    import re
+    from .service import html_with_images as _html_with_images
 
-    def repl(m: re.Match) -> str:
-        url = urls.get(m.group(1))
-        return f'src="{url}"' if url else ""  # отклонённая картинка не показывается вовсе
-
-    return re.sub(r'src="(assets/[^"]+)"', repl, sanitize_html(html))
-
-
-def slug_tag(slug: str) -> str:
-    """Кэш-бастер для QR ведущего: меняется при перевыпуске ссылки, сам slug не раскрывает."""
-    return hashlib.sha256(slug.encode()).hexdigest()[:8]
+    return _html_with_images(html, urls)
 
 
 def _timer_view(v: dict, now: float) -> None:
@@ -72,6 +62,17 @@ def _question_view(g: Game, q, urls: dict[str, str]) -> dict:
         "html": html_with_images(g, q.question_html, urls),
         "image": urls.get(q.question_image or ""),
         "time_sec": q.time_sec,
+    }
+
+
+def _answer_view(g: Game, q, urls: dict[str, str]) -> dict:
+    """Вопрос + эталон, зачётные, комментарий и картинка ответа."""
+    return {
+        **_question_view(g, q, urls),
+        "answer_html": html_with_images(g, q.answer_html, urls),
+        "accepted_html": html_with_images(g, q.accepted_html, urls),
+        "comment_html": html_with_images(g, q.comment_html, urls),
+        "answer_image": urls.get(q.answer_image or ""),
     }
 
 
@@ -108,12 +109,8 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
         other_teams = [t for t in g.teams if t != own_team]
         other = bool(g.marks.get((q.id, other_teams[0]))) if other_teams else False
         item = {
-            **_question_view(g, q, urls),
+            **_answer_view(g, q, urls),
             "level": level,
-            "answer_html": html_with_images(g, q.answer_html, urls),
-            "accepted_html": html_with_images(g, q.accepted_html, urls),
-            "comment_html": html_with_images(g, q.comment_html, urls),
-            "answer_image": urls.get(q.answer_image or ""),
             "author_team_correct": own,
             "other_team_correct": other,
             "answers": [
@@ -202,6 +199,9 @@ def build_view(
     login: str | None = None,
     now: float | None = None,
     error: str | None = None,
+    base: str | None = None,
+    frag_url: str | None = None,
+    cmd_url: str | None = None,
 ) -> dict:
     """Слепок данных для шаблона. Запрещённые в фазе данные сюда просто не попадают."""
     now = g.clock() if now is None else now
@@ -239,30 +239,24 @@ def build_view(
         "join_url": settings.join_url(event_id),
         # ?s= меняется вместе с PUBLIC_URL: QR кэшируется 300 с, и после перезапуска с другим
         # адресом ТВ не должен показывать старый код
-        "qr_join_src": f"/e/{event_id}/qr/join.svg?s={slug_tag(settings.join_url(event_id))}",
-        "qr_host_src": None,
-        "host_url": None,
+        "qr_join_src": (
+            f"/e/{event_id}/qr/join.svg?s="
+            f"{hashlib.sha256(settings.join_url(event_id).encode()).hexdigest()[:8]}"
+        ),
         "error": error,
         "rules_html": g.rules,
     }
-    if g.phase == "SETUP" and g.host_qr_visible:
-        # ?s= меняется при перевыпуске ссылки: morph обновит src, не пересоздавая <img>
-        v["qr_host_src"] = f"/e/{event_id}/qr/host.svg?s={slug_tag(g.event['host_slug'])}"
-        v["host_url"] = f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}"
-    v["base"] = f"/e/{event_id}"
-    v["host_base"] = f"/e/{event_id}/h/{g.event['host_slug']}"
-    v["frag_url"] = {
-        "tv": f"/e/{event_id}/tv/frag",
-        "host": f"/e/{event_id}/h/{g.event['host_slug']}/frag",
-        "player": f"/e/{event_id}/p/{login}/frag",
-    }[role]
-    v["cmd_url"] = (
-        {
-            "host": f"/e/{event_id}/h/{g.event['host_slug']}/cmd",
-            "player": f"/e/{event_id}/p/{login}",
+    v["base"] = base or f"/e/{event_id}"
+    v["frag_url"] = (
+        frag_url
+        or {
+            "tv": f"/e/{event_id}/tv/frag",
+            "host": f"/e/{event_id}/host/frag",
+            "player": f"/e/{event_id}/play/frag",
         }[role]
-        if role != "tv"
-        else ""
+    )
+    v["cmd_url"] = cmd_url or (
+        "" if role == "tv" else f"/e/{event_id}/{'host/cmd' if role == 'host' else 'play'}"
     )
     if g.phase in ("Q_DISCUSS", "Q_ANSWER", "Q_WAIT"):
         q = g.current_question()
@@ -300,11 +294,7 @@ def build_view(
         q = g.review_question()
         if q is not None:
             v["review"] = {
-                **_question_view(g, q, urls),
-                "answer_html": html_with_images(g, q.answer_html, urls),
-                "accepted_html": html_with_images(g, q.accepted_html, urls),
-                "comment_html": html_with_images(g, q.comment_html, urls),
-                "answer_image": urls.get(q.answer_image or ""),
+                **_answer_view(g, q, urls),
                 "teams": [
                     {
                         "idx": t,
@@ -323,15 +313,10 @@ def build_view(
     if g.phase == "TOTALS":
         v["totals"] = _totals_view(g)
     if role == "host":
-        in_teams = {p.login for p in g.active_players() if p.team in g.teams}
         v["host"] = {
-            "missing_authors": [a for a in g.data.authors if a not in in_teams],
-            "pending": [p.login for p in g.pending_players()],
             "without_team": [p.login for p in g.active_players() if p.team is None],
             "warnings": g.data.warnings,
             "is_mock": bool(g.event["is_mock"]),
-            "host_url": f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}",
-            "qr_visible": g.host_qr_visible,
             "fallback_ready": (
                 settings.events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file(),

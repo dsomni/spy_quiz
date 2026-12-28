@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import scoring
 from .db import Database
-from .loader import LOGIN_RE, Question
+from .loader import Question
 from .sanitize import text_of
 from .service import EventData, RuleError, event_data, publish_images, rules_text
 
@@ -30,7 +30,7 @@ class Player:
     login: str
     team: int | None = None
     is_captain: bool = False
-    status: str = "active"  # active | pending
+    status: str = "active"
 
 
 @dataclass
@@ -53,7 +53,6 @@ class Game:
     deadline_ts: float | None = None
     paused_left: float | None = None
     auto_step_ts: float | None = None
-    host_qr_visible: bool = True
     version: int = 0
     teams: dict[int, str] = field(default_factory=dict)
     players: list[Player] = field(default_factory=list)
@@ -99,7 +98,6 @@ class Game:
             g.deadline_ts = row["deadline_ts"]
             g.paused_left = row["paused_left"]
             g.auto_step_ts = row["auto_step_ts"]
-            g.host_qr_visible = bool(row["host_qr_visible"])
             g.version = row["version"] or 0
         return g
 
@@ -120,7 +118,6 @@ class Game:
             deadline_ts=self.deadline_ts,
             paused_left=self.paused_left,
             auto_step_ts=self.auto_step_ts,
-            host_qr_visible=int(self.host_qr_visible),
             version=self.version,
         )
 
@@ -129,7 +126,6 @@ class Game:
         self.phase, self.round, self.pos, self.step = "SETUP", None, None, 0
         self.deadline_ts = self.paused_left = self.auto_step_ts = None
         self.answers, self.marks, self.accusations, self.skips = {}, {}, [], set()
-        self.host_qr_visible = True
         db.clear_game(self.event["id"])
 
     # ---------- справочные ----------
@@ -141,9 +137,6 @@ class Game:
 
     def active_players(self) -> list[Player]:
         return [p for p in self.players if p.status == "active"]
-
-    def pending_players(self) -> list[Player]:
-        return [p for p in self.players if p.status == "pending"]
 
     def team_players(self, idx: int) -> list[Player]:
         return [p for p in self.active_players() if p.team == idx]
@@ -258,20 +251,6 @@ class Game:
         self.auto_step_ts = None
         return False
 
-    # ---------- игроки ----------
-    def join(self, db: Database, login: str) -> Player:
-        login = (login or "").strip().lower()
-        if not LOGIN_RE.match(login) or len(login) > 40:
-            raise RuleError("логин: латинские буквы, цифры, точка, дефис, подчёркивание")
-        p = self.player(login)
-        if p is not None:
-            return p
-        p = Player(login, status="active" if self.has_questions(login) else "pending")
-        self.players.append(p)
-        db.upsert_player(self.event["id"], login, status=p.status)
-        self.save(db)
-        return p
-
 
 # ---------- команды ----------
 def _team_exists(g: Game, idx: int) -> None:
@@ -285,12 +264,6 @@ def host_command(db: Database, g: Game, cmd: str, args: dict, now: float | None 
     handler = _HOST.get(cmd)
     if handler is None:
         raise RuleError(f"неизвестная команда: {cmd}")
-    if g.event.get("access_mode") == "accounts" and cmd in (
-        "add_player",
-        "approve_player",
-        "reject_player",
-    ):
-        raise RuleError("в этом режиме игроков добавляет администратор")
     allowed = _HOST_PHASES.get(cmd)
     if allowed is not None and g.phase not in allowed:
         raise RuleError(f"«{cmd}» недопустимо в фазе {g.phase}")
@@ -372,26 +345,6 @@ def _draw_teams(db: Database, g: Game, args: dict, now: float) -> None:
         db.upsert_player(g.event["id"], p.login, p.team, False, p.status)
 
 
-def _approve_player(db: Database, g: Game, args: dict, now: float) -> None:
-    p = g.player(_login(args))
-    if p is None or p.status != "pending":
-        raise RuleError("игрок не ожидает подтверждения")
-    p.status = "active"
-    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain, "active")
-
-
-def _reject_player(db: Database, g: Game, args: dict, now: float) -> None:
-    p = g.player(_login(args))
-    if p is None or p.status != "pending":
-        raise RuleError("игрок не ожидает подтверждения")
-    g.players.remove(p)
-    db.delete_player(g.event["id"], p.login)
-
-
-def _add_player(db: Database, g: Game, args: dict, now: float) -> None:
-    g.join(db, _login(args))
-
-
 def _start_game(db: Database, g: Game, args: dict, now: float) -> None:
     if set(g.teams) != {1, 2} or any(not n.strip() for n in g.teams.values()):
         raise RuleError("нужны две команды с названиями")
@@ -404,20 +357,8 @@ def _start_game(db: Database, g: Game, args: dict, now: float) -> None:
         raise RuleError("есть игроки без команды")
     if g.rounds_total() < 1:
         raise RuleError("вопросы не загружены")
-    if g.pending_players():
-        raise RuleError("есть неподтверждённые игроки")
     g.phase, g.round, g.pos, g.step = "READY", 1, None, 0
     g.deadline_ts = g.paused_left = g.auto_step_ts = None
-
-
-def _hide_qr(db: Database, g: Game, args: dict, now: float) -> None:
-    g.host_qr_visible = False
-
-
-def _regen_slug(db: Database, g: Game, args: dict, now: float) -> None:
-    from .service import regen_host_slug
-
-    g.event["host_slug"] = regen_host_slug(db, g.event["id"])
 
 
 def _reset(db: Database, g: Game, args: dict, now: float) -> None:
@@ -432,8 +373,6 @@ def _start_round(db: Database, g: Game, args: dict, now: float) -> None:
     g.phase = "Q_DISCUSS"
     g.paused_left = None
     g.deadline_ts = now + g.round_questions()[0].time_sec
-    if g.round == 1:
-        g.host_qr_visible = False  # QR ведущего скрывается при старте первого раунда
 
 
 def _pause(db: Database, g: Game, args: dict, now: float) -> None:
@@ -540,12 +479,7 @@ _HOST_PHASES: dict[str, set[str] | None] = {
     "assign_team": None,
     "set_captain": None,
     "draw_teams": {"SETUP"},
-    "approve_player": None,
-    "reject_player": None,
-    "add_player": None,
     "start_game": {"SETUP"},
-    "hide_qr": None,
-    "regen_slug": None,
     "reset": None,
     "start_round": {"READY"},
     "pause": {"Q_DISCUSS"},
@@ -567,12 +501,7 @@ _HOST: dict[str, Callable[[Database, Game, dict, float], None]] = {
     "assign_team": _assign_team,
     "set_captain": _set_captain,
     "draw_teams": _draw_teams,
-    "approve_player": _approve_player,
-    "reject_player": _reject_player,
-    "add_player": _add_player,
     "start_game": _start_game,
-    "hide_qr": _hide_qr,
-    "regen_slug": _regen_slug,
     "reset": _reset,
     "start_round": _start_round,
     "pause": _pause,
