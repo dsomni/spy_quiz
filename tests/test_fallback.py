@@ -20,6 +20,23 @@ ROOT = Path(__file__).resolve().parents[1]
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
 
 
+def admin_login(client):
+    page = client.get("/admin/login")
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = client.post(
+        "/admin/login",
+        data={"username": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+
+
+def admin_csrf(client):
+    page = client.get("/admin")
+    assert page.status_code == 200, page.text
+    return re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+
+
 @pytest.fixture
 def mock(tmp_path):
     db = Database(tmp_path / "g.db")
@@ -120,18 +137,25 @@ def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",
+        admin_username="admin",
+        admin_password="secret",
     )
     monkeypatch.setattr(config, "settings", settings)
     from app.main import app
 
     with TestClient(app) as client:
+        admin_login(client)
         assert (
-            client.post("/admin/K/mock", data={"id": "mock"}, follow_redirects=False).status_code
+            client.post(
+                "/admin/mock",
+                data={"id": "mock", "_csrf": admin_csrf(client)},
+                follow_redirects=False,
+            ).status_code
             == 303
         )
-        page = client.get("/admin/K").text
-        assert "Резервный комплект (HTML)" in page and "pptx" not in page and "xlsx" not in page
-        r = client.get("/admin/K/mock/fallback/game.html")
+        page = client.get("/admin").text
+        assert "Мероприятия" in page and "pptx" not in page and "xlsx" not in page
+        r = client.get("/admin/events/mock/fallback/game.html")
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
         assert 'id="pub"' in r.text and 'id="sec"' in r.text
         db = app.state.db
@@ -148,11 +172,29 @@ def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
         pub, _ = public_view_of(settings.events_dir / "mock" / "fallback" / "mock_game.html")
         assert pub["team_names"][0] == "Синие"
         assert {p["login"]: p["team"] for p in pub["roster"]}["u5"] == 2
-        assert client.post("/admin/K/mock/fallback", follow_redirects=False).status_code == 303
-        assert client.get("/admin/K/mock/fallback/notes.txt").status_code == 404
-        assert client.get("/admin/K/mock/fallback/game.pptx").status_code == 404  # легаси нет
-        assert client.post("/admin/K/mock/fallback", follow_redirects=False).status_code == 303
-        r = client.post("/admin/K/mock/delete", follow_redirects=False)
+        assert (
+            client.post(
+                "/admin/events/mock/fallback",
+                data={"_csrf": admin_csrf(client)},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        assert client.get("/admin/events/mock/fallback/notes.txt").status_code == 404
+        assert client.get("/admin/events/mock/fallback/game.pptx").status_code == 404  # легаси нет
+        assert (
+            client.post(
+                "/admin/events/mock/fallback",
+                data={"_csrf": admin_csrf(client)},
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        r = client.post(
+            "/admin/events/mock/delete",
+            data={"_csrf": admin_csrf(client), "confirm_id": "mock"},
+            follow_redirects=False,
+        )
         assert r.status_code == 303 and db.get_event("mock") is None
 
 
@@ -254,12 +296,19 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",
+        admin_username="admin",
+        admin_password="secret",
     )
     monkeypatch.setattr(config, "settings", settings)
     from app.main import app
 
     with TestClient(app) as client:
-        client.post("/admin/K/mock", data={"id": "mock"}, follow_redirects=False)
+        admin_login(client)
+        client.post(
+            "/admin/mock",
+            data={"id": "mock", "_csrf": admin_csrf(client)},
+            follow_redirects=False,
+        )
         db = app.state.db
         slug = db.get_event("mock")["host_slug"]
         first = client.get(f"/e/mock/h/{slug}/fallback/game.html").text
@@ -279,7 +328,7 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
         assert pub2["team_names"][0] == "Синие" and "Синие" in second
         # pending-игрок в ростер не попадает
         db.upsert_player("mock", "u5", team=None, is_captain=False, status="pending")
-        third = client.get("/admin/K/mock/fallback/game.html").text
+        third = client.get("/admin/events/mock/fallback/game.html").text
         roster = _pub_of(third)["roster"]
         assert "u5" not in {p["login"] for p in roster} and len(roster) == 4
         assert "Сгенерирован:" in third

@@ -10,13 +10,14 @@
 """
 
 import argparse
+import shutil
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # запуск из папки scripts
 
 from app.config import Settings  # noqa: E402
-from app.importer import import_folder, validate, write_event  # noqa: E402
+from app.service import rebuild_event_from_sources  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -38,22 +39,26 @@ def main(argv=None) -> int:
     if not service.EVENT_ID_RE.match(args.event_id or ""):
         print(f"Ошибка: недопустимый id мероприятия: {args.event_id!r}")
         return 1
-    result = import_folder(Path(args.folder))
-    for w in result.warnings:
-        print(f"Предупреждение: {w['id']}: {w['problem']}")
-    for e in result.errors:
-        print(f"Ошибка: {e['id']}: {e['problem']}")
-    if result.errors:
-        return 1
-    path = write_event(settings.events_dir, args.event_id, result, name=args.name)
-    errors = validate(settings.events_dir, args.event_id, args.min_per_author)
-    for e in errors:
-        print(f"Ошибка: {e['id'] or '-'}: {e['problem']}")
-    if errors:
-        return 1
-    print(
-        f"Записано: {path} — вопросов: {len(result.questions)}, авторы: {', '.join(result.authors)}"
+    source = settings.events_dir / args.event_id / "source"
+    source.mkdir(parents=True, exist_ok=True)
+    for path in sorted(Path(args.folder).glob("*.pptx")):
+        if path.name.startswith("~$") or path.name.lower() == "template.pptx":
+            continue
+        shutil.copy2(path, source / path.name)
+    report = rebuild_event_from_sources(
+        settings,
+        args.event_id,
+        name=args.name,
+        min_per_author=args.min_per_author,
+        source_dir=source,
     )
+    for w in report["warnings"]:
+        print(f"Предупреждение: {w['id']}: {w['problem']}")
+    for e in report["errors"]:
+        print(f"Ошибка: {e['id'] or '-'}: {e['problem']}")
+    if not report["ok"]:
+        return 1
+    print(f"Записано: вопросов: {report['questions']}, авторы: {', '.join(report['authors'])}")
     if args.create:
         db = Database(settings.data_dir / "game.db")
         ev = service.create_event(

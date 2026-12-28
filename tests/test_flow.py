@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import config
+from app import game as G
 from app.config import Settings
 from app.main import app
 
@@ -14,6 +15,24 @@ SECRET_ANSWERS = ("3600", "Меркурий", "Оттава", "Кленовый 
 FORM_HIDDEN_RE = re.compile(
     r'<form id="answer-form"[^>]*\bhidden'
 )  # форма есть у всех, скрыта не-капитанам
+
+
+def login(client, username="admin", password="secret"):
+    page = client.get("/admin/login")
+    assert page.status_code == 200, page.text
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = client.post(
+        "/admin/login",
+        data={"username": username, "password": password, "_csrf": token, "next": "/admin"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+
+
+def csrf(client):
+    page = client.get("/admin")
+    assert page.status_code == 200, page.text
+    return re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
 
 
 @pytest.fixture
@@ -24,10 +43,16 @@ def world(tmp_path, monkeypatch):
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://testserver",
+        admin_username="admin",
+        admin_password="secret",
+        trust_proxy=True,
     )
     monkeypatch.setattr(config, "settings", settings)
     with TestClient(app) as client:
-        r = client.post("/admin/TESTKEY/mock", data={"id": "mock"}, follow_redirects=False)
+        login(client)
+        r = client.post(
+            "/admin/mock", data={"id": "mock", "_csrf": csrf(client)}, follow_redirects=False
+        )
         assert r.status_code == 303, r.text
         slug = app.state.db.get_event("mock")["host_slug"]
         yield client, slug, app.state.db
@@ -78,10 +103,204 @@ def play_round(client, slug, rnd):
     assert phase_of(client) == "MOLE"
 
 
+def test_frag_fast_path_304_without_game_load(world, monkeypatch):
+    """Опрос с актуальной версией не грузит игру: 304 по одной строке game."""
+    client, slug, db = world
+    host_cmd(client, slug, "start_game")  # создаёт строку game с версией
+    version = db.load_game("mock")["version"]
+    calls = {"n": 0}
+    orig = G.Game.load
+
+    def counting_load(*args, **kwargs):
+        calls["n"] += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(G.Game, "load", counting_load)
+    r = client.get(f"/e/mock/tv/frag?v={version}")
+    assert r.status_code == 304
+    assert calls["n"] == 0
+
+
+def test_frag_slow_path_on_version_change_or_deadline(world):
+    """Другая версия или наступивший дедлайн — медленный путь и новый фрагмент."""
+    client, slug, db = world
+    host_cmd(client, slug, "start_game")
+    old_version = db.load_game("mock")["version"]
+    assert client.get(f"/e/mock/tv/frag?v={old_version + 1}").status_code == 200
+
+    host_cmd(client, slug, "start_round")
+    version = db.load_game("mock")["version"]
+    assert client.get(f"/e/mock/tv/frag?v={version}").status_code == 304
+    expire_timer()
+    r = client.get(f"/e/mock/tv/frag?v={version}")
+    assert r.status_code == 200 and 'data-phase="Q_WAIT"' in r.text  # дедлайн давно прошёл
+    assert db.load_game("mock")["version"] > version
+    # игрок проверяется только на медленном пути (с неактуальной версией)
+    assert client.get(f"/e/mock/p/nobody/frag?v={version}").status_code == 404
+
+
+def test_admin_requires_login_for_browser_and_htmx(world):
+    client, slug, db = world
+    client.post("/admin/logout", data={"_csrf": csrf(client)}, follow_redirects=False)
+    for path in ("/admin", "/admin/events/mock", "/admin/events/mock/fallback/game.html"):
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"].startswith("/admin/login"), path
+    r = client.get("/admin", headers={"HX-Request": "true"}, follow_redirects=False)
+    assert r.status_code == 401 and r.headers["HX-Redirect"].startswith("/admin/login")
+
+
+def test_admin_post_requires_csrf(world):
+    client, slug, db = world
+    r = client.post("/admin/mock", data={"id": "x"}, follow_redirects=False)
+    assert r.status_code == 403
+
+
+def test_admin_login_rate_limit(world):
+    client, slug, db = world
+    client.post("/admin/logout", data={"_csrf": csrf(client)}, follow_redirects=False)
+    ip = "203.0.113.9"
+    page = client.get("/admin/login", headers={"X-Forwarded-For": ip})
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    for _ in range(5):
+        r = client.post(
+            "/admin/login",
+            data={"username": "admin", "password": "wrong", "_csrf": token, "next": "/admin"},
+            headers={"X-Forwarded-For": ip},
+            follow_redirects=False,
+        )
+        assert r.status_code == 401
+    r = client.post(
+        "/admin/login",
+        data={"username": "admin", "password": "wrong", "_csrf": token, "next": "/admin"},
+        headers={"X-Forwarded-For": ip},
+        follow_redirects=False,
+    )
+    assert r.status_code == 429
+
+
+def test_admin_settings_and_rules(world):
+    from app.service import DEFAULT_RULES, rules_text
+
+    client, slug, db = world
+    r = client.post(
+        "/admin/events/mock/settings",
+        data={"name": "Новое название", "min_per_author": "2", "seed": "42", "_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    ev = db.get_event("mock")
+    assert ev["name"] == "Новое название" and ev["min_per_author"] == 2 and ev["seed"] == 42
+    r = client.post(
+        "/admin/events/mock/settings",
+        data={"name": "Новое название", "min_per_author": "3", "seed": "42", "_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert (
+        r.status_code == 303 and db.get_event("mock")["min_per_author"] == 2
+    )  # 3 невалидно для мока
+    r = client.post(
+        "/admin/events/mock/settings",
+        data={
+            "name": "Новое название",
+            "min_per_author": "2",
+            "seed": "42",
+            "shuffle": "1",
+            "_csrf": csrf(client),
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and db.get_event("mock")["seed"] != 42
+    r = client.post(
+        "/admin/events/mock/rules",
+        data={"rules": "Новые правила", "_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and "Новые правила" in rules_text(
+        config.settings.events_dir, "mock"
+    )
+    r = client.post(
+        "/admin/events/mock/rules",
+        data={"reset": "1", "_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and rules_text(config.settings.events_dir, "mock") == DEFAULT_RULES
+    # вне SETUP изменения запрещены
+    host_cmd(client, slug, "start_game")
+    before = db.get_event("mock")["name"]
+    r = client.post(
+        "/admin/events/mock/settings",
+        data={
+            "name": "Не должно сохраниться",
+            "min_per_author": "3",
+            "seed": "1",
+            "_csrf": csrf(client),
+        },
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and db.get_event("mock")["name"] == before
+
+
+def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):
+    client, slug, db = world
+    page = client.get("/admin/events/mock/preview")
+    assert page.status_code == 200 and "Спойлеры скрыты" in page.text
+    assert "Какой город" not in page.text
+    r = client.post(
+        "/admin/events/mock/preview/unlock",
+        data={"_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    page = client.get("/admin/events/mock/preview")
+    assert "Какой город" in page.text
+    # остальные вкладки не содержат текстов вопросов
+    assert "Какой город" not in client.get("/admin/events/mock?tab=overview").text
+    assert "Какой город" not in client.get("/admin/events/mock?tab=presentations").text
+    # TTL 10 минут
+    real = time.time
+    monkeypatch.setattr("app.main.time.time", lambda: real() + 601)
+    assert "Какой город" not in client.get("/admin/events/mock/preview").text
+    monkeypatch.undo()
+    client.post(
+        "/admin/events/mock/preview/hide",
+        data={"_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert "Какой город" not in client.get("/admin/events/mock/preview").text
+
+
+def test_admin_disabled_returns_503(tmp_path, monkeypatch):
+    settings = Settings(
+        port=8000,
+        host_key="K",
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://t",
+    )
+    monkeypatch.setattr(config, "settings", settings)
+    from app.main import create_app
+
+    with TestClient(create_app()) as client:
+        r = client.get("/admin/login")
+        assert r.status_code == 503 and "ADMIN_USERNAME" in r.text
+
+
+def test_non_ascii_wrong_login_and_slug_are_safe(world):
+    """compare_digest на str падает на кириллице; после кодирования — 401/403, не 500."""
+    client, slug, db = world
+    token = csrf(client)
+    r = client.post(
+        "/admin/login",
+        data={"username": "Админ", "password": "Пароль", "_csrf": token, "next": "/admin"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 401
+    assert client.get(f"/e/mock/h/{slug}НЕВЕРНО").status_code == 403
+
+
 def test_full_mock_game_over_http(world):
     client, slug, db = world
-    assert client.get("/admin/TESTKEY").status_code == 200
-    assert client.get("/admin/WRONG").status_code == 403
+    assert client.get("/admin").status_code == 200
     assert client.get(f"/e/mock/h/{slug}").status_code == 200
     assert client.get("/e/mock/h/wrong-slug").status_code == 403
     tv = client.get("/e/mock/tv")
@@ -287,7 +506,14 @@ def test_full_mock_game_over_http(world):
     # сброс и удаление
     host_cmd(client, slug, "reset")
     assert phase_of(client) == "SETUP" and "qr/host.svg" in client.get("/e/mock/tv").text
-    assert client.post("/admin/TESTKEY/mock/delete", follow_redirects=False).status_code == 303
+    assert (
+        client.post(
+            "/admin/events/mock/delete",
+            data={"_csrf": csrf(client), "confirm_id": "mock"},
+            follow_redirects=False,
+        ).status_code
+        == 303
+    )
     assert db.get_event("mock") is None
 
 
@@ -317,15 +543,17 @@ def test_admin_create_event_from_folder(world):
     (events / "ny").mkdir()
     (events / "ny" / "questions.json").write_text("{bad json")
     r = client.post(
-        "/admin/TESTKEY/create", data={"id": "ny", "name": "Новый год"}, follow_redirects=False
+        "/admin/create",
+        data={"id": "ny", "name": "Новый год", "_csrf": csrf(client)},
+        follow_redirects=False,
     )
-    assert (
-        r.status_code == 303 and db.get_event("ny") is None
-    )  # битый JSON — ошибка, событие не создано
-    page = client.get("/admin/TESTKEY").text
-    assert "ny" not in page.split("<table")[1].split("</table>")[0]
-    r = client.post("/admin/TESTKEY/create", data={"id": "nope"}, follow_redirects=False)
-    assert r.status_code == 303 and "error=" in r.headers["location"]
+    assert r.status_code == 303 and db.get_event("ny") is None  # битый JSON — ошибка
+    page = client.get("/admin").text
+    assert "ny" not in page
+    r = client.post(
+        "/admin/create", data={"id": "nope", "_csrf": csrf(client)}, follow_redirects=False
+    )
+    assert r.status_code == 303 and db.get_event("nope") is None
 
 
 def test_answer_grace_after_deadline_over_http(world):
@@ -372,7 +600,7 @@ def test_sqlite_is_not_used_from_two_threads_at_once(world):
             if r.status_code != 200:
                 failures.append(("qr", r.status_code))
                 return
-        r = client.get("/admin/TESTKEY")
+        r = client.get("/admin")
         if r.status_code != 200:
             failures.append(("admin", r.status_code))
 

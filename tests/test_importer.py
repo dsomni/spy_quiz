@@ -7,6 +7,7 @@
 import copy
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -309,3 +310,89 @@ def test_import_script_writes_validates_and_creates(tmp_path, decks, monkeypatch
         timeout=120,
     )
     assert r.returncode == 1 and "нет файлов" in r.stdout
+
+
+def test_rebuild_event_from_sources_is_atomic_and_clears_assets(tmp_path, decks):
+    """Пересборка из source/<login>.pptx пишет questions.json и чистит старые assets."""
+    import shutil
+    from types import SimpleNamespace
+
+    events = tmp_path / "events"
+    root = events / "ev"
+    (root / "source").mkdir(parents=True)
+    for path in decks.glob("*.pptx"):
+        shutil.copy2(path, root / "source" / path.name)
+    (root / "assets").mkdir()
+    (root / "assets" / "old.png").write_bytes(b"old")
+    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
+    report = service.rebuild_event_from_sources(settings, "ev", name="Тест", min_per_author=1)
+    assert report["ok"], report
+    assert report["questions"] == 4 and set(report["authors"]) == {"alice", "bob"}
+    assert (root / "questions.json").is_file()
+    assert (root / "assets").is_dir() and not (root / "assets" / "old.png").exists()
+    assert not list((root / "assets").glob("old*"))
+
+
+def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch):
+    """Мастер: загрузка pptx, пересборка, создание мероприятия с .managed."""
+    from fastapi.testclient import TestClient
+
+    from app import config
+    from app.config import Settings
+    from app.main import app
+
+    settings = Settings(
+        port=8000,
+        host_key="K",
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://t",
+        admin_username="admin",
+        admin_password="secret",
+    )
+    monkeypatch.setattr(config, "settings", settings)
+    deck = make_deck(
+        tmp_path / "alice.pptx",
+        [{"question": "Вопрос", "answer": "Ответ"}],
+        template,
+    )
+    with TestClient(app) as client:
+        page = client.get("/admin/login")
+        token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+        assert (
+            client.post(
+                "/admin/login",
+                data={
+                    "username": "admin",
+                    "password": "secret",
+                    "_csrf": token,
+                    "next": "/admin",
+                },
+                follow_redirects=False,
+            ).status_code
+            == 303
+        )
+        page = client.get("/admin/new")
+        token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+        r = client.post(
+            "/admin/new",
+            data={"name": "Тест", "id": "new", "min_per_author": "1", "_csrf": token},
+            files=[
+                (
+                    "files",
+                    (
+                        "alice.pptx",
+                        deck.read_bytes(),
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    ),
+                )
+            ],
+            follow_redirects=False,
+        )
+        assert r.status_code == 303, r.text
+        assert client.get("/admin/new", follow_redirects=False).status_code == 200
+        db = app.state.db
+        assert db.get_event("new") is not None
+        assert (settings.events_dir / "new" / ".managed").is_file()
+        assert (settings.events_dir / "new" / "questions.json").is_file()
+        assert (settings.events_dir / "new" / "source" / "alice.pptx").is_file()

@@ -8,6 +8,7 @@ events/<id>/questions.json (+ assets/), который затем проверя
 
 import json
 import re
+import shutil
 from dataclasses import dataclass, field
 from html import escape
 from pathlib import Path
@@ -264,6 +265,8 @@ def write_event(
 ) -> Path:
     """Пишет events/<id>/questions.json и assets/ (только поля схемы; без метаданных pptx)."""
     folder = Path(events_dir) / event_id
+    # assets всегда пересобираются целиком: картинки удалённых/заменённых авторов не остаются
+    shutil.rmtree(folder / "assets", ignore_errors=True)
     (folder / "assets").mkdir(parents=True, exist_ok=True)
     for rel, data in result.assets.items():
         target = folder / rel

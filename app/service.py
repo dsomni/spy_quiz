@@ -7,6 +7,7 @@ import re
 import secrets
 import shutil
 import sys
+import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -292,14 +293,90 @@ def reset_game(db: Database, event_id: str) -> None:
     db.save_game(event_id, phase="SETUP", step=0, host_qr_visible=1, version=old + 1)
 
 
-def delete_event(db: Database, events_dir: Path, event_id: str) -> None:
+def delete_event(
+    db: Database, events_dir: Path, event_id: str, data_dir: Path | None = None
+) -> None:
+    root = event_dir(events_dir, event_id)  # проверяет id и не даёт выйти за пределы каталога
     ev = db.get_event(event_id)
     if ev is None:
         raise RuleError("мероприятие не найдено")
     db.delete_event(event_id)
     _CACHE.clear()
-    if ev["is_mock"]:
-        shutil.rmtree(event_dir(events_dir, event_id), ignore_errors=True)
+    if data_dir is not None:
+        shutil.rmtree(Path(data_dir) / "public" / event_id, ignore_errors=True)
+    managed = ev["is_mock"] or (root / ".managed").is_file()
+    if managed:
+        # демо и мероприятия, созданные из админки, удаляются целиком
+        shutil.rmtree(root, ignore_errors=True)
+    else:
+        # папка создана вручную: исходники (rules.md и пр.) не трогаем, чистим только
+        # сгенерированное и результаты импорта
+        shutil.rmtree(root / "fallback", ignore_errors=True)
+        shutil.rmtree(root / "source", ignore_errors=True)
+        shutil.rmtree(root / "assets", ignore_errors=True)
+        (root / "questions.json").unlink(missing_ok=True)
+
+
+def rebuild_event_from_sources(
+    settings,
+    event_id: str,
+    name: str | None = None,
+    min_per_author: int | None = None,
+    source_dir: Path | None = None,
+) -> dict:
+    """Пересобирает questions.json и assets из source/<login>.pptx.
+
+    Атомарно: сначала во временную папку, валидация, затем подмена. При ошибках текущее
+    состояние мероприятия не меняется. Отчёт содержит только id и тип проблемы, без текстов.
+    """
+    from .importer import import_folder, validate, write_event
+
+    root = event_dir(settings.events_dir, event_id)
+    source = Path(source_dir) if source_dir is not None else root / "source"
+    files = (
+        sorted(
+            p
+            for p in source.glob("*.pptx")
+            if not p.name.startswith("~$") and p.name.lower() != "template.pptx"
+        )
+        if source.is_dir()
+        else []
+    )
+    if not files:
+        return {
+            "ok": False,
+            "authors": [],
+            "questions": 0,
+            "warnings": [],
+            "errors": [{"id": event_id, "problem": "в source нет файлов <login>.pptx"}],
+        }
+    result = import_folder(source)
+    mpa = int(min_per_author or 5)
+    report = {
+        "ok": not result.errors,
+        "authors": list(result.authors),
+        "questions": len(result.questions),
+        "warnings": [dict(w) for w in result.warnings],
+        "errors": [dict(e) for e in result.errors],
+    }
+    if result.errors:
+        return report
+    with tempfile.TemporaryDirectory(prefix="spyquiz-rebuild-") as tmp:
+        tmp_events = Path(tmp)
+        write_event(tmp_events, event_id, result, name=name)
+        errors = validate(tmp_events, event_id, mpa)
+        if errors:
+            report["ok"] = False
+            report["errors"] = [dict(e) for e in errors]
+            return report
+        # подмена результатов импорта в реальной папке
+        shutil.rmtree(root / "assets", ignore_errors=True)
+        (root / "assets").mkdir(parents=True, exist_ok=True)
+        for item in (tmp_events / event_id / "assets").iterdir():
+            shutil.copy2(item, root / "assets" / item.name)
+        shutil.copy2(tmp_events / event_id / "questions.json", root / "questions.json")
+    _CACHE.clear()
+    return report
 
 
 def rules_text(events_dir: Path, event_id: str) -> str:

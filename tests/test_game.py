@@ -316,6 +316,54 @@ def test_rules_and_delete(world):
         event_dir(events, "../x")
 
 
+def test_delete_event_cleans_public_copies(world):
+    """Публичные копии картинок удаляются вместе с мероприятием."""
+    db, events, ev = world
+    load(world)  # публикует картинки в data/public/mock
+    data_dir = db.path.parent
+    assert (data_dir / "public" / "mock").is_dir()
+    delete_event(db, events, "mock", data_dir)
+    assert not (data_dir / "public" / "mock").exists()
+    assert db.get_event("mock") is None
+
+
+def test_delete_managed_event_removes_whole_folder(world):
+    db, events, ev = world
+    db.conn.execute("UPDATE events SET is_mock=0 WHERE id='mock'")
+    db.conn.commit()
+    (events / "mock" / ".managed").write_text("created from admin\n", encoding="utf-8")
+    delete_event(db, events, "mock")
+    assert not (events / "mock").exists()
+    assert db.get_event("mock") is None
+
+
+def test_delete_non_mock_event_cleans_import_results_but_keeps_folder(world):
+    """У вручную созданной папки чистим fallback/source/questions/assets, но не удаляем её."""
+    db, events, ev = world
+    db.conn.execute("UPDATE events SET is_mock=0 WHERE id='mock'")
+    db.conn.commit()
+    fallback = events / "mock" / "fallback"
+    fallback.mkdir(parents=True)
+    (fallback / "mock_game.html").write_text("generated", encoding="utf-8")
+    (fallback / "mock_state.json").write_text("{}", encoding="utf-8")
+    questions, rules, assets = (
+        events / "mock" / "questions.json",
+        events / "mock" / "rules.md",
+        events / "mock" / "assets",
+    )
+    source = events / "mock" / "source"
+    source.mkdir()
+    (source / "u1.pptx").write_bytes(b"pptx")
+    assert questions.is_file() and rules.is_file() and assets.is_dir()
+    delete_event(db, events, "mock")
+    assert rules.is_file() and (events / "mock").is_dir()  # папка и правила остаются
+    assert not questions.exists() and not assets.exists() and not source.exists()
+    assert not fallback.exists()
+    assert db.get_event("mock") is None
+    with pytest.raises(RuleError):
+        delete_event(db, events, "../x")
+
+
 def test_answer_window_has_grace_after_deadline(world):
     """Автоотправка приходит после дедлайна: запас 2 с, в течение которых фаза ещё Q_ANSWER."""
     db, events, ev = world

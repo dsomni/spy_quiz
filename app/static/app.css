@@ -50,21 +50,22 @@ h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .tag { background: var(--panel-2); padding: 0.15em 0.7em; border-radius: 1em; font-size: 0.95rem; }
 .tv .tag { font-size: 1.3rem; }
 
-.qbody { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 2vw; align-items: start; }
+.qbody { display: flex; flex-direction: column; gap: 16px; align-items: stretch; min-height: 0; }
+.tv .qbody { gap: 2vh; }
 .tv .stage.question { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr); }
 .tv .stage.question .qhead { grid-column: 1; grid-row: 1; align-self: center; }
-.tv .stage.question .qbody { grid-column: 1 / -1; grid-row: 3; align-self: center; }
+.tv .stage.question .qbody { grid-column: 1 / -1; grid-row: 3; align-self: stretch; min-height: 0; overflow: hidden; }
 .tv .stage.question .timer { display: contents; }
 .tv .stage.question .timer-num { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; font-size: clamp(96px, 9vw, 200px); }
 .tv .stage.question .timer-bar { grid-column: 1 / -1; grid-row: 2; margin-top: 1vh; height: 1.6vh; }
 .tv .stage.question .timer-note { grid-column: 1; grid-row: 1; align-self: end; font-size: 1.6rem; }
-.tv .qbody:not(:has(.qimg)) { grid-template-columns: 1fr; }
-.qtext { font-size: 1.25rem; line-height: 1.4; overflow-wrap: anywhere; }
+.qtext { flex: 0 0 auto; font-size: 1.25rem; line-height: 1.4; overflow-wrap: anywhere; }
 .tv .qtext { font-size: clamp(40px, 4.3vw, 84px); line-height: 1.25; font-weight: 500; }
+.tv .qbody:has(.qimg) .qtext { font-size: clamp(32px, 3.6vw, 72px); line-height: 1.2; }
 .qtext p { margin: 0 0 0.5em; }
 .qtext ul, .qtext ol { margin: 0 0 0.5em 1.1em; padding: 0; }
-.qimg { max-width: 100%; max-height: 52vh; border-radius: 10px; }
-.tv .qimg { max-height: 56vh; }
+.qimg { display: block; width: 100%; height: auto; max-height: 65dvh; object-fit: contain; margin: 0 auto; border-radius: 10px; }
+.tv .stage.question .qimg { flex: 1; min-height: 0; max-height: none; }
 
 /* таймер: число ≥ 96 px на ТВ */
 .timer { margin: 0; text-align: right; }
@@ -109,7 +110,8 @@ h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .tv .stage.review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 1.5vh 2vw; }
 .tv .stage.review .qhead { grid-column: 1 / -1; }
 .tv .stage.review .qtext { grid-column: 1; font-size: clamp(32px, 3vw, 56px); align-self: center; }
-.tv .stage.review .answer-box { grid-column: 2; grid-row: 2; align-self: center; max-height: 100%; overflow: hidden; }
+.tv .stage.review .answer-box { grid-column: 2; grid-row: 2; align-self: stretch; max-height: 100%; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+.tv .stage.review .answer-box .qimg { flex: 1 1 auto; min-height: 0; max-height: 100%; }
 .tv .stage.review .teams-answers { grid-column: 1 / -1; }
 
 table.scores { border-collapse: collapse; margin: 8px auto; font-size: 1.2rem; }

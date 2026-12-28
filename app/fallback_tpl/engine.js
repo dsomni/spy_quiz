@@ -50,6 +50,8 @@
       recap: { step: 0 },
       autoStepAt: null,
       fired: null,
+      rulesPage: 0,
+      savedAt: null,
       log: [],
     };
   }
@@ -116,6 +118,7 @@
   function setPhase(phase) {
     state.phase = phase;
     state.fired = null;
+    if (phase !== 'RULES') state.rulesPage = 0;
   }
   function advanceQuestion() {
     const qs = roundQuestions();
@@ -184,8 +187,13 @@
     start() { setPhase('TITLE'); },
     next(data) {
       switch (state.phase) {
-        case 'TITLE': setPhase('RULES'); break;
-        case 'RULES': setPhase('TEAMS'); break;
+        case 'TITLE': state.rulesPage = 0; setPhase('RULES'); break;
+        case 'RULES': {
+          const pages = ViewsTv.rulesPages(PUB.rules_html);
+          if (state.rulesPage < pages.length - 1) state.rulesPage += 1;
+          else setPhase('TEAMS');
+          break;
+        }
         case 'TEAMS': startGame(!!(data && data.force)); break;
         case 'ROUND': state.pos = 0; setPhase('Q_DISCUSS'); startTimer(roundQuestions()[0].time_sec); break;
         case 'Q_DISCUSS':
@@ -203,8 +211,8 @@
     },
     back() {
       switch (state.phase) {
-        case 'RULES': setPhase('TITLE'); break;
-        case 'TEAMS': setPhase('RULES'); break;
+        case 'RULES': if (state.rulesPage > 0) state.rulesPage -= 1; else setPhase('TITLE'); break;
+        case 'TEAMS': state.rulesPage = 0; setPhase('RULES'); break;
         case 'ROUND': if (state.round > 1) { state.round -= 1; state.pos = roundQuestions().length - 1; setPhase('REVIEW'); } break;
         case 'REVIEW': if (state.pos > 0) state.pos -= 1; else setPhase('MOLE'); break;
         case 'SCORES': state.pos = 0; setPhase('REVIEW'); break;
@@ -260,7 +268,6 @@
     openTv() { window.open(location.href.split('?')[0] + '?tv', 'tv'); },
     fullscreen() { const el = document.documentElement; if (document.fullscreenElement) document.exitFullscreen(); else if (el.requestFullscreen) el.requestFullscreen(); },
     reset() {
-      if (!window.confirm('Начать заново? Отметки и листки будут удалены.')) return;
       state = freshState();
     },
   };
@@ -288,6 +295,7 @@
       teams: { 1: s.teams[1], 2: s.teams[2] },
       players: s.players.map((p) => ({ login: p.login, team: p.team, captain: !!p.captain })),
       rulesHtml: PUB.rules_html,
+      rulesPage: s.rulesPage || 0,
       timer: null,
       question: null,
       review: null,
@@ -306,7 +314,7 @@
     if (s.phase === 'REVIEW') {
       const q = qs[s.pos];
       if (q) {
-        v.review = { num: q.num, html: q.question_html, answerHtml: q.answer_html, acceptedHtml: q.accepted_html, commentHtml: q.comment_html, answerImage: q.answer_image, marks: { 1: s.marks[q.key + '|1'], 2: s.marks[q.key + '|2'] } };
+        v.review = { num: q.num, html: q.question_html, image: q.question_image, answerHtml: q.answer_html, acceptedHtml: q.accepted_html, commentHtml: q.comment_html, answerImage: q.answer_image, marks: { 1: s.marks[q.key + '|1'], 2: s.marks[q.key + '|2'] } };
       }
     }
     if (s.phase === 'MOLE') v.mole = { questions: qs.map((q) => ({ num: q.num, title: textOf(q.question_html).slice(0, 70) })) };
@@ -448,11 +456,80 @@
     document.querySelectorAll('.timer').forEach((el) => el.classList.toggle('red', left <= 10000));
     document.querySelectorAll('[data-timer-note]').forEach((el) => { el.textContent = view.timer.pausedLeft != null ? 'Пауза' : ''; });
   }
+  // Длинный вопрос на ТВ не должен обрезаться: уменьшаем шрифт текста, пока он не влезет
+  // в оставшуюся высоту .qbody. Минимум — 24 px.
+  function fitQuestionText() {
+    if (!TV) return;
+    const qbody = document.querySelector('#tv .stage.question .qbody');
+    const qtext = document.querySelector('#tv .stage.question .qtext');
+    if (!qbody || !qtext) return;
+    qtext.style.fontSize = '';
+    let size = parseFloat(getComputedStyle(qtext).fontSize);
+    const min = 24;
+    for (let i = 0; i < 20 && qbody.scrollHeight > qbody.clientHeight + 1 && size > min; i++) {
+      size = Math.max(min, size * 0.92);
+      qtext.style.fontSize = size + 'px';
+    }
+  }
+
+  // Длинный вопрос и эталон на ТВ не должны обрезаться: уменьшаем шрифт текстовых блоков
+  // REVIEW, пока вопрос и answer-box не влезут в свою grid-строку.
+  function fitReviewText() {
+    if (!TV) return;
+    const stage = document.querySelector('#tv .stage.review');
+    if (!stage) return;
+    const qtext = stage.querySelector('.qtext');
+    const box = stage.querySelector('.answer-box');
+    if (!qtext || !box) return;
+    const els = Array.from(box.querySelectorAll('h2, .answer, .accepted, .comment'));
+    qtext.style.fontSize = '';
+    els.forEach((el) => { el.style.fontSize = ''; });
+    const qtextBase = parseFloat(getComputedStyle(qtext).fontSize);
+    const bases = els.map((el) => parseFloat(getComputedStyle(el).fontSize));
+    let scale = 1;
+    for (let i = 0; i < 20; i++) {
+      qtext.style.fontSize = qtextBase * scale + 'px';
+      els.forEach((el, j) => { el.style.fontSize = bases[j] * scale + 'px'; });
+      if (qtext.scrollHeight <= box.clientHeight + 1 && box.scrollHeight <= box.clientHeight + 1) break;
+      if (scale <= 0.4) break;
+      scale *= 0.92;
+    }
+  }
+
+  // Длинный разбор на ТВ не должен обрезаться: уменьшаем шрифт текстовых блоков recap-статьи,
+  // пока она не влезет в высоту под заголовком.
+  function fitRecapText() {
+    if (!TV) return;
+    const item = document.querySelector('#tv .stage.recap .recap-item');
+    if (!item) return;
+    const stage = item.closest('.stage');
+    const title = stage && stage.querySelector('h1');
+    if (!stage || !title) return;
+    const cs = getComputedStyle(stage);
+    const ts = getComputedStyle(title);
+    const titleOuter = title.offsetHeight + (parseFloat(ts.marginTop) || 0) + (parseFloat(ts.marginBottom) || 0);
+    const avail = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
+      - titleOuter - (parseFloat(cs.rowGap) || 0);
+    const els = Array.from(item.querySelectorAll('.qhead, .answer-box h2, .answer, .comment, .result, .reveal, .accusations, .muted'));
+    els.forEach((el) => { el.style.fontSize = ''; });
+    const bases = els.map((el) => parseFloat(getComputedStyle(el).fontSize));
+    let scale = 1;
+    for (let i = 0; i < 20; i++) {
+      els.forEach((el, j) => { el.style.fontSize = bases[j] * scale + 'px'; });
+      if (item.scrollHeight <= avail + 1) break;
+      if (scale <= 0.35) break;
+      scale *= 0.92;
+    }
+  }
+
   function render() {
     view = publicView(state);
     if (TV) {
       document.getElementById('tv').innerHTML = ViewsTv.render(view);
       document.body.className = 'mode-tv phase-' + state.phase.toLowerCase();
+      fitQuestionText();
+      fitReviewText();
+      fitRecapText();
     } else {
       let host = ViewsHost.render(state, view, checks(state), warnings(state));
       if (notice) host = host.replace('<h2>Управление</h2>', '<h2>Управление</h2><p class="checks ' + (notice.kind === 'bad' ? 'bad' : 'ok') + '">' + esc(notice.text) + '</p>');
@@ -480,6 +557,7 @@
     renderTimers();
   }
   function save() {
+    state.savedAt = Date.now();
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { /*quota*/ }
     if (channel) { try { channel.postMessage({ type: 'pub', pub: publicView(state) }); } catch (e) { /* ignore */ } }
     render();
@@ -491,7 +569,7 @@
       const m = ev.data || {};
       if (m.type === 'hello' && !TV) { channel.postMessage({ type: 'pub', pub: publicView(state) }); return; }
       if (m.type === 'pub' && m.pub) {
-        if (TV) { view = m.pub; document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); renderTimers(); }
+        if (TV) { view = m.pub; document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); fitQuestionText(); fitReviewText(); fitRecapText(); renderTimers(); }
         else { state = load(); render(); }
       }
     };
@@ -499,7 +577,7 @@
   window.addEventListener('storage', (e) => {
     if (e.key !== KEY) return;
     const fresh = load();
-    if (TV) { view = publicView(fresh); document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); renderTimers(); }
+    if (TV) { view = publicView(fresh); document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); fitQuestionText(); fitReviewText(); fitRecapText(); renderTimers(); }
     else { state = fresh; render(); }
   });
 
@@ -538,7 +616,7 @@
   if (!TV) {
     document.addEventListener('keydown', (e) => {
       const t = e.target;
-      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
       const k = e.key;
       if (k === ' ' || k === 'ArrowRight') { e.preventDefault(); cmd('next'); }
       else if (k === 'ArrowLeft') { e.preventDefault(); cmd('back'); }
@@ -547,6 +625,10 @@
       else if (k === '-' || k === '_') { cmd('minus30'); }
       else if (k === 'f' || k === 'F' || k === 'а' || k === 'А') { cmd('fullscreen'); }
       else if (k === 't' || k === 'T' || k === 'е' || k === 'Е') { cmd('openTv'); }
+      else if (k === '?') { const d = document.querySelector('.keys-help'); if (d) d.open = !d.open; }
+      else if (state.phase === 'REVIEW' && ['1', '2', '3', '4'].includes(k)) {
+        cmd('mark', { team: k <= '2' ? '1' : '2', correct: (k === '1' || k === '3') ? '1' : '0' });
+      }
     });
   }
   if (channel && TV) { try { channel.postMessage({ type: 'hello' }); } catch (e) { /* ignore */ } }
@@ -575,6 +657,7 @@
     render();
     tick();
     setInterval(tick, 200);
+    window.addEventListener('resize', () => { fitQuestionText(); fitReviewText(); fitRecapText(); });
     requestWakeLock();
   }
 })();

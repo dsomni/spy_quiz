@@ -1,0 +1,64 @@
+{% extends 'admin_base.html' %}
+{% block title %}Просмотр вопросов — админка{% endblock %}
+{% block content %}
+<nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <a href="/admin/events/{{ v.event.id }}">{{ v.event.name }}</a> <span>/</span> <b>Просмотр вопросов</b></nav>
+<div class="admin-page-head">
+  <div><h1>Просмотр вопросов</h1><p class="muted">Здесь видны тексты вопросов, ответы и картинки. Не открывайте на общем экране.</p></div>
+  {% if v.unlocked %}
+  <form method="post" action="/admin/events/{{ v.event.id }}/preview/hide" class="inline-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <button class="btn btn-secondary" type="submit">Скрыть вопросы</button>
+  </form>
+  {% endif %}
+</div>
+{% if not v.unlocked %}
+<section class="panel preview-warning">
+  <h2>Спойлеры скрыты</h2>
+  <p>Вопросы и ответы видны только после подтверждения. Разблокировка действует 10 минут.</p>
+  <button class="btn btn-primary" type="button" data-open-preview>Показать вопросы</button>
+  <dialog id="preview-dialog" class="admin-dialog">
+    <h2>Показать вопросы и ответы?</h2>
+    <p>На этом экране появятся тексты вопросов, эталоны и картинки. Убедитесь, что рядом нет игроков.</p>
+    <form method="post" action="/admin/events/{{ v.event.id }}/preview/unlock" class="dialog-actions">
+      <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+      <button class="btn btn-secondary" type="button" data-close>Отмена</button>
+      <button class="btn btn-primary" type="submit">Показать</button>
+    </form>
+  </dialog>
+</section>
+{% else %}
+<section class="panel">
+  <form method="get" action="/admin/events/{{ v.event.id }}/preview" class="filter-form">
+    <label>Автор
+      <select name="author">
+        <option value="">все</option>
+        {% for a in v.authors %}<option value="{{ a }}" {{ 'selected' if v.selected_author == a }}>{{ a }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Раунд
+      <select name="round">
+        <option value="">все</option>
+        {% for r in v.rounds %}<option value="{{ r }}" {{ 'selected' if v.selected_round == r|string }}>{{ r }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="checkbox"><input type="checkbox" name="authors" value="1" {{ 'checked' if v.show_authors }}> показывать авторов</label>
+    <button class="btn btn-secondary" type="submit">Применить</button>
+  </form>
+  {% if v.questions %}
+  <div class="preview-list">
+    {% for q in v.questions %}
+    <article class="preview-card">
+      <header><span class="badge badge-info">№{{ q.num }}</span><span class="muted">раунд {{ q.round or '—' }}</span>{% if v.show_authors %}<span class="muted">автор: {{ q.author }}</span>{% endif %}{% if q.unused %}<span class="badge badge-warn">лишний вопрос</span>{% endif %}<span class="muted">{{ q.time }} с</span></header>
+      <div class="preview-question">{{ q.html|safe }}</div>
+      {% if q.image %}<img class="preview-img" src="{{ q.image }}" alt="Картинка вопроса">{% endif %}
+      <h3>Эталон</h3><div class="preview-answer">{{ q.answer|safe }}</div>
+      {% if q.accepted %}<div class="muted">Допустимо: {{ q.accepted|safe }}</div>{% endif %}
+      {% if q.comment %}<div class="muted">Комментарий: {{ q.comment|safe }}</div>{% endif %}
+      {% if q.answer_image %}<img class="preview-img" src="{{ q.answer_image }}" alt="Картинка ответа">{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}<div class="empty-state">По этому фильтру вопросов нет.</div>{% endif %}
+</section>
+{% endif %}
+{% endblock %}
