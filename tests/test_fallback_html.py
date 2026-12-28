@@ -765,7 +765,6 @@ def _snapshot_from_game(mock, tmp_path):
     ev, data, rules, base, db = mock
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=base / "events",
         public_url="http://t",

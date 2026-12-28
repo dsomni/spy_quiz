@@ -422,7 +422,6 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
 
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=events.parent / "data",
         events_dir=events,
         public_url="http://t",

@@ -133,7 +133,6 @@ def test_questions_have_opaque_keys_and_images(mock):
 def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",
@@ -201,7 +200,6 @@ def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
 def test_ensure_fallback_creates_only_html(tmp_path):
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",
@@ -292,7 +290,6 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
     """Скачивание всегда пересобирает комплект: состав и капитаны актуальные, есть generated_at."""
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",

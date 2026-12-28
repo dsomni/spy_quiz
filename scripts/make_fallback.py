@@ -23,7 +23,6 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     settings = Settings(
         port=int(os.environ.get("PORT", "8000")),
-        host_key=None,
         data_dir=Path(args.data_dir),
         events_dir=Path(args.events_dir),
         public_url=os.environ.get("PUBLIC_URL", "http://localhost:8000"),

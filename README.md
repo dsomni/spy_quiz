@@ -39,7 +39,7 @@ uv run playwright install chromium firefox                        # один р�
 | `ADMIN_PASSWORD` | —                             | пароль админки (обычный текст)                                   |
 | `SECRET_KEY`     | случайный, `data/secret_key`  | ключ подписи сессий админки                                      |
 | `TRUST_PROXY`    | `0`                           | учитывать `X-Forwarded-For` только за доверенным proxy           |
-| `DATA_DIR`       | `./data`                      | `game.db`, `host_key`, `public/<id>/` — публичные копии картинок |
+| `DATA_DIR`       | `./data`                      | `game.db`, `secret_key`, `public/<id>/` — публичные копии картинок |
 | `EVENTS_DIR`     | `./events`                    | папки мероприятий с `questions.json`, `assets/`, `fallback/`     |
 | `PUBLIC_URL`     | `http://<адрес-в-сети>:$PORT` | адрес для QR-кодов; без него — адрес в локальной сети            |
 | `LOG_LEVEL`      | `INFO`                        | `DEBUG` — лог каждого опроса `/frag` с phase и version           |

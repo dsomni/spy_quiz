@@ -30,17 +30,9 @@ def test_loopback_fallback_warns(tmp_path, monkeypatch, caplog):
     assert any("PUBLIC_URL" in m for m in warnings), warnings
 
 
-def test_generated_host_key_is_persisted(tmp_path):
-    s = Settings.from_env({"DATA_DIR": str(tmp_path)})
-    key = s.resolve_host_key()
-    assert key and s.resolve_host_key() == key and (tmp_path / "host_key").is_file()
-    fixed = Settings(port=1, host_key="k", data_dir=tmp_path, events_dir=tmp_path, public_url="u")
-    assert fixed.resolve_host_key() == "k"
-
-
 def test_dotenv_file_is_loaded_and_real_env_wins(tmp_path, monkeypatch):
     """Переменные берутся из .env; уже заданные в окружении не перезаписываются."""
-    for key in ("PORT", "PUBLIC_URL", "DATA_DIR", "HOST_KEY"):
+    for key in ("PORT", "PUBLIC_URL", "DATA_DIR"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("PORT", "7000")  # окружение важнее файла
     monkeypatch.setenv("EVENTS_DIR", str(tmp_path / "ev"))
@@ -117,7 +109,7 @@ def test_startup_lists_several_candidates(monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(
         config,
         "settings",
-        config.Settings(8000, "K", tmp_path, tmp_path, "http://192.168.1.5:8000"),
+        config.Settings(8000, tmp_path, tmp_path, "http://192.168.1.5:8000"),
     )
     monkeypatch.delenv("PUBLIC_URL", raising=False)
     with TestClient(app):

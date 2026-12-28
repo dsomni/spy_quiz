@@ -39,7 +39,6 @@ def csrf(client):
 def world(tmp_path, monkeypatch):
     settings = Settings(
         port=8000,
-        host_key="TESTKEY",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://testserver",
@@ -289,7 +288,6 @@ def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):
 def test_admin_disabled_returns_503(tmp_path, monkeypatch):
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",

@@ -341,7 +341,6 @@ def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch)
 
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",

@@ -2,7 +2,7 @@
 # scripts/dev.sh [PORT] — локальный запуск: uv sync + uvicorn с автоперезагрузкой
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# .env в корне (PORT, HOST_KEY, DATA_DIR, EVENTS_DIR, PUBLIC_URL, LOG_LEVEL); окружение важнее файла
+# .env в корне (PORT, DATA_DIR, EVENTS_DIR, PUBLIC_URL, LOG_LEVEL); окружение важнее файла
 if [[ -f .env ]]; then set -a; source .env; set +a; fi
 PORT="${1:-${PORT:-8000}}"; export PORT
 # PUBLIC_URL не подставляем: без него приложение само возьмёт адрес в локальной сети (для QR)

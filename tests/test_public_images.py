@@ -78,7 +78,6 @@ def world(tmp_path):
     db.set_team("ev", 2, "Красные")
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=data_dir,
         events_dir=events,
         public_url="http://t",
