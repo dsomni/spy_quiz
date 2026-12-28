@@ -24,7 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import accounts as A
-from . import config, exports, service
+from . import config, exports, service, transfer
 from . import game as G
 from . import intake as I
 from .config import Settings, get_settings
@@ -1805,6 +1805,50 @@ def create_app() -> FastAPI:
                 return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
         flash(request, "Правила сброшены" if reset else "Правила сохранены", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+
+    @app.get("/admin/events/{event_id}/export.zip", dependencies=[Depends(require_admin)])
+    def admin_export_zip(event_id: str, include_optional: int = 0):
+        with G.LOCK:
+            data = transfer.export_event(
+                settings(), db(), event_id, include_optional=bool(include_optional)
+            )
+        return Response(
+            content=data,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{event_id}.zip"',
+                "Cache-Control": "no-store",
+            },
+        )
+
+    @app.post("/admin/import")
+    async def admin_import(
+        request: Request,
+        id: str = Form(""),
+        file: UploadFile = File(...),  # noqa: B008
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        data = await file.read()
+
+        def work():
+            with G.LOCK:
+                return transfer.import_event(settings(), db(), data, id.strip().lower())
+
+        try:
+            report = await run_in_threadpool(work)
+        except transfer.TransferError as e:
+            flash(request, f"Мероприятие не восстановлено: {e}", "bad")
+            return RedirectResponse("/admin", status_code=303)
+        flash(
+            request,
+            "Мероприятие восстановлено: пользователей создано "
+            f"{report['created_users']}, уже существовало {len(report['existing_users'])}, "
+            f"вопросов {report['questions']}, фаза {report['phase']}",
+            "ok",
+        )
+        return RedirectResponse(f"/admin/events/{report['event_id']}", status_code=303)
 
     @app.get("/admin/events/{event_id}/fallback/game.html", dependencies=[Depends(require_admin)])
     def admin_fallback_download(event_id: str):

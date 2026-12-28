@@ -48,7 +48,10 @@
     <form method="post" action="/admin/events/{{ v.event.id }}/regen-slug" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary">Перевыпустить ссылку ведущего</button></form>
     {% if v.phase == 'TOTALS' %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/totals.csv">Скачать итоги (CSV)</a>{% endif %}
     {% if v.snapshot %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/state.json">Скачать состояние (JSON)</a>{% endif %}
+    <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/export.zip">Скачать ZIP</a>
+    <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/export.zip?include_optional=1">ZIP + презентации и резервный HTML</a>
   </div>
+  <p class="muted warn-note">Внимание: ZIP-архив содержит хэши паролей участников. Не передавайте его третьим лицам.</p>
   {% if v.warnings %}<h3>Предупреждения импорта</h3><ul class="warn-list">{% for w in v.warnings %}<li><code>{{ w.id }}</code>: {{ w.problem }}</li>{% endfor %}</ul>{% endif %}
 </section>
 {% elif v.tab == 'members' %}

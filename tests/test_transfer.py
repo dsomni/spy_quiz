@@ -1,0 +1,164 @@
+"""ZIP-выгрузка и восстановление мероприятия (ТЗ 11)."""
+
+import io
+import json
+import re
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import accounts as A
+from app import config, service, transfer
+from app import game as G
+from app.config import Settings
+from app.main import app
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    settings = Settings(
+        port=8000,
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://testserver",
+        admin_username="admin",
+        admin_password="secret",
+        trust_proxy=True,
+    )
+    monkeypatch.setattr(config, "settings", settings)
+    with TestClient(app) as client:
+        page = client.get("/admin/login")
+        token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+        r = client.post(
+            "/admin/login",
+            data={"username": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+        with G.LOCK:
+            service.create_accounts_event(
+                app.state.db, settings.events_dir, "acct", name="Аккаунты", min_round_size=2
+            )
+            db = app.state.db
+            for login in ("alice", "bob"):
+                db.create_user(login, A.hash_password("1234"))
+                db.add_membership("acct", login, 1, 5)
+            buf = io.BytesIO()
+            Image.new("RGB", (8, 8), (0, 128, 255)).save(buf, "PNG")
+            rel = "uploads/acct/alice/" + "a" * 32 + ".png"
+            path = settings.data_dir / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(buf.getvalue())
+            db.upsert_question(
+                "acct",
+                "alice",
+                1,
+                question_md="Вопрос",
+                answer_md="Ответ",
+                question_image=rel,
+                time_sec=60,
+            )
+            db.upsert_question("acct", "bob", 1, question_md="Вопрос Боба", answer_md="Ответ")
+            report = service.build_questions_from_db(settings, db, "acct")
+            assert report["ok"], report
+        yield client, app.state.db, settings
+
+
+def test_export_import_roundtrip(world):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+    assert data[:2] == b"PK"
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        names = set(zf.namelist())
+        assert {
+            "manifest.json",
+            "event.json",
+            "users.json",
+            "memberships.json",
+            "questions_db.json",
+            "game.json",
+            "questions.json",
+            "rules.md",
+        } <= names
+        event = json.loads(zf.read("event.json"))
+        assert "host_slug" not in event
+        assert any(n.startswith("uploads/alice/") for n in names)
+        assert any(n.startswith("assets/") for n in names)
+    old_slug = db.get_event("acct")["host_slug"]
+    report = transfer.import_event(settings, db, data, "restored")
+    assert report["ok"], report
+    ev = db.get_event("restored")
+    assert ev and ev["managed"] == 1 and ev["host_slug"] != old_slug
+    assert ev["access_mode"] == "accounts"
+    assert db.count_questions("restored") == 2
+    assert {m["login"] for m in db.list_memberships("restored")} == {"alice", "bob"}
+    assert (settings.events_dir / "restored" / "questions.json").is_file()
+    assert (settings.events_dir / "restored" / "fallback" / "restored_game.html").is_file()
+    assert any((settings.data_dir / "uploads" / "restored" / "alice").iterdir())
+    old_q = db.list_questions("acct")
+    new_q = db.list_questions("restored")
+    assert [q["question_md"] for q in old_q] == [q["question_md"] for q in new_q]
+
+
+def test_existing_user_not_overwritten(world):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+    before = db.get_user("alice")["password_hash"]
+    db.update_user_password("alice", A.hash_password("newpass"))
+    changed = db.get_user("alice")["password_hash"]
+    report = transfer.import_event(settings, db, data, "restored2")
+    assert "alice" in report["existing_users"]
+    assert db.get_user("alice")["password_hash"] == changed != before
+
+
+def test_duplicate_id_and_bad_paths(world):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+    with pytest.raises(transfer.TransferError, match="занят"):
+        transfer.import_event(settings, db, data, "acct")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("../evil.txt", "x")
+    with pytest.raises(transfer.TransferError, match="недопустимое имя"):
+        transfer.import_event(settings, db, buf.getvalue(), "x1")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("/etc/passwd", "x")
+    with pytest.raises(transfer.TransferError):
+        transfer.import_event(settings, db, buf.getvalue(), "x2")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        info = zipfile.ZipInfo("assets/link")
+        info.external_attr = 0o120777 << 16
+        zf.writestr(info, "x")
+    with pytest.raises(transfer.TransferError, match="симлинк"):
+        transfer.import_event(settings, db, buf.getvalue(), "x3")
+
+
+def test_size_limits(world, monkeypatch):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+    monkeypatch.setattr(transfer, "MAX_UPLOAD_BYTES", 10)
+    with pytest.raises(transfer.TransferError, match="50 МБ"):
+        transfer.import_event(settings, db, data, "x4")
+    monkeypatch.undo()
+    monkeypatch.setattr(transfer, "MAX_UNPACKED_BYTES", 10)
+    with pytest.raises(transfer.TransferError, match="200 МБ"):
+        transfer.import_event(settings, db, data, "x5")
+
+
+def test_rollback_on_error(world, monkeypatch):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("app.fallback.ensure_fallback", broken)
+    with pytest.raises(RuntimeError):
+        transfer.import_event(settings, db, data, "restored3")
+    assert db.get_event("restored3") is None
+    assert not (settings.events_dir / "restored3").exists()
+    assert not (settings.data_dir / "uploads" / "restored3").exists()

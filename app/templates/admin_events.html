@@ -48,6 +48,17 @@
     <button class="btn btn-secondary" type="submit">Импортировать</button>
   </form>
 </section>
+<section class="panel" id="import-zip">
+  <h2>Восстановить из ZIP</h2>
+  <p class="muted">Архив выгрузки мероприятия. Поле id можно оставить пустым — возьмётся из <code>event.json</code>. Существующие логины не перезаписываются.</p>
+  <form method="post" action="/admin/import" enctype="multipart/form-data" class="inline-form" data-upload>
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <input type="file" name="file" accept=".zip" required>
+    <input name="id" placeholder="id мероприятия">
+    <button class="btn btn-primary" type="submit">Восстановить</button>
+    <progress class="upload-progress" value="0" max="100" hidden></progress>
+  </form>
+</section>
 <dialog id="delete-dialog" class="admin-dialog">
   <form method="post" action="/admin/events/__ID__/delete" id="delete-form">
     <h2>Удалить мероприятие?</h2>
