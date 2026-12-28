@@ -40,6 +40,21 @@ STATIC_DIR = Path(__file__).resolve().with_name("static")
 log = logging.getLogger("spy_quiz")  # /frag: phase+version; LOG_LEVEL=DEBUG — каждый опрос
 
 
+async def read_limited(upload: UploadFile, limit: int, message: str) -> bytes:
+    """Читает загрузку чанками не более limit байт; при превышении — 413."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(64 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total >= limit:
+            raise HTTPException(413, message)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 def qr_svg_response(url: str) -> Response:
     """QR как самостоятельный SVG-файл (с xmlns), чтобы он рисовался в <img src=...>."""
     buf = io.BytesIO()
@@ -1914,7 +1929,7 @@ def create_app() -> FastAPI:
     ):
         require_admin(request)
         check_csrf(request, csrf)
-        data = await file.read()
+        data = await read_limited(file, config.MAX_UPLOAD_BYTES + 1, "архив больше 50 МБ")
 
         def work():
             with G.LOCK:
@@ -2328,8 +2343,16 @@ def create_app() -> FastAPI:
     ):
         check_csrf(request, csrf)
         ev, user = require_member(request, event_id)
-        q_data = await question_image.read() if question_image and question_image.filename else None
-        a_data = await answer_image.read() if answer_image and answer_image.filename else None
+        q_data = (
+            await read_limited(question_image, I.MAX_IMAGE_BYTES + 1, "картинка больше 5 МБ")
+            if question_image and question_image.filename
+            else None
+        )
+        a_data = (
+            await read_limited(answer_image, I.MAX_IMAGE_BYTES + 1, "картинка больше 5 МБ")
+            if answer_image and answer_image.filename
+            else None
+        )
         q_name = question_image.filename or "" if question_image else ""
         a_name = answer_image.filename or "" if answer_image else ""
         raw = {
@@ -2397,8 +2420,16 @@ def create_app() -> FastAPI:
         """Превью «как на ТВ» по текущей форме, без записи в БД (ТЗ 8)."""
         check_csrf(request, csrf)
         ev, user = require_member(request, event_id)
-        q_data = await question_image.read() if question_image and question_image.filename else None
-        a_data = await answer_image.read() if answer_image and answer_image.filename else None
+        q_data = (
+            await read_limited(question_image, I.MAX_IMAGE_BYTES + 1, "картинка больше 5 МБ")
+            if question_image and question_image.filename
+            else None
+        )
+        a_data = (
+            await read_limited(answer_image, I.MAX_IMAGE_BYTES + 1, "картинка больше 5 МБ")
+            if answer_image and answer_image.filename
+            else None
+        )
         q_name = question_image.filename or "" if question_image else ""
         a_name = answer_image.filename or "" if answer_image else ""
         existing = None
@@ -2539,8 +2570,16 @@ def create_app() -> FastAPI:
     ):
         check_csrf(request, csrf)
         ev, user = require_member(request, event_id)
-        q_data = await question_image.read() if question_image and question_image.filename else None
-        a_data = await answer_image.read() if answer_image and answer_image.filename else None
+        q_data = (
+            await read_limited(question_image, I.MAX_IMAGE_BYTES + 1, "картинка больше 5 МБ")
+            if question_image and question_image.filename
+            else None
+        )
+        a_data = (
+            await read_limited(answer_image, I.MAX_IMAGE_BYTES + 1, "картинка больше 5 МБ")
+            if answer_image and answer_image.filename
+            else None
+        )
         q_name = question_image.filename or "" if question_image else ""
         a_name = answer_image.filename or "" if answer_image else ""
         raw = {

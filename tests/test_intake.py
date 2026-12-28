@@ -391,3 +391,27 @@ def test_delete_event_removes_uploads(world):
     assert not (settings.data_dir / "uploads" / "acct").exists()
     service.create_accounts_event(db, settings.events_dir, "acct", name="Аккаунты")
     assert I.quota_used(settings, "acct", "alice") == 0
+
+
+def test_read_limited_stops_at_limit():
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.main import read_limited
+
+    class Fake:
+        def __init__(self, data):
+            self.data = data
+            self.pos = 0
+
+        async def read(self, size=-1):
+            chunk = self.data[self.pos : self.pos + size]
+            self.pos += len(chunk)
+            return chunk
+
+    fake = Fake(b"x" * (I.MAX_IMAGE_BYTES + 2))
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(read_limited(fake, I.MAX_IMAGE_BYTES + 1, "big"))
+    assert exc.value.status_code == 413
+    assert fake.pos <= I.MAX_IMAGE_BYTES + 1 + 64 * 1024
