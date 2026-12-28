@@ -18,7 +18,7 @@
   <article class="event-card">
     <div class="event-card-head">
       <div><h2><a href="/admin/events/{{ e.id }}">{{ e.name }}</a></h2><code class="muted">{{ e.id }}</code></div>
-      <span class="badge badge-{{ 'ok' if e.phase == 'SETUP' else 'info' }}">{{ 'Черновик' if e.phase == 'SETUP' else e.phase }}</span>
+      <span class="badge badge-{{ 'ok' if e.status == 'Готово' else 'info' }}">{{ e.status }}</span>
     </div>
     <dl class="event-meta">
       <div><dt>Авторы</dt><dd>{{ e.authors }}</dd></div>

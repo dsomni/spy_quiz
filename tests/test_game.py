@@ -327,8 +327,18 @@ def test_delete_event_cleans_public_copies(world):
     assert db.get_event("mock") is None
 
 
-def test_delete_non_mock_event_keeps_sources_and_removes_fallback(world):
-    """У обычного мероприятия удаляется только сгенерированный fallback, исходники остаются."""
+def test_delete_managed_event_removes_whole_folder(world):
+    db, events, ev = world
+    db.conn.execute("UPDATE events SET is_mock=0 WHERE id='mock'")
+    db.conn.commit()
+    (events / "mock" / ".managed").write_text("created from admin\n", encoding="utf-8")
+    delete_event(db, events, "mock")
+    assert not (events / "mock").exists()
+    assert db.get_event("mock") is None
+
+
+def test_delete_non_mock_event_cleans_import_results_but_keeps_folder(world):
+    """У вручную созданной папки чистим fallback/source/questions/assets, но не удаляем её."""
     db, events, ev = world
     db.conn.execute("UPDATE events SET is_mock=0 WHERE id='mock'")
     db.conn.commit()
@@ -341,9 +351,13 @@ def test_delete_non_mock_event_keeps_sources_and_removes_fallback(world):
         events / "mock" / "rules.md",
         events / "mock" / "assets",
     )
+    source = events / "mock" / "source"
+    source.mkdir()
+    (source / "u1.pptx").write_bytes(b"pptx")
     assert questions.is_file() and rules.is_file() and assets.is_dir()
     delete_event(db, events, "mock")
-    assert questions.is_file() and rules.is_file() and assets.is_dir()
+    assert rules.is_file() and (events / "mock").is_dir()  # папка и правила остаются
+    assert not questions.exists() and not assets.exists() and not source.exists()
     assert not fallback.exists()
     assert db.get_event("mock") is None
     with pytest.raises(RuleError):

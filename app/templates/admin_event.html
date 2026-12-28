@@ -3,7 +3,7 @@
 {% block content %}
 <nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <b>{{ v.event.name }}</b></nav>
 <div class="admin-page-head">
-  <div><h1>{{ v.event.name }}</h1><p class="muted"><code>{{ v.event.id }}</code> · <span class="badge badge-info">{{ v.phase }}</span></p></div>
+  <div><h1>{{ v.event.name }}</h1><p class="muted"><code>{{ v.event.id }}</code> · <span class="badge badge-{{ 'ok' if v.status == 'Готово' else 'info' }}">{{ v.status }}</span></p></div>
   <div class="admin-actions">
     <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">Пульт</a>
     <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/tv">ТВ</a>

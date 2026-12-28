@@ -397,6 +397,9 @@ def create_app() -> FastAPI:
                         "fallback": fb.is_file(),
                         "is_mock": bool(ev["is_mock"]),
                         "managed": (settings().events_dir / ev["id"] / ".managed").is_file(),
+                        "status": ("Готово" if questions else "Черновик")
+                        if (row.get("phase") or "SETUP") == "SETUP"
+                        else (row.get("phase") or "SETUP"),
                     }
                 )
         return page("admin_events.html", admin_view(request, events=events, title="Мероприятия"))
@@ -450,6 +453,7 @@ def create_app() -> FastAPI:
                 request,
                 event=ev,
                 phase=phase,
+                status=("Готово" if questions else "Черновик") if phase == "SETUP" else phase,
                 tab=tab,
                 data=data,
                 authors=authors,
@@ -545,6 +549,60 @@ def create_app() -> FastAPI:
             ensure_fallback(settings(), event(event_id), db(), force=True)
         flash(request, "Резервный комплект пересоздан", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
+
+    @app.post("/admin/events/{event_id}/regen-slug")
+    def admin_regen_slug(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
+        require_admin(request)
+        check_csrf(request, csrf)
+        with G.LOCK:
+            service.regen_host_slug(db(), event_id)
+        flash(request, "Ссылка ведущего перевыпущена", "ok")
+        return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
+
+    @app.get("/admin/events/{event_id}/totals.csv", dependencies=[Depends(require_admin)])
+    def admin_totals_csv(event_id: str):
+        import csv
+        import io
+
+        from .render import _totals_view
+
+        with G.LOCK:
+            event(event_id)
+            g = load_ticked(event_id)
+            if g.phase != "TOTALS":
+                raise HTTPException(409, "итоги ещё не подведены")
+            rows = _totals_view(g)["rows"]
+        buf = io.StringIO()
+        writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
+        writer.writerow(["Игрок", "Команда", "Командные", "Личные", "Обвинения", "Сумма"])
+        for r in rows:
+            writer.writerow(
+                [
+                    r["login"],
+                    r["team_name"],
+                    r["team_points"],
+                    r["personal"],
+                    r["accusation"],
+                    r["total"],
+                ]
+            )
+        return Response(
+            content=b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{event_id}_totals.csv"'},
+        )
+
+    @app.get("/admin/events/{event_id}/state.json", dependencies=[Depends(require_admin)])
+    def admin_state_json(event_id: str):
+        from .snapshot import snapshot_path
+
+        with G.LOCK:
+            event(event_id)
+            load_ticked(event_id)
+        path = snapshot_path(settings(), event_id)
+        if not path.is_file():
+            raise HTTPException(404, "снимок состояния ещё не создан")
+        return FileResponse(path, filename=f"{event_id}_state.json", media_type="application/json")
 
     def fallback_file(event_id: str) -> FileResponse:
         from .fallback import ensure_fallback

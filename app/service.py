@@ -303,11 +303,17 @@ def delete_event(
     _CACHE.clear()
     if data_dir is not None:
         shutil.rmtree(Path(data_dir) / "public" / event_id, ignore_errors=True)
-    if ev["is_mock"]:
+    managed = ev["is_mock"] or (root / ".managed").is_file()
+    if managed:
+        # демо и мероприятия, созданные из админки, удаляются целиком
         shutil.rmtree(root, ignore_errors=True)
     else:
-        # исходники (questions.json, assets, rules.md) не трогаем — только сгенерированный комплект
+        # папка создана вручную: исходники (rules.md и пр.) не трогаем, чистим только
+        # сгенерированное и результаты импорта
         shutil.rmtree(root / "fallback", ignore_errors=True)
+        shutil.rmtree(root / "source", ignore_errors=True)
+        shutil.rmtree(root / "assets", ignore_errors=True)
+        (root / "questions.json").unlink(missing_ok=True)
 
 
 def rules_text(events_dir: Path, event_id: str) -> str:
