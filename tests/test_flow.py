@@ -78,6 +78,17 @@ def play_round(client, slug, rnd):
     assert phase_of(client) == "MOLE"
 
 
+def test_non_ascii_wrong_key_and_slug_return_403(world):
+    """compare_digest на str падает на кириллице; после кодирования — обычные 403, не 500."""
+    client, slug, db = world
+    assert client.get("/admin/НЕВЕРНО").status_code == 403
+    assert client.get(f"/e/mock/h/{slug}НЕВЕРНО").status_code == 403
+    assert (
+        client.post("/admin/НЕВЕРНО/create", data={"id": "x"}, follow_redirects=False).status_code
+        == 403
+    )
+
+
 def test_full_mock_game_over_http(world):
     client, slug, db = world
     assert client.get("/admin/TESTKEY").status_code == 200

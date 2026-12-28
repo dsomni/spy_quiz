@@ -3,6 +3,7 @@
 import io
 import logging
 import os
+import secrets
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -86,6 +87,11 @@ def create_app() -> FastAPI:
     def db() -> Database:
         return app.state.db
 
+    def check_key(key: str) -> None:
+        """Сравнение ключа ведущего за постоянное время (и без падения на не-ASCII)."""
+        if not secrets.compare_digest(key.encode(), (settings().host_key or "").encode()):
+            raise HTTPException(403, "неверный ключ ведущего")
+
     def event(event_id: str) -> dict:
         # одно соединение SQLite на все потоки (команды — в threadpool, остальное — в event loop):
         # любой доступ к БД только под общим LOCK, иначе sqlite3.InterfaceError
@@ -97,7 +103,7 @@ def create_app() -> FastAPI:
 
     def host_event(event_id: str, slug: str) -> dict:
         ev = event(event_id)
-        if slug != ev["host_slug"]:
+        if not secrets.compare_digest(slug.encode(), str(ev["host_slug"]).encode()):
             raise HTTPException(403, "ссылка ведущего недействительна")
         return ev
 
@@ -184,8 +190,7 @@ def create_app() -> FastAPI:
     # ---------- админка ----------
     @app.get("/admin/{key}", response_class=HTMLResponse)
     def admin(key: str):
-        if key != settings().host_key:
-            raise HTTPException(403, "неверный ключ ведущего")
+        check_key(key)
         rows = []
         with G.LOCK:
             for ev in db().list_events():
@@ -207,8 +212,7 @@ def create_app() -> FastAPI:
 
     @app.post("/admin/{key}/create")
     def admin_create(key: str, id: str = Form(...), name: str = Form("")):
-        if key != settings().host_key:
-            raise HTTPException(403)
+        check_key(key)
         with G.LOCK:
             try:
                 service.create_event(
@@ -226,8 +230,7 @@ def create_app() -> FastAPI:
 
     @app.post("/admin/{key}/mock")
     def admin_mock(key: str, id: str = Form("mock")):
-        if key != settings().host_key:
-            raise HTTPException(403)
+        check_key(key)
         with G.LOCK:
             try:
                 ev = service.create_mock_event(
@@ -243,8 +246,7 @@ def create_app() -> FastAPI:
 
     @app.post("/admin/{key}/{event_id}/reset")
     def admin_reset(key: str, event_id: str):
-        if key != settings().host_key:
-            raise HTTPException(403)
+        check_key(key)
         with G.LOCK:
             event(event_id)
             service.reset_game(db(), event_id)
@@ -252,16 +254,14 @@ def create_app() -> FastAPI:
 
     @app.post("/admin/{key}/{event_id}/delete")
     def admin_delete(key: str, event_id: str):
-        if key != settings().host_key:
-            raise HTTPException(403)
+        check_key(key)
         with G.LOCK:
             service.delete_event(db(), settings().events_dir, event_id, settings().data_dir)
         return RedirectResponse(f"/admin/{key}", status_code=303)
 
     @app.post("/admin/{key}/{event_id}/fallback")
     def admin_fallback(key: str, event_id: str):
-        if key != settings().host_key:
-            raise HTTPException(403)
+        check_key(key)
         with G.LOCK:
             from .fallback import ensure_fallback
 
@@ -278,8 +278,7 @@ def create_app() -> FastAPI:
 
     @app.get("/admin/{key}/{event_id}/fallback/game.html")
     def admin_fallback_download(key: str, event_id: str):
-        if key != settings().host_key:
-            raise HTTPException(403)
+        check_key(key)
         return fallback_file(event_id)
 
     # ---------- экраны ----------
