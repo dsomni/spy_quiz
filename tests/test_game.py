@@ -490,6 +490,8 @@ def test_managed_migration_from_old_db(tmp_path):
     (events / "old").mkdir(parents=True)
     (events / "old" / ".managed").write_text("x", encoding="utf-8")
     migrate_managed(SimpleNamespace(events_dir=events, data_dir=tmp_path), db)
-    assert db.get_event("old")["managed"] == 1
-    assert db.get_event("demo")["managed"] == 1
+    old = db.get_event("old")
+    demo = db.get_event("demo")
+    assert old is not None and old["managed"] == 1
+    assert demo is not None and demo["managed"] == 1
     assert not (events / "old" / ".managed").exists()
