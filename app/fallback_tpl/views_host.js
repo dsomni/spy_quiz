@@ -18,7 +18,7 @@
   function controls(state, view, problems) {
     const phase = state.phase;
     const nextLabel = {
-      TITLE: 'Дальше: правила', RULES: 'Дальше: команды', TEAMS: 'Начать игру', ROUND: 'Начать раунд',
+      TITLE: 'Дальше: правила', RULES: (state.rulesPage || 0) < window.ViewsTv.rulesPages(PUB.rules_html).length - 1 ? 'Дальше: правила' : 'Дальше: команды', TEAMS: 'Начать игру', ROUND: 'Начать раунд',
       Q_DISCUSS: 'Пропустить вопрос', Q_ANSWER: 'Дальше', MOLE: 'К проверке', REVIEW: 'Дальше',
       SCORES: state.round < view.roundsTotal ? 'Следующий раунд' : 'К листкам', SLIPS: 'К разбору', RECAP: 'Дальше',
     }[phase];

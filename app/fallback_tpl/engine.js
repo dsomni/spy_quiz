@@ -50,6 +50,7 @@
       recap: { step: 0 },
       autoStepAt: null,
       fired: null,
+      rulesPage: 0,
       log: [],
     };
   }
@@ -116,6 +117,7 @@
   function setPhase(phase) {
     state.phase = phase;
     state.fired = null;
+    if (phase !== 'RULES') state.rulesPage = 0;
   }
   function advanceQuestion() {
     const qs = roundQuestions();
@@ -184,8 +186,13 @@
     start() { setPhase('TITLE'); },
     next(data) {
       switch (state.phase) {
-        case 'TITLE': setPhase('RULES'); break;
-        case 'RULES': setPhase('TEAMS'); break;
+        case 'TITLE': state.rulesPage = 0; setPhase('RULES'); break;
+        case 'RULES': {
+          const pages = ViewsTv.rulesPages(PUB.rules_html);
+          if (state.rulesPage < pages.length - 1) state.rulesPage += 1;
+          else setPhase('TEAMS');
+          break;
+        }
         case 'TEAMS': startGame(!!(data && data.force)); break;
         case 'ROUND': state.pos = 0; setPhase('Q_DISCUSS'); startTimer(roundQuestions()[0].time_sec); break;
         case 'Q_DISCUSS':
@@ -203,8 +210,8 @@
     },
     back() {
       switch (state.phase) {
-        case 'RULES': setPhase('TITLE'); break;
-        case 'TEAMS': setPhase('RULES'); break;
+        case 'RULES': if (state.rulesPage > 0) state.rulesPage -= 1; else setPhase('TITLE'); break;
+        case 'TEAMS': state.rulesPage = 0; setPhase('RULES'); break;
         case 'ROUND': if (state.round > 1) { state.round -= 1; state.pos = roundQuestions().length - 1; setPhase('REVIEW'); } break;
         case 'REVIEW': if (state.pos > 0) state.pos -= 1; else setPhase('MOLE'); break;
         case 'SCORES': state.pos = 0; setPhase('REVIEW'); break;
@@ -288,6 +295,7 @@
       teams: { 1: s.teams[1], 2: s.teams[2] },
       players: s.players.map((p) => ({ login: p.login, team: p.team, captain: !!p.captain })),
       rulesHtml: PUB.rules_html,
+      rulesPage: s.rulesPage || 0,
       timer: null,
       question: null,
       review: null,

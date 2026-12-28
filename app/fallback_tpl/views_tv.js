@@ -3,6 +3,38 @@
   'use strict';
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const RECAP_SHOWN = 1; // ТВ показывает текущий шаг разбора (последний) — без скролла
+  const MAX_RULES_BLOCKS = 10; // абзацев/списков на страницу правил; обычные правила — одна страница
+
+  // Длинные правила разбиваем по заголовкам на страницы-слайды: на ТВ нет скролла, листает ведущий.
+  function rulesPages(html) {
+    const src = String(html || '');
+    if (!src.trim()) return [''];
+    const tokens = src.split(/(?=<h[23][\s>]|<p[\s>]|<ul[\s>]|<ol[\s>])/i).filter((t) => t.trim());
+    if (tokens.length <= MAX_RULES_BLOCKS + 1) return [src];
+    const pages = [];
+    let page = [];
+    let heading = '';
+    const flush = () => {
+      if (!page.length) return;
+      pages.push(page.join(''));
+      page = [];
+    };
+    for (const token of tokens) {
+      if (/^<h[23][\s>]/i.test(token)) {
+        flush();
+        heading = token;
+        page = [token];
+      } else {
+        if (page.length >= MAX_RULES_BLOCKS) {
+          flush();
+          page = heading ? [heading] : []; // продолжение раздела — с тем же заголовком
+        }
+        page.push(token);
+      }
+    }
+    flush();
+    return pages.length ? pages : [src];
+  }
 
   function timer(v) {
     if (!v.timer) return '';
@@ -36,8 +68,13 @@
         return '<section class="stage center lobby"><h1 class="event">' + esc(v.eventName) + '</h1><p class="muted">ЧГК с кротами · ожидаем начала</p>' + teamsBlock(v) + '</section>';
       case 'TITLE':
         return '<section class="stage center title"><h1 class="event">' + esc(v.eventName) + '</h1><p class="muted big">ЧГК с кротами</p>' + teamsBlock(v) + '</section>';
-      case 'RULES':
-        return '<section class="stage rules"><h1 class="huge">Правила</h1><div class="rules-body">' + v.rulesHtml + '</div></section>';
+      case 'RULES': {
+        const pages = rulesPages(v.rulesHtml);
+        const page = Math.min(Math.max(0, v.rulesPage || 0), pages.length - 1);
+        return '<section class="stage rules"><h1 class="huge">Правила</h1>' +
+          (pages.length > 1 ? '<p class="muted rules-page">Страница ' + (page + 1) + ' из ' + pages.length + '</p>' : '') +
+          '<div class="rules-body">' + pages[page] + '</div></section>';
+      }
       case 'TEAMS':
         return '<section class="stage center"><h1 class="huge">Команды</h1>' + teamsBlock(v) + '</section>';
       case 'ROUND':
@@ -118,5 +155,5 @@
         return '<section class="stage center"><h1 class="huge">' + esc(v.eventName) + '</h1></section>';
     }
   }
-  window.ViewsTv = { render };
+  window.ViewsTv = { render, rulesPages };
 })();

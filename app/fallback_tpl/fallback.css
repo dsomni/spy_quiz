@@ -49,7 +49,9 @@ table.scores .total td, table.scores .total th { font-weight:800; border-top:3px
 .recap-item { border-top:2px solid var(--line); padding:1cqh 0; }
 .recap-item .answer { font-size:2.6cqw; }
 .result { display:flex; gap:1.5em; color:var(--muted); flex-wrap:wrap; font-size:1.8cqw; } .reveal { font-size:2.6cqw; margin:.4em 0; } .accusations { font-size:2.1cqw; }
-.rules-body { max-width:1400px; margin:0 auto; font-size:2.4cqw; line-height:1.35; } .rules-body h2 { margin-top:.8em; }
+.rules-body { width:100%; margin:0 auto; font-size:clamp(24px,1.9cqw,76px); line-height:1.28; }
+.rules-body h2 { margin-top:.5em; break-after:avoid; }
+.rules-body p { margin:0 0 .5em; }
 .huge { font-weight:800; margin:.2em 0; font-size:7cqw; }
 .event { font-weight:800; font-size:4.5cqw; }
 .qnum { font-size:2cqw; } .tag { font-size:1.3cqw; }
@@ -60,7 +62,8 @@ body.mode-tv #host { display:none; }
 body.mode-tv #tv { height:100vh; height:100dvh; overflow:hidden; }
 body.mode-tv .stage { height:100%; }
 body.mode-tv .stage.center, body.mode-tv .stage.mole, body.mode-tv .stage.scores, body.mode-tv .stage.totals, body.mode-tv .stage.lobby { justify-content:center; align-items:center; }
-body.mode-tv .stage.rules { overflow-y:auto; justify-content:flex-start; }
+body.mode-tv .stage.rules { overflow:hidden; justify-content:flex-start; }
+body.mode-tv .stage.rules .rules-body { flex:1 1 auto; min-height:0; overflow:hidden; column-count:2; column-gap:3cqw; }
 body.mode-tv .qtext { font-size:max(40px,4.3cqw); font-weight:500; line-height:1.25; }
 body.mode-tv .qbody:has(.qimg) .qtext { font-size:max(32px,3.6cqw); line-height:1.2; }
 body.mode-tv .timer-num { font-size:max(96px,9cqw); }
