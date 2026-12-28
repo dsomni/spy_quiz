@@ -329,9 +329,8 @@ def test_delete_event_cleans_public_copies(world):
 
 def test_delete_managed_event_removes_whole_folder(world):
     db, events, ev = world
-    db.conn.execute("UPDATE events SET is_mock=0 WHERE id='mock'")
+    db.conn.execute("UPDATE events SET is_mock=0, managed=1 WHERE id='mock'")
     db.conn.commit()
-    (events / "mock" / ".managed").write_text("created from admin\n", encoding="utf-8")
     delete_event(db, events, "mock")
     assert not (events / "mock").exists()
     assert db.get_event("mock") is None
@@ -340,7 +339,7 @@ def test_delete_managed_event_removes_whole_folder(world):
 def test_delete_non_mock_event_keeps_manual_files(world):
     """У вручную созданной папки удаляется только fallback; исходники остаются."""
     db, events, ev = world
-    db.conn.execute("UPDATE events SET is_mock=0 WHERE id='mock'")
+    db.conn.execute("UPDATE events SET is_mock=0, managed=0 WHERE id='mock'")
     db.conn.commit()
     fallback = events / "mock" / "fallback"
     fallback.mkdir(parents=True)
@@ -462,3 +461,35 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
     assert path and json.loads(path.read_text(encoding="utf-8")) == data
     assert [p.name for p in path.parent.iterdir() if p.suffix == ".tmp"] == []
     assert os.access(path, os.R_OK)
+
+
+def test_managed_migration_from_old_db(tmp_path):
+    """Старая БД без managed и с файлом .managed мигрирует в managed=1; файл удаляется."""
+    import sqlite3
+    from types import SimpleNamespace
+
+    from app.service import migrate_managed
+
+    db_path = tmp_path / "old.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE events(id TEXT PRIMARY KEY, name TEXT NOT NULL, host_slug TEXT NOT NULL,
+          seed INTEGER NOT NULL, min_per_author INTEGER NOT NULL DEFAULT 5,
+          is_mock INTEGER NOT NULL DEFAULT 0);
+        INSERT INTO events(id,name,host_slug,seed,min_per_author,is_mock)
+          VALUES('old','Old','slug',1,5,0);
+        INSERT INTO events(id,name,host_slug,seed,min_per_author,is_mock)
+          VALUES('demo','Demo','slug2',1,5,1);
+        """
+    )
+    conn.commit()
+    conn.close()
+    db = Database(db_path)
+    events = tmp_path / "events"
+    (events / "old").mkdir(parents=True)
+    (events / "old" / ".managed").write_text("x", encoding="utf-8")
+    migrate_managed(SimpleNamespace(events_dir=events, data_dir=tmp_path), db)
+    assert db.get_event("old")["managed"] == 1
+    assert db.get_event("demo")["managed"] == 1
+    assert not (events / "old" / ".managed").exists()

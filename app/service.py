@@ -310,7 +310,7 @@ def delete_event(
     _CACHE.clear()
     if data_dir is not None:
         shutil.rmtree(Path(data_dir) / "public" / event_id, ignore_errors=True)
-    managed = ev["is_mock"] or (root / ".managed").is_file()
+    managed = bool(ev["managed"])
     if managed:
         # демо и мероприятия, созданные из админки, удаляются целиком
         shutil.rmtree(root, ignore_errors=True)
@@ -469,6 +469,7 @@ def create_mock_event(
             seed=mock.MOCK_SEED,
             min_round_size=mock.MOCK_MIN_ROUND_SIZE,
             is_mock=True,
+            managed=True,
         )
     else:
         db.clear_game(event_id)
@@ -478,6 +479,7 @@ def create_mock_event(
             seed=mock.MOCK_SEED,
             is_mock=True,
             min_round_size=mock.MOCK_MIN_ROUND_SIZE,
+            managed=True,
         )
         db.conn.execute("DELETE FROM teams WHERE event_id=?", (event_id,))
         db.conn.commit()
@@ -505,11 +507,20 @@ def setup_demo_event(
 ) -> dict:
     """Демо-мероприятие: мок + managed-метка + резервный комплект + ссылка ведущего."""
     ev = create_mock_event(db, settings.events_dir, event_id, players, authors, per_author)
-    root = event_dir(settings.events_dir, event_id)
-    (root / ".managed").write_text("demo\n", encoding="utf-8")
+    db.update_event(event_id, managed=1)
     from .fallback import ensure_fallback
 
     ensure_fallback(settings, ev, db)
     if announce:
         announce_host_link(settings.public_url, event_id, ev["host_slug"])
     return ev
+
+
+def migrate_managed(settings, db: Database) -> None:
+    """Миграция старых баз: .managed/is_mock -> events.managed; файл больше не нужен."""
+    for ev in db.list_events():
+        root = event_dir(settings.events_dir, ev["id"])
+        marker = root / ".managed"
+        if ev["is_mock"] or marker.is_file():
+            db.update_event(ev["id"], managed=1)
+            marker.unlink(missing_ok=True)

@@ -332,7 +332,7 @@ def test_rebuild_event_from_sources_is_atomic_and_clears_assets(tmp_path, decks)
 
 
 def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch):
-    """Мастер: загрузка pptx, пересборка, создание мероприятия с .managed."""
+    """Мастер: загрузка pptx, пересборка, создание мероприятия с managed=1."""
     from fastapi.testclient import TestClient
 
     from app import config
@@ -390,7 +390,7 @@ def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch)
         assert client.get("/admin/new", follow_redirects=False).status_code == 200
         db = app.state.db
         assert db.get_event("new") is not None
-        assert (settings.events_dir / "new" / ".managed").is_file()
+        assert db.get_event("new")["managed"] == 1
         assert (settings.events_dir / "new" / "questions.json").is_file()
         assert (settings.events_dir / "new" / "source" / "alice.pptx").is_file()
 

@@ -60,6 +60,7 @@ def create_app() -> FastAPI:
             )
         app.state.settings = settings
         app.state.db = Database(settings.data_dir / "game.db")
+        service.migrate_managed(settings, app.state.db)
         # публичные копии картинок (токены вместо имён с логинами авторов)
         public_dir = settings.data_dir / "public"
         public_dir.mkdir(parents=True, exist_ok=True)
@@ -457,7 +458,7 @@ def create_app() -> FastAPI:
                         "round_sizes": round_sizes,
                         "fallback": fb.is_file(),
                         "is_mock": bool(ev["is_mock"]),
-                        "managed": (settings().events_dir / ev["id"] / ".managed").is_file(),
+                        "managed": bool(ev["managed"]),
                         "status": ("Готово" if questions else "Черновик")
                         if (row.get("phase") or "SETUP") == "SETUP"
                         else (row.get("phase") or "SETUP"),
@@ -822,7 +823,7 @@ def create_app() -> FastAPI:
                         min_round_size=min_round_size,
                     )
                     created = True
-                    (root / ".managed").write_text("created from admin\n", encoding="utf-8")
+                    db().update_event(event_id, managed=1)
                     ensure_fallback(settings(), ev, db())
                     ok = True
                     return [], report
