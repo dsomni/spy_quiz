@@ -9,6 +9,33 @@
     const d = document.getElementById('preview-dialog');
     if (d) d.showModal();
   });
+  document.addEventListener('submit', (e) => {
+    const form = e.target.closest('form[data-upload]');
+    if (!form) return;
+    e.preventDefault();
+    const progress = form.querySelector('.upload-progress');
+    const xhr = new XMLHttpRequest();
+    xhr.open(form.method || 'post', form.action);
+    xhr.upload.onprogress = (ev) => {
+      if (progress && ev.lengthComputable) {
+        progress.hidden = false;
+        progress.value = Math.round((ev.loaded / ev.total) * 100);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 400) {
+        window.location.href = xhr.responseURL || window.location.href;
+      } else {
+        progress.hidden = true;
+        window.location.reload();
+      }
+    };
+    xhr.onerror = () => {
+      progress.hidden = true;
+      window.location.reload();
+    };
+    xhr.send(new FormData(form));
+  });
   const form = document.getElementById('delete-form');
     const label = document.getElementById('delete-id-label');
     const input = document.getElementById('delete-confirm');
@@ -30,6 +57,33 @@
   if (previewBtn) previewBtn.addEventListener('click', () => {
     const d = document.getElementById('preview-dialog');
     if (d) d.showModal();
+  });
+  document.addEventListener('submit', (e) => {
+    const form = e.target.closest('form[data-upload]');
+    if (!form) return;
+    e.preventDefault();
+    const progress = form.querySelector('.upload-progress');
+    const xhr = new XMLHttpRequest();
+    xhr.open(form.method || 'post', form.action);
+    xhr.upload.onprogress = (ev) => {
+      if (progress && ev.lengthComputable) {
+        progress.hidden = false;
+        progress.value = Math.round((ev.loaded / ev.total) * 100);
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 400) {
+        window.location.href = xhr.responseURL || window.location.href;
+      } else {
+        progress.hidden = true;
+        window.location.reload();
+      }
+    };
+    xhr.onerror = () => {
+      progress.hidden = true;
+      window.location.reload();
+    };
+    xhr.send(new FormData(form));
   });
   const form = document.getElementById('delete-form');
   if (form) form.addEventListener('submit', (e) => {

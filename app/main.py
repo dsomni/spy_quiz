@@ -11,6 +11,7 @@ import threading
 import time
 import zipfile
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -502,6 +503,9 @@ def create_app() -> FastAPI:
                             "count": count,
                             "size": path.stat().st_size,
                             "mtime": path.stat().st_mtime,
+                            "date": datetime.fromtimestamp(path.stat().st_mtime).strftime(
+                                "%d.%m.%Y %H:%M"
+                            ),
                             "warn": sum(
                                 1 for w in warnings if str(w.get("id", "")).startswith(login + "-")
                             ),

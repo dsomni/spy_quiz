@@ -40,13 +40,14 @@
   <div class="source-list">
     {% for s in v.sources %}
     <div class="source-row">
-      <div><b>{{ s.login }}</b> <span class="muted">{{ s.count }} вопросов · {{ (s.size / 1024)|round }} КБ</span>
+      <div><b>{{ s.login }}</b> <span class="muted">{{ s.count }} вопросов · {{ (s.size / 1024)|round }} КБ · {{ s.date }}</span>
         {% if s.warn %}<span class="badge badge-warn">{{ s.warn }} предупреждений</span>{% endif %}</div>
       <div class="admin-actions">
-        <form method="post" action="/admin/events/{{ v.event.id }}/sources/{{ s.login }}/replace" enctype="multipart/form-data" class="inline-form">
+        <form method="post" action="/admin/events/{{ v.event.id }}/sources/{{ s.login }}/replace" enctype="multipart/form-data" class="inline-form" data-upload>
           <input type="hidden" name="_csrf" value="{{ v.csrf }}">
           <input type="file" name="files" accept=".pptx" required>
           <button class="btn btn-secondary btn-sm" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Заменить</button>
+          <progress class="upload-progress" value="0" max="100" hidden></progress>
         </form>
         <form method="post" action="/admin/events/{{ v.event.id }}/sources/{{ s.login }}/delete" class="inline-form">
           <input type="hidden" name="_csrf" value="{{ v.csrf }}">
@@ -57,10 +58,11 @@
     {% endfor %}
   </div>
   {% else %}<div class="empty-state">Презентаций пока нет.</div>{% endif %}
-  <form method="post" action="/admin/events/{{ v.event.id }}/sources" enctype="multipart/form-data" class="upload-form">
+  <form method="post" action="/admin/events/{{ v.event.id }}/sources" enctype="multipart/form-data" class="upload-form" data-upload>
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <input type="file" name="files" accept=".pptx" multiple required>
     <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Загрузить презентации</button>
+    <progress class="upload-progress" value="0" max="100" hidden></progress>
     {% if v.phase != 'SETUP' %}<span class="muted">Сначала сбросьте игру.</span>{% endif %}
   </form>
   <p><a class="btn btn-secondary btn-sm" href="/admin/template.pptx">Скачать шаблон</a></p>

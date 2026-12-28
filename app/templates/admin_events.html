@@ -36,7 +36,7 @@
 {% else %}
 <div class="empty-state"><b>Пока нет мероприятий.</b><p>Создайте демо или импортируйте папку с презентациями.</p></div>
 {% endif %}
-<section class="panel">
+<section class="panel" id="import">
   <h2>Импортировать существующую папку</h2>
   <p class="muted">Папка <code>events/&lt;id&gt;/</code> с <code>questions.json</code> и <code>assets/</code> уже должна существовать.</p>
   <form method="post" action="/admin/create" class="inline-form">
