@@ -255,7 +255,7 @@ def create_app() -> FastAPI:
         if key != settings().host_key:
             raise HTTPException(403)
         with G.LOCK:
-            service.delete_event(db(), settings().events_dir, event_id)
+            service.delete_event(db(), settings().events_dir, event_id, settings().data_dir)
         return RedirectResponse(f"/admin/{key}", status_code=303)
 
     @app.post("/admin/{key}/{event_id}/fallback")

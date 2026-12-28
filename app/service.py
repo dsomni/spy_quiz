@@ -292,14 +292,22 @@ def reset_game(db: Database, event_id: str) -> None:
     db.save_game(event_id, phase="SETUP", step=0, host_qr_visible=1, version=old + 1)
 
 
-def delete_event(db: Database, events_dir: Path, event_id: str) -> None:
+def delete_event(
+    db: Database, events_dir: Path, event_id: str, data_dir: Path | None = None
+) -> None:
+    root = event_dir(events_dir, event_id)  # проверяет id и не даёт выйти за пределы каталога
     ev = db.get_event(event_id)
     if ev is None:
         raise RuleError("мероприятие не найдено")
     db.delete_event(event_id)
     _CACHE.clear()
+    if data_dir is not None:
+        shutil.rmtree(Path(data_dir) / "public" / event_id, ignore_errors=True)
     if ev["is_mock"]:
-        shutil.rmtree(event_dir(events_dir, event_id), ignore_errors=True)
+        shutil.rmtree(root, ignore_errors=True)
+    else:
+        # исходники (questions.json, assets, rules.md) не трогаем — только сгенерированный комплект
+        shutil.rmtree(root / "fallback", ignore_errors=True)
 
 
 def rules_text(events_dir: Path, event_id: str) -> str:
