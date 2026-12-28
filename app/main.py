@@ -2032,13 +2032,17 @@ def create_app() -> FastAPI:
         except transfer.TransferError as e:
             flash(request, f"Мероприятие не восстановлено: {e}", "bad")
             return RedirectResponse("/admin", status_code=303)
-        flash(
-            request,
+        message = (
             "Мероприятие восстановлено: пользователей создано "
             f"{report['created_users']}, уже существовало {len(report['existing_users'])}, "
-            f"вопросов {report['questions']}, фаза {report['phase']}",
-            "ok",
+            f"вопросов {report['questions']}, фаза {report['phase']}"
         )
+        if report.get("migrated_accounts"):
+            message += (
+                f"; аккаунты созданы со случайными паролями ({report['migrated_users']}) — "
+                "сбросьте пароли на вкладке «Участники»"
+            )
+        flash(request, message, "ok")
         return RedirectResponse(f"/admin/events/{report['event_id']}", status_code=303)
 
     @app.get("/admin/events/{event_id}/fallback/game.html", dependencies=[Depends(require_admin)])

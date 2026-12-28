@@ -50,6 +50,7 @@ EVENT_FIELDS = (
     "intake_open",
     "intake_deadline_ts",
     "is_mock",
+    "questions_source",
 )
 
 
@@ -163,28 +164,28 @@ def export_event(settings, db, event_id: str, include_optional: bool = False) ->
                 ]
             ),
         )
-        zf.writestr(
-            "questions_db.json",
-            _json_bytes(
-                [
-                    _row(
-                        q,
-                        (
-                            "author",
-                            "idx",
-                            "question_md",
-                            "answer_md",
-                            "accepted_md",
-                            "comment_md",
-                            "question_image",
-                            "answer_image",
-                            "time_sec",
-                        ),
-                    )
-                    for q in db.list_questions(event_id)
-                ]
-            ),
+        questions_rows = (
+            []
+            if (ev.get("questions_source") or "form") == "file"
+            else [
+                _row(
+                    q,
+                    (
+                        "author",
+                        "idx",
+                        "question_md",
+                        "answer_md",
+                        "accepted_md",
+                        "comment_md",
+                        "question_image",
+                        "answer_image",
+                        "time_sec",
+                    ),
+                )
+                for q in db.list_questions(event_id)
+            ]
         )
+        zf.writestr("questions_db.json", _json_bytes(questions_rows))
         zf.writestr("game.json", _json_bytes(game))
         uploads = Path(settings.data_dir) / "uploads" / event_id
         if uploads.is_dir():
@@ -348,11 +349,17 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
         event = _load_json(zf, "event.json")
         if not isinstance(event, dict):
             raise TransferError("event.json должен быть объектом")
-        for field in ("name", "seed", "min_round_size", "access_mode"):
+        for field in ("name", "seed", "min_round_size"):
             if field not in event:
                 raise TransferError(f"event.json: нет поля {field}")
-        if event["access_mode"] not in ("open", "accounts"):
+        access_mode = event.get("access_mode") or "open"
+        if access_mode not in ("open", "accounts"):
             raise TransferError("event.json: неверный access_mode")
+        questions_source = event.get("questions_source") or (
+            "file" if access_mode == "open" else "form"
+        )
+        if questions_source not in ("form", "file"):
+            raise TransferError("event.json: неверный questions_source")
         if not event_id:
             event_id = str(event.get("id") or "").strip().lower()
         if not service.EVENT_ID_RE.match(event_id):
@@ -429,8 +436,8 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                 with db.conn:
                     db.conn.execute(
                         "INSERT INTO events(id,name,host_slug,seed,min_round_size,is_mock,managed,"
-                        " access_mode,host_login,intake_open,intake_deadline_ts)"
-                        " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        " access_mode,host_login,intake_open,intake_deadline_ts,questions_source)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                         (
                             event_id,
                             str(event["name"]),
@@ -439,10 +446,11 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                             int(event["min_round_size"]),
                             int(bool(event.get("is_mock"))),
                             1,
-                            event["access_mode"],
+                            access_mode,
                             event.get("host_login") or None,
                             int(bool(event.get("intake_open"))),
                             event.get("intake_deadline_ts"),
+                            questions_source,
                         ),
                     )
                     for user in users:
@@ -546,6 +554,48 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                             "INSERT INTO skips(event_id,round,player) VALUES(?,?,?)",
                             (event_id, int(s["round"]), s["player"]),
                         )
+                    migrated_accounts = False
+                    migrated_users = 0
+                    if access_mode == "open":
+                        probe = service.loader.load_event(stage)
+                        if not probe.ok:
+                            raise TransferError(
+                                "questions.json: "
+                                + "; ".join(
+                                    f"{e['id'] or '-'}: {e['problem']}" for e in probe.errors
+                                )
+                            )
+                        logins = set(probe.authors)
+                        logins.update(p["login"] for p in game["players"])
+                        for login in logins:
+                            if db.get_user(login) is None:
+                                password = service.A.generate_password()
+                                db.conn.execute(
+                                    "INSERT INTO users(login,password_hash,created_at)"
+                                    " VALUES(?,?,?)",
+                                    (login, service.A.hash_password(password), time.time()),
+                                )
+                                migrated_users += 1
+                            if db.get_membership(event_id, login) is None:
+                                count = sum(1 for q in probe.questions if q.author == login)
+                                db.conn.execute(
+                                    "INSERT INTO memberships("
+                                    "event_id,login,min_questions,max_questions)"
+                                    " VALUES(?,?,?,?)",
+                                    (event_id, login, 0, max(10, count)),
+                                )
+                        for player in game["players"]:
+                            if player.get("status") == "pending":
+                                db.conn.execute(
+                                    "DELETE FROM players WHERE event_id=? AND login=?",
+                                    (event_id, player["login"]),
+                                )
+                        db.conn.execute(
+                            "UPDATE events SET access_mode='accounts', questions_source='file',"
+                            " intake_open=0 WHERE id=?",
+                            (event_id,),
+                        )
+                        migrated_accounts = True
                     ev = db.get_event(event_id)
                     assert ev is not None
                     if (event_dir / "questions.json").is_file():
@@ -566,4 +616,6 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                 "existing_users": existing_users,
                 "questions": len(questions),
                 "phase": game["game"].get("phase", "SETUP"),
+                "migrated_accounts": migrated_accounts,
+                "migrated_users": migrated_users,
             }

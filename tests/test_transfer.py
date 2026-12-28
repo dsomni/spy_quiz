@@ -4,6 +4,7 @@ import io
 import json
 import re
 import zipfile
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -208,3 +209,147 @@ def test_export_unknown_event_returns_404(world):
     client, db, settings = world
     r = client.get("/admin/events/nope/export.zip")
     assert r.status_code == 404
+
+
+def test_export_delete_import_same_and_new_id(world):
+    client, db, settings = world
+    db.set_team("acct", 1, "Синие")
+    db.set_team("acct", 2, "Красные")
+    db.upsert_player("acct", "alice", team=1, is_captain=True, status="active")
+    db.upsert_player("acct", "bob", team=2, is_captain=True, status="active")
+    db.set_answer("acct", "alice-1", 1, "ответ")
+    db.set_mark("acct", "alice-1", 1, True)
+    db.add_accusation("acct", 1, "alice", "alice-1", "bob")
+    db.add_skip("acct", 1, "bob")
+    assert service.build_questions_from_db(settings, db, "acct")["ok"]
+    db.update_event("acct", intake_open=0)
+    data = transfer.export_event(settings, db, "acct")
+    service.delete_event(db, settings.events_dir, "acct", settings.data_dir)
+    assert db.get_event("acct") is None
+    report = transfer.import_event(settings, db, data, "acct")
+    assert report["ok"], report
+    alice = TestClient(app)
+    page = alice.get("/")
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    alice.post(
+        "/login",
+        data={"login": "alice", "password": "1234", "_csrf": token, "next": "/"},
+        follow_redirects=False,
+    )
+    image = db.list_questions("acct")[0]["question_image"]
+    r = alice.get(f"/e/acct/uploads/alice/{Path(image).name}")
+    assert r.status_code == 200 and r.content[:8] == b"\x89PNG\r\n\x1a\n"
+    assert service.build_questions_from_db(settings, db, "acct")["ok"]
+    assert db.list_teams("acct") == {1: "Синие", 2: "Красные"}
+    assert db.list_answers("acct")[("alice-1", 1)] == "ответ"
+    assert db.list_marks("acct")[("alice-1", 1)] is True
+    assert db.list_accusations("acct")[0]["suspect"] == "bob"
+    assert (1, "bob") in db.list_skips("acct")
+    # импорт под новым id
+    report = transfer.import_event(settings, db, data, "acct2")
+    assert report["ok"], report
+    image2 = db.list_questions("acct2")[0]["question_image"]
+    assert image2.startswith("uploads/acct2/")
+    assert (settings.data_dir / image2).is_file()
+    assert service.build_questions_from_db(settings, db, "acct2")["ok"]
+    bob = TestClient(app)
+    page = bob.get("/")
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = bob.post(
+        "/login",
+        data={"login": "bob", "password": "1234", "_csrf": token, "next": "/"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert bob.get("/e/acct2/play").status_code == 200
+
+
+def test_file_source_export_import(world):
+    client, db, settings = world
+    folder = settings.events_dir / "filev"
+    folder.mkdir(parents=True)
+    payload = {
+        "event": "filev",
+        "authors": ["alice"],
+        "questions": [
+            {
+                "id": "alice-1",
+                "author": "alice",
+                "index": 1,
+                "question_html": "<p>Вопрос</p>",
+                "answer_html": "<p>Ответ</p>",
+                "accepted_html": "",
+                "comment_html": "",
+                "question_image": None,
+                "answer_image": None,
+                "time_sec": 60,
+            }
+        ],
+        "warnings": [],
+    }
+    (folder / "questions.json").write_text(json.dumps(payload, ensure_ascii=False))
+    service.create_event_from_questions_json(db, settings.events_dir, "filev")
+    data = transfer.export_event(settings, db, "filev")
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        event = json.loads(zf.read("event.json"))
+        assert event["questions_source"] == "file"
+        assert json.loads(zf.read("questions_db.json")) == []
+        assert "questions.json" in zf.namelist()
+    report = transfer.import_event(settings, db, data, "filev2")
+    assert report["ok"], report
+    assert db.get_event("filev2")["questions_source"] == "file"
+    assert (settings.events_dir / "filev2" / "questions.json").is_file()
+    assert db.count_questions("filev2") == 0
+
+
+def test_old_archive_migrates_to_accounts(world):
+    client, db, settings = world
+    buf = io.BytesIO()
+    questions = {
+        "event": "oldimp",
+        "authors": ["alice"],
+        "questions": [
+            {
+                "id": "alice-1",
+                "author": "alice",
+                "index": 1,
+                "question_html": "<p>Вопрос</p>",
+                "answer_html": "<p>Ответ</p>",
+                "accepted_html": "",
+                "comment_html": "",
+                "question_image": None,
+                "answer_image": None,
+                "time_sec": 60,
+            }
+        ],
+        "warnings": [],
+    }
+    game = {
+        "players": [{"login": "alice", "team": 1, "is_captain": False, "status": "active"}],
+        "teams": [],
+        "game": {"phase": "SETUP"},
+        "answers": [],
+        "marks": [],
+        "accusations": [],
+        "skips": [],
+    }
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "manifest.json",
+            json.dumps({"format": 1, "app": "spy_quiz", "event_id": "oldimp"}),
+        )
+        zf.writestr(
+            "event.json",
+            json.dumps({"id": "oldimp", "name": "Old", "seed": 1, "min_round_size": 2}),
+        )
+        zf.writestr("rules.md", "rules")
+        zf.writestr("users.json", "[]")
+        zf.writestr("memberships.json", "[]")
+        zf.writestr("questions_db.json", "[]")
+        zf.writestr("game.json", json.dumps(game))
+        zf.writestr("questions.json", json.dumps(questions))
+    report = transfer.import_event(settings, db, buf.getvalue(), "oldimp")
+    assert report["ok"] and report["migrated_accounts"], report
+    ev = db.get_event("oldimp")
+    assert ev["access_mode"] == "accounts" and ev["questions_source"] == "file"
+    assert db.get_user("alice") and db.get_membership("oldimp", "alice")
