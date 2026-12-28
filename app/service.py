@@ -388,7 +388,48 @@ def rebuild_event_from_sources(
         for item in (tmp_events / event_id / "assets").iterdir():
             shutil.copy2(item, root / "assets" / item.name)
         shutil.copy2(tmp_events / event_id / "questions.json", root / "questions.json")
+    # публичные копии картинок пересоздаются с новыми токенами/содержимым
+    shutil.rmtree(Path(settings.data_dir) / "public" / event_id, ignore_errors=True)
     _CACHE.clear()
+    return report
+
+
+def apply_source_change(
+    settings,
+    event_id: str,
+    ev: dict,
+    upload: dict[str, bytes] | None = None,
+    remove=(),
+) -> dict:
+    """Применяет добавление/замену/удаление pptx транзакционно.
+
+    Сначала изменения применяются к временной копии source и запускается пересборка.
+    Только при успешном отчёте файлы записываются в реальный source; при ошибке source
+    и questions.json остаются нетронутыми.
+    """
+    root = event_dir(settings.events_dir, event_id)
+    source = root / "source"
+    upload = dict(upload or {})
+    remove = {str(login).lower() for login in remove}
+    with tempfile.TemporaryDirectory(prefix="spyquiz-source-") as tmp:
+        stage = Path(tmp)
+        if source.is_dir():
+            for path in source.glob("*.pptx"):
+                if path.name.startswith("~$") or path.name.lower() == "template.pptx":
+                    continue
+                shutil.copy2(path, stage / path.name)
+        for login in remove:
+            (stage / f"{login}.pptx").unlink(missing_ok=True)
+        for login, data in upload.items():
+            (stage / f"{login.lower()}.pptx").write_bytes(data)
+        report = rebuild_event_from_sources(settings, event_id, name=ev["name"], source_dir=stage)
+        if not report["ok"]:
+            return report
+        source.mkdir(parents=True, exist_ok=True)
+        for login in remove:
+            (source / f"{login}.pptx").unlink(missing_ok=True)
+        for login, data in upload.items():
+            (source / f"{login.lower()}.pptx").write_bytes(data)
     return report
 
 

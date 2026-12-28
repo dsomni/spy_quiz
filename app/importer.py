@@ -175,7 +175,11 @@ def import_presentation(path: Path) -> ImportResult:
             {"id": path.stem, "problem": "имя файла не является логином (латиница, цифры, . _ -)"}
         )
         return res
-    prs = Presentation(str(path))
+    try:
+        prs = Presentation(str(path))
+    except Exception as e:  # noqa: BLE001 — битый pptx не должен ронять импорт
+        res.errors.append({"id": login, "problem": f"не читается как pptx ({type(e).__name__})"})
+        return res
     res.authors.append(login)
     slides = list(prs.slides)[1:]  # титульный слайд — инструкция
     if not slides:

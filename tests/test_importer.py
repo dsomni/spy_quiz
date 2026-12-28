@@ -394,3 +394,64 @@ def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch)
         assert (settings.events_dir / "new" / ".managed").is_file()
         assert (settings.events_dir / "new" / "questions.json").is_file()
         assert (settings.events_dir / "new" / "source" / "alice.pptx").is_file()
+
+
+def test_apply_source_change_replace_delete_and_last_author(tmp_path, decks, template):
+    """Замена/удаление транзакционны; удаление последнего автора отклоняется."""
+    import shutil
+    from types import SimpleNamespace
+
+    events = tmp_path / "events"
+    source = events / "ev" / "source"
+    source.mkdir(parents=True)
+    for path in decks.glob("*.pptx"):
+        shutil.copy2(path, source / path.name)
+    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
+    ev = {"id": "ev", "name": "Тест"}
+    report = service.rebuild_event_from_sources(settings, "ev", name="Тест")
+    assert report["ok"], report
+    data = json.loads((events / "ev" / "questions.json").read_text(encoding="utf-8"))
+    assert data["event"] == "Тест" and set(data["authors"]) == {"alice", "bob"}
+
+    new_alice = make_deck(
+        tmp_path / "alice2.pptx",
+        [{"question": "Новый вопрос Алисы", "answer": "Новый ответ"}],
+        template,
+    ).read_bytes()
+    report = service.apply_source_change(settings, "ev", ev, upload={"alice": new_alice})
+    assert report["ok"], report
+    data = json.loads((events / "ev" / "questions.json").read_text(encoding="utf-8"))
+    assert "Новый вопрос Алисы" in json.dumps(data, ensure_ascii=False)
+    assert not (settings.data_dir / "public" / "ev").exists()
+
+    report = service.apply_source_change(settings, "ev", ev, remove={"bob"})
+    assert report["ok"], report
+    assert not (source / "bob.pptx").exists()
+    data = json.loads((events / "ev" / "questions.json").read_text(encoding="utf-8"))
+    assert data["authors"] == ["alice"]
+
+    before = (events / "ev" / "questions.json").read_bytes()
+    report = service.apply_source_change(settings, "ev", ev, remove={"alice"})
+    assert not report["ok"]
+    assert (source / "alice.pptx").exists()
+    assert (events / "ev" / "questions.json").read_bytes() == before
+
+
+def test_apply_source_change_invalid_upload_changes_nothing(tmp_path, decks, template):
+    import shutil
+    from types import SimpleNamespace
+
+    events = tmp_path / "events"
+    source = events / "ev" / "source"
+    source.mkdir(parents=True)
+    for path in decks.glob("*.pptx"):
+        shutil.copy2(path, source / path.name)
+    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
+    ev = {"id": "ev", "name": "Тест"}
+    assert service.rebuild_event_from_sources(settings, "ev", name="Тест")["ok"]
+    before_q = (events / "ev" / "questions.json").read_bytes()
+    before_src = {p.name: p.read_bytes() for p in source.glob("*.pptx")}
+    report = service.apply_source_change(settings, "ev", ev, upload={"alice": b"not a pptx"})
+    assert not report["ok"]
+    assert (events / "ev" / "questions.json").read_bytes() == before_q
+    assert {p.name: p.read_bytes() for p in source.glob("*.pptx")} == before_src

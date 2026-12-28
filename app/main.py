@@ -304,38 +304,34 @@ def create_app() -> FastAPI:
             return login, "файл не является корректным pptx (zip)"
         return login, None
 
-    def _save_uploads_to_source(
+    def _validate_uploads(
         event_id: str, payloads: list[tuple[str, bytes]], replace_login: str | None = None
-    ) -> tuple[list[str], list[dict]]:
-        """Валидирует и сохраняет файлы в source. При любой ошибке не сохраняет ничего."""
+    ) -> tuple[dict[str, bytes], list[dict]]:
+        """Проверяет файлы без записи в source: имя, размер, zip, пробный import_folder."""
         if not payloads:
-            return [], [{"id": event_id, "problem": "нет файлов"}]
+            return {}, [{"id": event_id, "problem": "нет файлов"}]
         if len(payloads) > MAX_UPLOAD_FILES:
-            return [], [{"id": event_id, "problem": "больше 50 файлов за раз"}]
-        root = service.event_dir(settings().events_dir, event_id)
-        source = root / "source"
-        source.mkdir(parents=True, exist_ok=True)
-        staged: list[tuple[str, Path, bytes]] = []
+            return {}, [{"id": event_id, "problem": "больше 50 файлов за раз"}]
+        staged: dict[str, bytes] = {}
         for filename, data in payloads:
             login, error = _validate_upload(filename, data)
             if error:
-                return [], [{"id": Path(filename or "").name, "problem": error}]
+                return {}, [{"id": Path(filename or "").name, "problem": error}]
             if replace_login is not None and login != replace_login:
-                return [], [{"id": login, "problem": "имя файла должно совпадать с логином автора"}]
-            staged.append((login, source / f"{login}.pptx", data))
-        # проверяем парсинг во временной папке, не трогая текущие source
+                return {}, [{"id": login, "problem": "имя файла должно совпадать с логином автора"}]
+            if login in staged:
+                return {}, [{"id": login, "problem": "повторяющийся логин в загрузке"}]
+            staged[login] = data
         with tempfile.TemporaryDirectory(prefix="spyquiz-upload-") as tmp:
             tmp_source = Path(tmp)
-            for login, _, data in staged:
+            for login, data in staged.items():
                 (tmp_source / f"{login}.pptx").write_bytes(data)
             from .importer import import_folder
 
             probe = import_folder(tmp_source)
             if probe.errors:
-                return [], [dict(e) for e in probe.errors]
-        for _login, target, data in staged:
-            target.write_bytes(data)
-        return [login for login, _, _ in staged], []
+                return {}, [dict(e) for e in probe.errors]
+        return staged, []
 
     _failed: dict[str, list[float]] = {}
     _failed_lock = threading.Lock()
@@ -713,15 +709,17 @@ def create_app() -> FastAPI:
                 row = db().load_game(event_id) or {}
                 if (row.get("phase") or "SETUP") != "SETUP":
                     raise service.RuleError("презентации можно менять только в фазе SETUP")
-                saved, errors = _save_uploads_to_source(event_id, payloads)
+                uploads, errors = _validate_uploads(event_id, payloads)
                 if errors:
-                    return saved, errors, None
-                report = service.rebuild_event_from_sources(settings(), event_id)
+                    return {}, errors, None
+                report = service.apply_source_change(
+                    settings(), event_id, event(event_id), upload=uploads
+                )
                 if report["ok"]:
                     from .fallback import ensure_fallback
 
                     ensure_fallback(settings(), event(event_id), db(), force=True)
-                return saved, [], report
+                return uploads, [], report
 
         try:
             saved, errors, report = await run_in_threadpool(work)
@@ -734,13 +732,15 @@ def create_app() -> FastAPI:
                 "Файлы не сохранены: " + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
                 "bad",
             )
-        else:
+        elif not report or not report["ok"]:
             flash(
                 request,
-                f"Загружено авторов: {len(saved)}. Пересборка: "
-                + ("OK" if report and report["ok"] else "есть ошибки"),
-                "ok" if report and report["ok"] else "bad",
+                "Файлы не сохранены: "
+                + "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]),
+                "bad",
             )
+        else:
+            flash(request, f"Загружено авторов: {len(saved)}. Вопросы пересобраны.", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
 
     @app.post("/admin/events/{event_id}/sources/{login}/replace")
@@ -760,12 +760,12 @@ def create_app() -> FastAPI:
                 row = db().load_game(event_id) or {}
                 if (row.get("phase") or "SETUP") != "SETUP":
                     raise service.RuleError("презентации можно менять только в фазе SETUP")
-                saved, errors = _save_uploads_to_source(
-                    event_id, payloads, replace_login=login.lower()
-                )
+                uploads, errors = _validate_uploads(event_id, payloads, replace_login=login.lower())
                 if errors:
                     return errors, None
-                report = service.rebuild_event_from_sources(settings(), event_id)
+                report = service.apply_source_change(
+                    settings(), event_id, event(event_id), upload=uploads
+                )
                 if report["ok"]:
                     from .fallback import ensure_fallback
 
@@ -783,12 +783,15 @@ def create_app() -> FastAPI:
                 "Файл не заменён: " + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
                 "bad",
             )
-        else:
+        elif not report or not report["ok"]:
             flash(
                 request,
-                "Презентация заменена, вопросы пересобраны",
-                "ok" if report and report["ok"] else "bad",
+                "Файл не заменён: "
+                + "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]),
+                "bad",
             )
+        else:
+            flash(request, "Презентация заменена, вопросы пересобраны", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
 
     @app.post("/admin/events/{event_id}/sources/{login}/delete")
@@ -804,21 +807,21 @@ def create_app() -> FastAPI:
                 return RedirectResponse(
                     f"/admin/events/{event_id}?tab=presentations", status_code=303
                 )
-            path = (
-                service.event_dir(settings().events_dir, event_id)
-                / "source"
-                / f"{login.lower()}.pptx"
+            report = service.apply_source_change(
+                settings(), event_id, event(event_id), remove={login.lower()}
             )
-            if not path.is_file():
-                flash(request, "Файл не найден", "bad")
-            else:
-                path.unlink()
-                report = service.rebuild_event_from_sources(settings(), event_id)
-                if report["ok"]:
-                    from .fallback import ensure_fallback
+            if report["ok"]:
+                from .fallback import ensure_fallback
 
-                    ensure_fallback(settings(), event(event_id), db(), force=True)
-                flash(request, "Автор удалён, вопросы пересобраны", "ok" if report["ok"] else "bad")
+                ensure_fallback(settings(), event(event_id), db(), force=True)
+                flash(request, "Автор удалён, вопросы пересобраны", "ok")
+            else:
+                flash(
+                    request,
+                    "Автор не удалён: "
+                    + "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]),
+                    "bad",
+                )
         return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
 
     @app.get("/admin/new", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
@@ -855,28 +858,38 @@ def create_app() -> FastAPI:
                     raise service.RuleError("папка мероприятия уже существует")
                 root.mkdir(parents=True)
                 (root / "source").mkdir()
-                _, errors = _save_uploads_to_source(event_id, payloads)
-                if errors:
-                    shutil.rmtree(root, ignore_errors=True)
-                    return errors, None
-                report = service.rebuild_event_from_sources(
-                    settings(), event_id, name=name.strip() or None
-                )
-                if not report["ok"]:
-                    shutil.rmtree(root, ignore_errors=True)
-                    return report["errors"], report
-                ev = service.create_event(
-                    db(),
-                    settings().events_dir,
-                    event_id,
-                    name=name.strip() or None,
-                    min_round_size=min_round_size,
-                )
-                (root / ".managed").write_text("created from admin\n", encoding="utf-8")
-                from .fallback import ensure_fallback
+                created = False
+                ok = False
+                try:
+                    uploads, errors = _validate_uploads(event_id, payloads)
+                    if errors:
+                        return errors, None
+                    for login, data in uploads.items():
+                        (root / "source" / f"{login}.pptx").write_bytes(data)
+                    report = service.rebuild_event_from_sources(
+                        settings(), event_id, name=name.strip() or None
+                    )
+                    if not report["ok"]:
+                        return report["errors"], report
+                    ev = service.create_event(
+                        db(),
+                        settings().events_dir,
+                        event_id,
+                        name=name.strip() or None,
+                        min_round_size=min_round_size,
+                    )
+                    created = True
+                    (root / ".managed").write_text("created from admin\n", encoding="utf-8")
+                    from .fallback import ensure_fallback
 
-                ensure_fallback(settings(), ev, db())
-                return [], report
+                    ensure_fallback(settings(), ev, db())
+                    ok = True
+                    return [], report
+                finally:
+                    if not ok:
+                        if created:
+                            db().delete_event(event_id)
+                        shutil.rmtree(root, ignore_errors=True)
 
         try:
             errors, report = await run_in_threadpool(work)
