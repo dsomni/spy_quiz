@@ -437,3 +437,41 @@ def test_autoclose_is_throttled_and_not_on_home(world, monkeypatch):
     login_user(user, "alice")
     assert user.get("/").status_code == 200
     assert calls["n"] == 1
+
+
+def test_preview_remove_image_and_escape_error(world, monkeypatch):
+    client, db, settings = world
+    add_member(db, "alice")
+    user = TestClient(app)
+    login_user(user, "alice")
+    token = user_csrf(user)
+    r = user.post(
+        "/e/acct/questions/preview",
+        data={"question_md": "Вопрос", "answer_md": "Ответ", "_csrf": token},
+    )
+    assert r.status_code == 200
+    token = user_csrf(user)
+    r = user.post(
+        "/e/acct/questions/preview",
+        data={
+            "question_md": "Вопрос",
+            "answer_md": "Ответ",
+            "remove_question_image": "1",
+            "remove_answer_image": "1",
+            "_csrf": token,
+        },
+    )
+    assert r.status_code == 200 and 'src="data:image' not in r.text
+
+    def broken(*args, **kwargs):
+        raise I.IntakeError("<script>alert(1)</script>")
+
+    monkeypatch.setattr(I, "validate_image", broken)
+    token = user_csrf(user)
+    r = user.post(
+        "/e/acct/questions/preview",
+        data={"question_md": "Вопрос", "answer_md": "Ответ", "_csrf": token},
+        files={"question_image": ("x.png", b"bad", "image/png")},
+    )
+    assert r.status_code == 400
+    assert "&lt;script&gt;" in r.text and "<script>" not in r.text
