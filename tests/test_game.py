@@ -160,32 +160,32 @@ def test_mole_token_per_round_and_skip(world):
     db, events, ev = world
     g = started(world)
     with pytest.raises(RuleError, match="закрыт"):
-        accuse(db, g, "u1", 1, "u3", T0)
+        accuse(db, g, "u1", 1, "u3")
     to_mole(db, g)
     assert g.phase == "MOLE" and g.mole_counts() == (0, 4)
     q_num = g.round_questions()[1].num
     with pytest.raises(RuleError, match="себя"):
-        accuse(db, g, "u1", q_num, "u1", T0)
+        accuse(db, g, "u1", q_num, "u1")
     with pytest.raises(RuleError, match="вашей команды"):
-        accuse(db, g, "u1", q_num, "u2", T0)
+        accuse(db, g, "u1", q_num, "u2")
     with pytest.raises(RuleError, match="не из этого раунда"):
-        accuse(db, g, "u1", 5, "u3", T0)  # №5 — второй раунд
+        accuse(db, g, "u1", 5, "u3")  # №5 — второй раунд
     g.join(db, "u9")  # поздний игрок без вопросов
     g.players[-1].team, g.players[-1].status = 1, "active"
     with pytest.raises(RuleError, match="не писал вопросы"):
-        accuse(db, g, "u1", q_num, "u9", T0)
-    accuse(db, g, "u1", q_num, "u3", T0)
+        accuse(db, g, "u1", q_num, "u9")
+    accuse(db, g, "u1", q_num, "u3")
     assert g.token_left("u1") == 0 and g.mole_counts() == (1, 5)
     with pytest.raises(RuleError, match="уже использован"):
-        accuse(db, g, "u1", q_num, "u3", T0)
+        accuse(db, g, "u1", q_num, "u3")
     with pytest.raises(RuleError, match="уже обвинили"):
-        skip(db, g, "u1", T0)  # обвинение и пропуск взаимоисключающие
-    skip(db, g, "u2", T0)
+        skip(db, g, "u1")  # обвинение и пропуск взаимоисключающие
+    skip(db, g, "u2")
     with pytest.raises(RuleError, match="уже пропустили"):
-        skip(db, g, "u2", T0)
+        skip(db, g, "u2")
     with pytest.raises(RuleError, match="уже пропустили"):
-        accuse(db, g, "u2", q_num, "u4", T0)
-    skip(db, g, "u3", T0)
+        accuse(db, g, "u2", q_num, "u4")
+    skip(db, g, "u3")
     assert g.mole_counts() == (3, 5) and g.token_left("u3") == 1  # пропуск не тратит жетон
     host_command(db, g, "to_review", {}, T0)
     assert g.phase == "REVIEW" and g.step == 0  # u4 не нажал — считается пропустившим
@@ -196,7 +196,7 @@ def test_mole_token_per_round_and_skip(world):
     to_mole(db, g)
     assert g.phase == "MOLE" and g.round == 2
     assert g.token_left("u1") == 1 and g.mole_counts() == (0, 5)  # в новом раунде жетон снова есть
-    accuse(db, g, "u1", 5, "u3", T0)
+    accuse(db, g, "u1", 5, "u3")
     assert g.token_left("u1") == 0
 
 
@@ -284,7 +284,7 @@ def test_pending_player_join_and_setup_commands(world):
     guest = g.player("guest")
     assert guest is not None and guest.status == "pending"
     host_command(db, g, "reject_player", {"login": "guest"}, T0)
-    assert g.player("guest") is None and db.get_player("mock", "guest") is None
+    assert g.player("guest") is None
     host_command(db, g, "set_captain", {"login": "u3", "captain": "1"}, T0)
     cap, u1 = g.captain_of(1), g.player("u1")
     assert cap is not None and u1 is not None
@@ -443,8 +443,8 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
     for _ in g.round_questions():
         host_command(db, g, "skip_question", {}, T0)
         host_command(db, g, "next", {}, T0)
-    accuse(db, g, "u1", g.round_questions()[0].num, "u3", T0)
-    skip(db, g, "u2", T0)
+    accuse(db, g, "u1", g.round_questions()[0].num, "u3")
+    skip(db, g, "u2")
     g.join(db, "newbie")  # pending — не в снимке
     data = snapshot_data(g)
     assert data["event_id"] == "mock" and data["phase"] == "MOLE" and data["round"] == 2

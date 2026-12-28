@@ -162,9 +162,9 @@ def test_no_leaks_across_phases(world):
             host_command(db, g, "next", {}, T0)
         snap("mole")
         first = g.round_questions()[0].num
-        accuse(db, g, "u1", first, "u3", T0)
-        skip(db, g, "u2", T0)
-        accuse(db, g, "u3", g.round_questions()[1].num, "u1", T0)
+        accuse(db, g, "u1", first, "u3")
+        skip(db, g, "u2")
+        accuse(db, g, "u3", g.round_questions()[1].num, "u1")
         snap("mole-after")
         captain = render(g, settings, "player", "player.html", login="u1")
         assert "Принято" in captain and "Жетон раунда: 0/1" in captain and "→" not in captain
@@ -346,8 +346,8 @@ def _to_recap(db, g):
         for _ in g.round_questions():
             host_command(db, g, "skip_question", {}, T0)
             host_command(db, g, "next", {}, T0)
-        accuse(db, g, "u1", g.round_questions()[0].num, "u3", T0)
-        skip(db, g, "u2", T0)
+        accuse(db, g, "u1", g.round_questions()[0].num, "u3")
+        skip(db, g, "u2")
         host_command(db, g, "to_review", {}, T0)
         for _ in g.round_questions():
             host_command(db, g, "mark", {"team": 1, "correct": "1"}, T0)

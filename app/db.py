@@ -1,6 +1,5 @@
 """SQLite (стандартный sqlite3): только изменяемые данные игры — схема раздела 4.2 дизайна v2.1."""
 
-import secrets
 import sqlite3
 from pathlib import Path
 
@@ -36,10 +35,6 @@ GAME_FIELDS = (
     "host_qr_visible",
     "version",
 )
-
-
-def new_slug() -> str:
-    return secrets.token_urlsafe(24)
 
 
 class Database:
@@ -113,9 +108,6 @@ class Database:
     def list_players(self, event_id: str) -> list[dict]:
         return self._rows("SELECT * FROM players WHERE event_id=? ORDER BY rowid", (event_id,))
 
-    def get_player(self, event_id: str, login: str) -> dict | None:
-        return self._one("SELECT * FROM players WHERE event_id=? AND login=?", (event_id, login))
-
     def upsert_player(
         self,
         event_id: str,
@@ -154,7 +146,6 @@ class Database:
         """INSERT OR REPLACE по event_id: поля, не переданные явно, берутся из текущей строки."""
         row = self.load_game(event_id) or {}
         values = {f: fields.get(f, row.get(f)) for f in GAME_FIELDS}
-        values.setdefault("phase", None)
         cols = ",".join(["event_id", *GAME_FIELDS])
         marks = ",".join("?" * (len(GAME_FIELDS) + 1))
         self.conn.execute(

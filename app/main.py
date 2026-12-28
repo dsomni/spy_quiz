@@ -933,7 +933,6 @@ def create_app() -> FastAPI:
         event_id: str,
         name: str = Form(""),
         min_round_size: int = Form(4),
-        seed: int = Form(0),
         shuffle: str = Form(""),
         csrf: str = Form("", alias="_csrf"),
     ):
@@ -952,7 +951,7 @@ def create_app() -> FastAPI:
                 "name": name.strip() or ev["name"],
                 "min_round_size": int(min_round_size),
             }
-            fields["seed"] = secrets.randbits(31) if shuffle else int(seed)
+            fields["seed"] = secrets.randbits(31) if shuffle else ev["seed"]
             db().update_event(event_id, **fields)
             service._CACHE.clear()
             try:

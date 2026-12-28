@@ -59,8 +59,6 @@ def _check_image(root: Path, rel: str):
 
         with Image.open(p) as im:
             im.verify()
-    except ImportError:
-        pass
     except Exception:
         return "image cannot be opened"
     return None
@@ -90,7 +88,7 @@ def load_event(root: str | Path) -> LoadResult:
     res.authors = [a for a in authors if isinstance(a, str)]
     for w in data.get("warnings", []):
         res.warnings.append(
-            {"source": "agent", **(w if isinstance(w, dict) else {"problem": str(w)})}
+            {"source": "file", **(w if isinstance(w, dict) else {"problem": str(w)})}
         )
 
     seen_ids, per_author, indices = set(), {}, {}

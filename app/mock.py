@@ -1,7 +1,6 @@
 """Моковое мероприятие: 4 игрока (u1–u4), по 2 вопроса у каждого, 2 раунда по 4 вопроса."""
 
 import json
-import random
 from pathlib import Path
 from typing import Any
 
@@ -159,10 +158,3 @@ def build(
         json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     return data
-
-
-def shuffle_example(items: list, seed: int = MOCK_SEED) -> list:
-    """То же перемешивание, что в app.service.form_rounds (для документации и тестов)."""
-    out = list(items)
-    random.Random(seed).shuffle(out)
-    return out

@@ -21,10 +21,10 @@ from app.service import EventData, build_rounds, create_mock_event, event_data, 
 AUTHOR_LOGIN = re.compile(r"(?<![A-Za-z0-9_])u[1-4](?![A-Za-z0-9_])")
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
 DISTINCT_ROSTER = [
-    {"login": "p1", "team": 1, "captain": True},
-    {"login": "p2", "team": 2, "captain": True},
-    {"login": "p3", "team": 1, "captain": False},
-    {"login": "p4", "team": 2, "captain": False},
+    {"login": "p1", "team": 1, "is_captain": True},
+    {"login": "p2", "team": 2, "is_captain": True},
+    {"login": "p3", "team": 1, "is_captain": False},
+    {"login": "p4", "team": 2, "is_captain": False},
 ]
 ALL_PHASES = {
     "TITLE",
@@ -247,10 +247,10 @@ def test_score_parity_uneven_rounds(browser, tmp_path_factory):
     data = EventData(list(counts), [q for rnd in rounds for q in rnd], rounds, [])
     roster = Roster(
         [
-            {"login": "p1", "team": 1, "captain": True},
-            {"login": "p2", "team": 2, "captain": True},
-            {"login": "p3", "team": 1, "captain": False},
-            {"login": "p4", "team": 2, "captain": False},
+            {"login": "p1", "team": 1, "is_captain": True},
+            {"login": "p2", "team": 2, "is_captain": True},
+            {"login": "p3", "team": 1, "is_captain": False},
+            {"login": "p4", "team": 2, "is_captain": False},
         ],
         {1: "Команда 1", 2: "Команда 2"},
         list(counts),
@@ -789,7 +789,7 @@ def _snapshot_from_game(mock, tmp_path):
         host_command(db, g, "skip_question", {}, t0)
         host_command(db, g, "next", {}, t0)
     accuse(db, g, "u1", g.round_questions()[0].num, "u3", t0)
-    skip(db, g, "u2", t0)
+    skip(db, g, "u2")
     db.set_team("mock", 1, "Синие")  # название команды менялось в SETUP, в снимке оно актуальное
     g.teams[1] = "Синие"
     path = write_snapshot(settings, g)
@@ -952,7 +952,8 @@ def test_kit_totals_fit_tv_with_many_players(browser, tmp_path_factory, mock):
     """8 игроков: итоги на ТВ (игроки — столбцы) влезают в 1920×1080 без скролла."""
     ev, data, rules, base, _ = mock
     players = [
-        {"login": f"p{i}", "team": 1 if i % 2 else 2, "captain": i in (1, 2)} for i in range(1, 9)
+        {"login": f"p{i}", "team": 1 if i % 2 else 2, "is_captain": i in (1, 2)}
+        for i in range(1, 9)
     ]
     path = build(
         tmp_path_factory.mktemp("many") / "game.html",

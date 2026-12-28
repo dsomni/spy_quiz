@@ -54,18 +54,14 @@ class Roster:
         players = [p for p in self.players if self._is_active(p)]
         if not players:
             return [{"login": a, "team": None, "captain": False} for a in self.authors]
-        rows = []
-        for p in players:
-            team = p.get("team")
-            captain = p.get("is_captain", p.get("captain"))
-            rows.append(
-                {
-                    "login": p["login"],
-                    "team": int(team) if team in (1, 2, "1", "2") else None,
-                    "captain": bool(captain),
-                }
-            )
-        return rows
+        return [
+            {
+                "login": p["login"],
+                "team": int(p["team"]) if p.get("team") is not None else None,
+                "captain": bool(p.get("is_captain")),
+            }
+            for p in players
+        ]
 
 
 _MIME = {
@@ -86,7 +82,7 @@ def _data_uri(path: Path) -> str:
     ).decode("ascii")
 
 
-def _html_with_images(html: str, image_dir: Path, urls: dict[str, str]) -> str:
+def _html_with_images(html: str, urls: dict[str, str]) -> str:
     def repl(m: re.Match) -> str:
         url = urls.get(m.group(1))
         return f'src="{url}"' if url else ""
@@ -94,17 +90,17 @@ def _html_with_images(html: str, image_dir: Path, urls: dict[str, str]) -> str:
     return _IMG_SRC.sub(repl, sanitize_html(html))
 
 
-def _question(q, image_dir: Path, urls: dict[str, str]) -> dict:
+def _question(q, urls: dict[str, str]) -> dict:
     return {
         "key": f"q{q.num}",
         "num": q.num,
         "round": q.round,
         "time_sec": q.time_sec,
-        "question_html": _html_with_images(q.question_html, image_dir, urls),
+        "question_html": _html_with_images(q.question_html, urls),
         "question_image": urls.get(q.question_image or "", ""),
-        "answer_html": _html_with_images(q.answer_html, image_dir, urls),
-        "accepted_html": _html_with_images(q.accepted_html, image_dir, urls),
-        "comment_html": _html_with_images(q.comment_html, image_dir, urls),
+        "answer_html": _html_with_images(q.answer_html, urls),
+        "accepted_html": _html_with_images(q.accepted_html, urls),
+        "comment_html": _html_with_images(q.comment_html, urls),
         "answer_image": urls.get(q.answer_image or "", ""),
     }
 
@@ -118,7 +114,7 @@ def public_data(event: dict, data: EventData, rules: str, events_dir: Path, rost
                 urls[rel] = _data_uri(image_dir / rel)
     rounds = []
     for rnd in data.rounds:
-        rounds.append([_question(q, image_dir, urls) for q in rnd])
+        rounds.append([_question(q, urls) for q in rnd])
     return {
         "event": {"id": event["id"], "name": event["name"]},
         "generated_at": datetime.now().strftime("%d.%m.%Y %H:%M"),  # когда собран комплект
@@ -171,14 +167,3 @@ def build(
     if size > SIZE_WARN:
         print(f"Предупреждение: резервный HTML {path.name} занимает {size / 1e6:.1f} МБ (> 25 МБ)")
     return path
-
-
-def public_view_of(path: Path) -> tuple[dict, dict]:
-    """(#pub, #sec) из собранного файла — для тестов."""
-    text = Path(path).read_text(encoding="utf-8")
-    pub_m = re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S)
-    sec_m = re.search(r'<script id="sec" type="application/json">(.*?)</script>', text, re.S)
-    assert pub_m is not None and sec_m is not None, "в файле нет блоков #pub/#sec"
-    pub = json.loads(pub_m.group(1))
-    sec = json.loads(base64.b64decode(sec_m.group(1).strip()).decode("utf-8"))
-    return pub, sec

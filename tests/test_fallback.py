@@ -1,5 +1,6 @@
 """Резервный комплект — один HTML: самодостаточный файл, данные без авторов, интеграция."""
 
+import base64
 import json
 import re
 import subprocess
@@ -13,7 +14,7 @@ from app import config
 from app.config import Settings
 from app.db import Database
 from app.fallback import ensure_fallback
-from app.fallback_html import Roster, build, public_view_of
+from app.fallback_html import Roster, build
 from app.service import PublishError, create_mock_event, event_data, rules_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +44,17 @@ def mock(tmp_path):
     ev = create_mock_event(db, tmp_path / "events")
     data = event_data(tmp_path / "events", ev)
     return ev, data, rules_text(tmp_path / "events", "mock"), tmp_path, db
+
+
+def public_view_of(path: Path) -> tuple[dict, dict]:
+    """(#pub, #sec) из собранного файла — помощник для тестов."""
+    text = Path(path).read_text(encoding="utf-8")
+    pub_m = re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S)
+    sec_m = re.search(r'<script id="sec" type="application/json">(.*?)</script>', text, re.S)
+    assert pub_m is not None and sec_m is not None, "в файле нет блоков #pub/#sec"
+    pub = json.loads(pub_m.group(1))
+    sec = json.loads(base64.b64decode(sec_m.group(1).strip()).decode("utf-8"))
+    return pub, sec
 
 
 def kit_file(tmp_path, ev, data, rules, roster=None):

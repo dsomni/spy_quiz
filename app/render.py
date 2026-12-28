@@ -13,7 +13,6 @@ from .sanitize import sanitize_html
 from .textutil import md_to_html
 
 templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates")))
-templates.env.filters["safe_html"] = sanitize_html
 
 
 templates.env.filters["md"] = md_to_html

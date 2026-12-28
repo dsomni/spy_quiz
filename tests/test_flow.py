@@ -181,17 +181,20 @@ def test_admin_settings_and_rules(world):
     from app.service import DEFAULT_RULES, rules_text
 
     client, slug, db = world
+    seed_before = db.get_event("mock")["seed"]
     r = client.post(
         "/admin/events/mock/settings",
-        data={"name": "Новое название", "min_round_size": "2", "seed": "42", "_csrf": csrf(client)},
+        data={"name": "Новое название", "min_round_size": "2", "_csrf": csrf(client)},
         follow_redirects=False,
     )
     assert r.status_code == 303
     ev = db.get_event("mock")
-    assert ev["name"] == "Новое название" and ev["min_round_size"] == 2 and ev["seed"] == 42
+    assert (
+        ev["name"] == "Новое название" and ev["min_round_size"] == 2 and ev["seed"] == seed_before
+    )
     r = client.post(
         "/admin/events/mock/settings",
-        data={"name": "Новое название", "min_round_size": "0", "seed": "42", "_csrf": csrf(client)},
+        data={"name": "Новое название", "min_round_size": "0", "_csrf": csrf(client)},
         follow_redirects=False,
     )
     assert (
@@ -202,13 +205,12 @@ def test_admin_settings_and_rules(world):
         data={
             "name": "Новое название",
             "min_round_size": "2",
-            "seed": "42",
             "shuffle": "1",
             "_csrf": csrf(client),
         },
         follow_redirects=False,
     )
-    assert r.status_code == 303 and db.get_event("mock")["seed"] != 42
+    assert r.status_code == 303 and db.get_event("mock")["seed"] != seed_before
     r = client.post(
         "/admin/events/mock/rules",
         data={"rules": "Новые правила", "_csrf": csrf(client)},
@@ -231,7 +233,6 @@ def test_admin_settings_and_rules(world):
         data={
             "name": "Не должно сохраниться",
             "min_round_size": "3",
-            "seed": "1",
             "_csrf": csrf(client),
         },
         follow_redirects=False,

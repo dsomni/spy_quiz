@@ -608,9 +608,7 @@ def submit_answer(db: Database, g: Game, login: str, text: str, now: float | Non
     g.save(db, bump=False)
 
 
-def accuse(
-    db: Database, g: Game, login: str, question_num: int, suspect: str, now: float | None = None
-) -> None:
+def accuse(db: Database, g: Game, login: str, question_num: int, suspect: str) -> None:
     p = g.player(login)
     if p is None or p.status != "active" or p.team is None:
         raise RuleError("вы не в игре")
@@ -640,7 +638,7 @@ def accuse(
     g.save(db)
 
 
-def skip(db: Database, g: Game, login: str, now: float | None = None) -> None:
+def skip(db: Database, g: Game, login: str) -> None:
     p = g.player(login)
     if p is None or p.status != "active" or p.team is None:
         raise RuleError("вы не в игре")

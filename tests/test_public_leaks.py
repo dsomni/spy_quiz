@@ -17,7 +17,7 @@ from app.service import create_mock_event, event_data, rules_text
 
 AUTHORS = ("u1", "u2", "u3", "u4")
 ROSTER = [
-    {"login": f"p{i}", "team": 1 if i % 2 else 2, "captain": i in (1, 2)} for i in range(1, 5)
+    {"login": f"p{i}", "team": 1 if i % 2 else 2, "is_captain": i in (1, 2)} for i in range(1, 5)
 ]
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
 LOGIN_RE = {u: re.compile(rf"(?<![A-Za-z0-9_]){u}(?![A-Za-z0-9_])") for u in AUTHORS}
