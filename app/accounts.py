@@ -87,6 +87,8 @@ class LoginThrottle:
         self._failed: dict[str, list[float]] = {}
         self._lock = threading.Lock()
         self._now = time.monotonic
+        self._last_cleanup = 0.0
+        self._cleanup_interval = 60.0
 
     def blocked(self, key: str) -> bool:
         now = self._now()
@@ -99,8 +101,17 @@ class LoginThrottle:
             return len(times) >= self.max_fails
 
     def failed(self, key: str) -> None:
+        now = self._now()
         with self._lock:
-            self._failed.setdefault(key, []).append(self._now())
+            self._failed.setdefault(key, []).append(now)
+            if now - self._last_cleanup >= self._cleanup_interval:
+                self._last_cleanup = now
+                for existing in list(self._failed):
+                    times = [t for t in self._failed[existing] if now - t < self.window]
+                    if times:
+                        self._failed[existing] = times
+                    else:
+                        self._failed.pop(existing, None)
 
     def ok(self, key: str) -> None:
         with self._lock:

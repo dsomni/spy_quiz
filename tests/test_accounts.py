@@ -386,3 +386,14 @@ def test_host_command_blocks_manual_players_in_accounts(world):
     g2 = G.Game.load(db, settings.events_dir, "open1")
     G.host_command(db, g2, "add_player", {"login": "newbie"})
     assert any(p["login"] == "newbie" for p in db.list_players("open1"))
+
+
+def test_login_throttle_cleans_old_keys():
+    throttle = A.LoginThrottle(window=10, max_fails=3)
+    now = [100.0]
+    throttle._now = lambda: now[0]
+    throttle.failed("a")
+    now[0] = 200.0
+    throttle.failed("b")
+    assert "a" not in throttle._failed
+    assert "b" in throttle._failed

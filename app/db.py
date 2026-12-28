@@ -415,9 +415,14 @@ class Database:
         self.conn.commit()
 
     def shift_questions(self, event_id: str, author: str, from_idx: int) -> None:
+        """Сдвигает idx > from_idx на единицу; два шага исключают конфликты PK."""
         self.conn.execute(
-            "UPDATE questions SET idx=idx-1 WHERE event_id=? AND author=? AND idx>?",
+            "UPDATE questions SET idx=-idx WHERE event_id=? AND author=? AND idx>?",
             (event_id, author, int(from_idx)),
+        )
+        self.conn.execute(
+            "UPDATE questions SET idx=-idx-1 WHERE event_id=? AND author=? AND idx<0",
+            (event_id, author),
         )
         self.conn.commit()
 

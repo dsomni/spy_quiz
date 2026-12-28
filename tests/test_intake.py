@@ -490,3 +490,15 @@ def test_build_warns_when_fallback_fails(world, monkeypatch):
     assert report["ok"] is True
     assert any("резервный комплект не пересоздан" in w["problem"] for w in report["warnings"])
     assert (settings.events_dir / "acct" / "questions.json").is_file()
+
+
+def test_shift_questions_repeated(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    for idx in range(1, 5):
+        db.upsert_question("acct", "alice", idx, question_md=f"В{idx}", answer_md="О")
+    db.delete_question("acct", "alice", 2)
+    db.shift_questions("acct", "alice", 2)
+    db.delete_question("acct", "alice", 1)
+    db.shift_questions("acct", "alice", 1)
+    assert [q["idx"] for q in db.list_questions("acct", "alice")] == [1, 2]
