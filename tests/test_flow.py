@@ -178,6 +178,35 @@ def test_admin_login_rate_limit(world):
     assert r.status_code == 429
 
 
+def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):
+    client, slug, db = world
+    page = client.get("/admin/events/mock/preview")
+    assert page.status_code == 200 and "Спойлеры скрыты" in page.text
+    assert "Какой город" not in page.text
+    r = client.post(
+        "/admin/events/mock/preview/unlock",
+        data={"_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    page = client.get("/admin/events/mock/preview")
+    assert "Какой город" in page.text
+    # остальные вкладки не содержат текстов вопросов
+    assert "Какой город" not in client.get("/admin/events/mock?tab=overview").text
+    assert "Какой город" not in client.get("/admin/events/mock?tab=presentations").text
+    # TTL 10 минут
+    real = time.time
+    monkeypatch.setattr("app.main.time.time", lambda: real() + 601)
+    assert "Какой город" not in client.get("/admin/events/mock/preview").text
+    monkeypatch.undo()
+    client.post(
+        "/admin/events/mock/preview/hide",
+        data={"_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    assert "Какой город" not in client.get("/admin/events/mock/preview").text
+
+
 def test_admin_disabled_returns_503(tmp_path, monkeypatch):
     settings = Settings(
         port=8000,

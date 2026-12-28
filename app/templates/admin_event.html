@@ -12,7 +12,7 @@
   </div>
 </div>
 <nav class="tabs">
-  {% for key, label in [('overview','Обзор'),('presentations','Презентации'),('preview','Просмотр'),('settings','Настройки'),('fallback','Резервный комплект')] %}
+  {% for key, label in [('overview','Обзор'),('presentations','Презентации'),('preview','Просмотр (спойлеры)'),('settings','Настройки'),('fallback','Резервный комплект')] %}
   <a class="{{ 'active' if v.tab == key }}" href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
   {% endfor %}
 </nav>

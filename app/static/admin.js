@@ -4,7 +4,12 @@
   function openDeleteDialog(id, name) {
     const dialog = document.getElementById('delete-dialog');
     if (!dialog) return;
-    const form = document.getElementById('delete-form');
+    const previewBtn = document.querySelector('[data-open-preview]');
+  if (previewBtn) previewBtn.addEventListener('click', () => {
+    const d = document.getElementById('preview-dialog');
+    if (d) d.showModal();
+  });
+  const form = document.getElementById('delete-form');
     const label = document.getElementById('delete-id-label');
     const input = document.getElementById('delete-confirm');
     if (form) form.action = '/admin/events/' + encodeURIComponent(id) + '/delete';
@@ -20,6 +25,11 @@
       const d = e.target.closest('dialog');
       if (d) d.close();
     }
+  });
+  const previewBtn = document.querySelector('[data-open-preview]');
+  if (previewBtn) previewBtn.addEventListener('click', () => {
+    const d = document.getElementById('preview-dialog');
+    if (d) d.showModal();
   });
   const form = document.getElementById('delete-form');
   if (form) form.addEventListener('submit', (e) => {

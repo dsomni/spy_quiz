@@ -878,6 +878,86 @@ def create_app() -> FastAPI:
         flash(request, "Мероприятие создано", "ok")
         return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
 
+    def _preview_unlocked(request: Request) -> bool:
+        ts = request.session.get("preview_unlocked") or 0
+        try:
+            return bool(ts) and time.time() - float(ts) < 600
+        except (TypeError, ValueError):
+            return False
+
+    @app.get(
+        "/admin/events/{event_id}/preview",
+        response_class=HTMLResponse,
+        dependencies=[Depends(require_admin)],
+    )
+    def admin_preview(request: Request, event_id: str):
+        from .render import html_with_images
+
+        with G.LOCK:
+            ev = event(event_id)
+            g = load_ticked(event_id)
+            urls = g.public_images
+            used = {q.id for rnd in g.data.rounds for q in rnd}
+            all_questions = []
+            for q in g.data.questions:
+                all_questions.append(
+                    {
+                        "num": q.num,
+                        "round": q.round,
+                        "author": q.author,
+                        "html": html_with_images(g, q.question_html, urls),
+                        "image": urls.get(q.question_image or ""),
+                        "answer": html_with_images(g, q.answer_html, urls),
+                        "accepted": html_with_images(g, q.accepted_html, urls),
+                        "comment": html_with_images(g, q.comment_html, urls),
+                        "answer_image": urls.get(q.answer_image or ""),
+                        "time": q.time_sec,
+                        "unused": q.id not in used,
+                    }
+                )
+            authors = sorted(g.data.authors)
+            rounds = list(range(1, len(g.data.rounds) + 1))
+        author = request.query_params.get("author", "")
+        round_filter = request.query_params.get("round", "")
+        show_authors = request.query_params.get("authors") == "1"
+        questions = [
+            q
+            for q in all_questions
+            if (not author or q["author"] == author)
+            and (not round_filter or str(q["round"]) == round_filter)
+        ]
+        return page(
+            "admin_preview.html",
+            admin_view(
+                request,
+                event=ev,
+                unlocked=_preview_unlocked(request),
+                questions=questions,
+                authors=authors,
+                rounds=rounds,
+                show_authors=show_authors,
+                selected_author=author,
+                selected_round=round_filter,
+                title=f"Просмотр — {ev['name']}",
+            ),
+        )
+
+    @app.post("/admin/events/{event_id}/preview/unlock")
+    def admin_preview_unlock(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
+        require_admin(request)
+        check_csrf(request, csrf)
+        with G.LOCK:
+            event(event_id)
+        request.session["preview_unlocked"] = time.time()
+        return RedirectResponse(f"/admin/events/{event_id}/preview", status_code=303)
+
+    @app.post("/admin/events/{event_id}/preview/hide")
+    def admin_preview_hide(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
+        require_admin(request)
+        check_csrf(request, csrf)
+        request.session["preview_unlocked"] = 0
+        return RedirectResponse(f"/admin/events/{event_id}/preview", status_code=303)
+
     def fallback_file(event_id: str) -> FileResponse:
         from .fallback import ensure_fallback
 
