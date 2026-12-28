@@ -344,3 +344,24 @@ def test_deadline_timezone_offset(world):
     assert r.status_code == 303
     expected = datetime(2030, 1, 1, 20, 0, tzinfo=UTC).timestamp()
     assert abs(db.get_event("acct")["intake_deadline_ts"] - expected) < 1
+
+
+def test_rebuild_rejected_outside_setup(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    db.upsert_question("acct", "alice", 1, question_md="Вопрос", answer_md="Ответ")
+    report = service.build_questions_from_db(settings, db, "acct")
+    assert report["ok"], report
+    path = settings.events_dir / "acct" / "questions.json"
+    before = path.read_bytes()
+    db.save_game("acct", phase="READY", round=1, pos=None, step=0, version=1)
+    token = re.findall(
+        r'name="_csrf" value="([^"]+)"', client.get("/admin/events/acct?tab=questions").text
+    )[0]
+    r = client.post(
+        "/admin/events/acct/intake/rebuild",
+        data={"_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Сначала сбросьте игру" in r.text
+    assert path.read_bytes() == before

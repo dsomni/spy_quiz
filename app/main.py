@@ -2538,6 +2538,9 @@ def create_app() -> FastAPI:
 
     # ---------- управление приёмом в админке (ТЗ 5.3, 9) ----------
     def _close_intake(event_id: str) -> tuple[bool, str]:
+        row = db().load_game(event_id) or {}
+        if (row.get("phase") or "SETUP") != "SETUP":
+            return False, "Сначала сбросьте игру"
         report = service.build_questions_from_db(settings(), db(), event_id)
         if not report["ok"]:
             return False, "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"])
@@ -2589,7 +2592,10 @@ def create_app() -> FastAPI:
             ev = event(event_id)
             if ev.get("access_mode") != "accounts":
                 raise HTTPException(404, "мероприятие не найдено")
-            if ev.get("intake_open"):
+            row = db().load_game(event_id) or {}
+            if (row.get("phase") or "SETUP") != "SETUP":
+                flash(request, "Сначала сбросьте игру", "bad")
+            elif ev.get("intake_open"):
                 flash(request, "Сначала закройте приём", "bad")
             else:
                 ok, message = _close_intake(event_id)
