@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Вход в админку — ЧГК с кротами</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/admin.css">
+</head>
+<body class="admin-login-body">
+<main class="login-card">
+  <h1>ЧГК с кротами</h1>
+  <p class="muted">Вход в панель ведущего</p>
+  {% if v.error %}<div class="flash flash-bad" role="alert">{{ v.error }}</div>{% endif %}
+  {% if not v.disabled %}
+  <form method="post" action="/admin/login" class="login-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <input type="hidden" name="next" value="{{ v.next }}">
+    <label>Логин<input name="username" autocomplete="username" required autofocus></label>
+    <label>Пароль<input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="btn btn-primary" type="submit">Войти</button>
+  </form>
+  {% endif %}
+</main>
+</body>
+</html>

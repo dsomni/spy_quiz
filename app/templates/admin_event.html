@@ -1,0 +1,102 @@
+{% extends 'admin_base.html' %}
+{% block title %}{{ v.event.name }} — админка{% endblock %}
+{% block content %}
+<nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <b>{{ v.event.name }}</b></nav>
+<div class="admin-page-head">
+  <div><h1>{{ v.event.name }}</h1><p class="muted"><code>{{ v.event.id }}</code> · <span class="badge badge-info">{{ v.phase }}</span></p></div>
+  <div class="admin-actions">
+    <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">Пульт</a>
+    <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/tv">ТВ</a>
+    <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/join">Вход</a>
+    <button class="btn btn-danger btn-sm" type="button" data-delete="{{ v.event.id }}" data-name="{{ v.event.name }}">Удалить</button>
+  </div>
+</div>
+<nav class="tabs">
+  {% for key, label in [('overview','Обзор'),('presentations','Презентации'),('preview','Просмотр'),('settings','Настройки'),('fallback','Резервный комплект')] %}
+  <a class="{{ 'active' if v.tab == key }}" href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
+  {% endfor %}
+</nav>
+{% if v.tab == 'overview' %}
+<section class="panel">
+  <h2>Обзор</h2>
+  <p>Статус: <b>{{ v.phase }}</b> · авторов: {{ v.authors }} · вопросов: {{ v.questions }} · предупреждений: {{ v.warnings|length }}</p>
+  <div class="link-grid">
+    <div><b>Пульт ведущего</b><a href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">{{ v.event.host_slug }}</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/host.svg" alt="QR ведущего"></div>
+    <div><b>ТВ</b><a href="/e/{{ v.event.id }}/tv">открыть ТВ</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/join.svg" alt="QR игроков"></div>
+  </div>
+  <div class="admin-actions">
+    <form method="post" action="/admin/events/{{ v.event.id }}/reset" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary">Сбросить игру</button></form>
+    <form method="post" action="/admin/events/{{ v.event.id }}/regen-slug" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary">Перевыпустить ссылку ведущего</button></form>
+    <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/totals.csv">Скачать итоги (CSV)</a>
+    {% if v.snapshot %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/state.json">Скачать состояние (JSON)</a>{% endif %}
+  </div>
+  {% if v.warnings %}<h3>Предупреждения импорта</h3><ul class="warn-list">{% for w in v.warnings %}<li><code>{{ w.id }}</code>: {{ w.problem }}</li>{% endfor %}</ul>{% endif %}
+</section>
+{% elif v.tab == 'presentations' %}
+<section class="panel">
+  <h2>Презентации авторов</h2>
+  <p class="muted">Файлы лежат в <code>events/{{ v.event.id }}/source/</code>. Имя файла — логин автора. Изменения возможны только в фазе SETUP.</p>
+  {% if v.sources %}
+  <div class="source-list">
+    {% for s in v.sources %}
+    <div class="source-row"><b>{{ s.login }}</b><span class="muted">{{ s.count }} вопросов · {{ (s.size / 1024)|round }} КБ</span></div>
+    {% endfor %}
+  </div>
+  {% else %}<div class="empty-state">Презентаций пока нет.</div>{% endif %}
+  <form method="post" action="/admin/events/{{ v.event.id }}/sources" enctype="multipart/form-data" class="upload-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <input type="file" name="files" accept=".pptx" multiple required>
+    <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Загрузить презентации</button>
+    {% if v.phase != 'SETUP' %}<span class="muted">Сначала сбросьте игру.</span>{% endif %}
+  </form>
+  <p><a class="btn btn-secondary btn-sm" href="/admin/template.pptx">Скачать шаблон</a></p>
+</section>
+{% elif v.tab == 'preview' %}
+<section class="panel">
+  <h2>Просмотр вопросов</h2>
+  <p>Здесь видны тексты вопросов, ответы и картинки. По умолчанию они скрыты.</p>
+  <a class="btn btn-primary" href="/admin/events/{{ v.event.id }}/preview">Открыть окно просмотра</a>
+</section>
+{% elif v.tab == 'settings' %}
+<section class="panel">
+  <h2>Настройки</h2>
+  <p class="muted">Изменение настроек и правил доступно только в фазе SETUP.</p>
+  <form method="post" action="/admin/events/{{ v.event.id }}/settings" class="settings-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <label>Название<input name="name" value="{{ v.event.name }}"></label>
+    <label>Минимум вопросов на автора<input name="min_per_author" type="number" min="1" value="{{ v.event.min_per_author }}"></label>
+    <label>Seed (перемешивание раундов)<input name="seed" type="number" value="{{ v.event.seed }}"></label>
+    <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Сохранить</button>
+    <button class="btn btn-secondary" type="submit" name="shuffle" value="1" {{ 'disabled' if v.phase != 'SETUP' }}>Перемешать раунды</button>
+  </form>
+  <h3>Правила</h3>
+  <form method="post" action="/admin/events/{{ v.event.id }}/rules" class="settings-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <textarea name="rules" rows="12">{{ v.rules }}</textarea>
+    <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Сохранить правила</button>
+    <button class="btn btn-secondary" type="submit" name="reset" value="1" {{ 'disabled' if v.phase != 'SETUP' }}>Вернуть по умолчанию</button>
+  </form>
+</section>
+{% elif v.tab == 'fallback' %}
+<section class="panel">
+  <h2>Резервный комплект</h2>
+  <p>Статус: {{ 'готов' if v.fallback else 'не создан' }}. Скачивание всегда пересобирает комплект по текущим вопросам и составу.</p>
+  <div class="admin-actions">
+    <form method="post" action="/admin/events/{{ v.event.id }}/fallback" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-primary">{{ 'Пересоздать' if v.fallback else 'Создать' }} комплект</button></form>
+    {% if v.fallback %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/fallback/game.html">Скачать HTML</a>{% endif %}
+  </div>
+</section>
+{% endif %}
+<dialog id="delete-dialog" class="admin-dialog">
+  <form method="post" action="/admin/events/__ID__/delete" id="delete-form">
+    <h2>Удалить мероприятие?</h2>
+    <p>Для подтверждения введите id: <b id="delete-id-label"></b></p>
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <input name="confirm_id" id="delete-confirm" autocomplete="off" placeholder="id мероприятия">
+    <div class="dialog-actions">
+      <button class="btn btn-secondary" type="button" data-close>Отмена</button>
+      <button class="btn btn-danger" type="submit">Удалить навсегда</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}

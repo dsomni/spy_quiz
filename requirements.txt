@@ -44,6 +44,8 @@ idna==3.22
     #   httpx
 iniconfig==2.3.1
     # via pytest
+itsdangerous==2.2.0
+    # via chgk-moles
 jinja2==3.1.6
     # via chgk-moles
 lxml==6.2.1

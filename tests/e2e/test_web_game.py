@@ -10,7 +10,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from .conftest import current_slug, shot
+from .conftest import admin_post, current_slug, shot
 
 TV = {"viewport": {"width": 1920, "height": 1080}}
 HOST = {"viewport": {"width": 1280, "height": 900}}
@@ -98,12 +98,8 @@ def qr_loaded(page, sel):
 
 def world_reset(server):
     """Сброс игры через админку (нужно между прогонами: сервер один на сессию)."""
-    import urllib.request
-
-    req = urllib.request.Request(
-        f"{server['base']}/admin/{server['key']}/mock/reset", method="POST", data=b""
-    )
-    urllib.request.urlopen(req, timeout=10).read()
+    r = admin_post(server, "/admin/events/mock/reset")
+    assert r.status in (200, 303), r.status
 
 
 class Host:

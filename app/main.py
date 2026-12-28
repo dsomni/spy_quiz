@@ -5,15 +5,18 @@ import logging
 import os
 import secrets
 import sys
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
 import segno
-from fastapi import FastAPI, Form, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.sessions import SessionMiddleware
 
 from . import config, service
 from . import game as G
@@ -72,13 +75,24 @@ def create_app() -> FastAPI:
                     + str(settings.port),
                     flush=True,
                 )
-        print(f"Админка: {settings.public_url}/admin/{settings.host_key}", flush=True)
+        if not settings.admin_configured:
+            log.warning("ADMIN_USERNAME/ADMIN_PASSWORD не заданы — админка будет отвечать 503")
+        print(f"Админка: {settings.public_url}/admin", flush=True)
         try:
             yield
         finally:
             app.state.db.close()
 
+    initial = get_settings()
     app = FastAPI(title="ЧГК с кротами", lifespan=lifespan, docs_url=None, redoc_url=None)
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=initial.resolve_secret_key(),
+        session_cookie="spyquiz_admin",
+        max_age=12 * 60 * 60,
+        same_site="lax",
+        https_only=initial.public_url.startswith("https://"),
+    )
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     # ---------- помощники ----------
@@ -87,12 +101,6 @@ def create_app() -> FastAPI:
 
     def db() -> Database:
         return app.state.db
-
-    def check_key(key: str) -> None:
-        """Сравнение ключа ведущего за постоянное время (и без падения на не-ASCII)."""
-        expected = settings().host_key or ""
-        if not expected or not secrets.compare_digest(key.encode(), expected.encode()):
-            raise HTTPException(403, "неверный ключ ведущего")
 
     def event(event_id: str) -> dict:
         # одно соединение SQLite на все потоки (команды — в threadpool, остальное — в event loop):
@@ -110,9 +118,9 @@ def create_app() -> FastAPI:
             raise HTTPException(403, "ссылка ведущего недействительна")
         return ev
 
-    def page(template: str, v: dict) -> HTMLResponse:
+    def page(template: str, v: dict, status_code: int = 200) -> HTMLResponse:
         html = templates.env.get_template(template).render(v=v)
-        return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+        return HTMLResponse(html, status_code=status_code, headers={"Cache-Control": "no-store"})
 
     def fragment(v: dict, template: str, version: int | None) -> Response:
         """304, если версия не изменилась, иначе HTML-фрагмент.
@@ -213,85 +221,330 @@ def create_app() -> FastAPI:
             return fragment(v, "_app_player.html", v_param if error is None else None)
 
     # ---------- админка ----------
-    @app.get("/admin/{key}", response_class=HTMLResponse)
-    def admin(key: str):
-        check_key(key)
-        rows = []
+    class AdminLoginRequired(Exception):
+        def __init__(self, next_url: str):
+            self.next_url = next_url
+
+    @app.exception_handler(AdminLoginRequired)
+    async def _admin_login_required(request: Request, exc: AdminLoginRequired):
+        return RedirectResponse(
+            f"/admin/login?next={quote(exc.next_url, safe='/')}", status_code=303
+        )
+
+    def csrf_token(request: Request) -> str:
+        token = request.session.get("csrf_token")
+        if not token:
+            token = secrets.token_urlsafe(32)
+            request.session["csrf_token"] = token
+        return token
+
+    def check_csrf(request: Request, token: str | None) -> None:
+        expected = request.session.get("csrf_token") or ""
+        if (
+            not expected
+            or not token
+            or not secrets.compare_digest(token.encode(), expected.encode())
+        ):
+            raise HTTPException(403, "неверный CSRF-токен")
+
+    def flash(request: Request, text: str, kind: str = "ok") -> None:
+        request.session.setdefault("_flash", []).append({"text": text, "kind": kind})
+
+    def admin_view(request: Request, **kwargs) -> dict:
+        v = dict(kwargs)
+        v["csrf"] = csrf_token(request)
+        v["admin_username"] = settings().admin_username or ""
+        v["flash"] = request.session.pop("_flash", [])
+        return v
+
+    def require_admin(request: Request) -> None:
+        if not settings().admin_configured:
+            raise HTTPException(
+                503, "Админка не настроена: задайте ADMIN_USERNAME и ADMIN_PASSWORD."
+            )
+        if not request.session.get("admin"):
+            next_url = request.url.path
+            if request.headers.get("HX-Request") == "true":
+                raise HTTPException(
+                    401,
+                    "Требуется вход",
+                    headers={"HX-Redirect": f"/admin/login?next={quote(next_url, safe='/')}"},
+                )
+            raise AdminLoginRequired(next_url)
+
+    def safe_next(value: str) -> str:
+        return value if value.startswith("/admin") and not value.startswith("//") else "/admin"
+
+    _failed: dict[str, list[float]] = {}
+    _failed_lock = threading.Lock()
+
+    def client_ip(request: Request) -> str:
+        if settings().trust_proxy:
+            xff = request.headers.get("x-forwarded-for")
+            if xff:
+                return xff.split(",")[0].strip()
+        return request.client.host if request.client else "?"
+
+    def login_blocked(ip: str) -> bool:
+        now = time.monotonic()
+        with _failed_lock:
+            times = [t for t in _failed.get(ip, []) if now - t < 600]
+            if times:
+                _failed[ip] = times
+            else:
+                _failed.pop(ip, None)
+            return len(times) >= 5
+
+    def login_failed(ip: str) -> None:
+        with _failed_lock:
+            _failed.setdefault(ip, []).append(time.monotonic())
+
+    def login_ok(ip: str) -> None:
+        with _failed_lock:
+            _failed.pop(ip, None)
+
+    @app.get("/admin/login", response_class=HTMLResponse)
+    def admin_login_page(request: Request, next: str = "/admin", error: str = ""):
+        if not settings().admin_configured:
+            return page(
+                "admin_login.html",
+                admin_view(
+                    request,
+                    error="Админка не настроена: задайте ADMIN_USERNAME и ADMIN_PASSWORD.",
+                    next="/admin",
+                    disabled=True,
+                ),
+                status_code=503,
+            )
+        if request.session.get("admin"):
+            return RedirectResponse(safe_next(next), status_code=303)
+        return page("admin_login.html", admin_view(request, error=error, next=next, disabled=False))
+
+    @app.post("/admin/login")
+    def admin_login(
+        request: Request,
+        username: str = Form(""),
+        password: str = Form(""),
+        csrf: str = Form("", alias="_csrf"),
+        next: str = Form("/admin"),
+    ):
+        if not settings().admin_configured:
+            raise HTTPException(503, "Админка не настроена")
+        check_csrf(request, csrf)
+        ip = client_ip(request)
+        if login_blocked(ip):
+            return page(
+                "admin_login.html",
+                admin_view(
+                    request,
+                    error="Слишком много попыток. Подождите 10 минут.",
+                    next=next,
+                    disabled=False,
+                ),
+                status_code=429,
+            )
+        ok_user = secrets.compare_digest(
+            username.encode(), (settings().admin_username or "").encode()
+        )
+        ok_pass = secrets.compare_digest(
+            password.encode(), (settings().admin_password or "").encode()
+        )
+        if not (ok_user and ok_pass):
+            login_failed(ip)
+            return page(
+                "admin_login.html",
+                admin_view(request, error="Неверный логин или пароль.", next=next, disabled=False),
+                status_code=401,
+            )
+        login_ok(ip)
+        request.session.clear()
+        request.session["admin"] = True
+        request.session["csrf_token"] = secrets.token_urlsafe(32)
+        request.session["preview_unlocked"] = 0
+        return RedirectResponse(safe_next(next), status_code=303)
+
+    @app.post("/admin/logout")
+    def admin_logout(request: Request, csrf: str = Form("", alias="_csrf")):
+        check_csrf(request, csrf)
+        request.session.clear()
+        return RedirectResponse("/admin/login", status_code=303)
+
+    @app.get("/admin", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
+    def admin_events(request: Request):
         with G.LOCK:
+            events = []
             for ev in db().list_events():
                 row = db().load_game(ev["id"]) or {}
-                fb = settings().events_dir / ev["id"] / "fallback"
-                rows.append(
+                authors = questions = warnings = 0
+                try:
+                    data = service.event_data(settings().events_dir, ev)
+                    authors, questions, warnings = (
+                        len(data.authors),
+                        len(data.questions),
+                        len(data.warnings),
+                    )
+                except Exception:  # noqa: BLE001 — карточка не должна падать из-за битого questions.json
+                    pass
+                fb = settings().events_dir / ev["id"] / "fallback" / f"{ev['id']}_game.html"
+                events.append(
                     {
                         "id": ev["id"],
                         "name": ev["name"],
-                        "slug": ev["host_slug"],
-                        "phase": row.get("phase") or "не начато",
-                        "host_url": service.host_url(
-                            settings().public_url, ev["id"], ev["host_slug"]
-                        ),
-                        "fallback": (fb / f"{ev['id']}_game.html").is_file(),
+                        "phase": row.get("phase") or "SETUP",
+                        "authors": authors,
+                        "questions": questions,
+                        "warnings": warnings,
+                        "fallback": fb.is_file(),
+                        "is_mock": bool(ev["is_mock"]),
+                        "managed": (settings().events_dir / ev["id"] / ".managed").is_file(),
                     }
                 )
-        return page("admin.html", {"events": rows, "key": key})
+        return page("admin_events.html", admin_view(request, events=events, title="Мероприятия"))
 
-    @app.post("/admin/{key}/create")
-    def admin_create(key: str, id: str = Form(...), name: str = Form("")):
-        check_key(key)
+    @app.get(
+        "/admin/events/{event_id}",
+        response_class=HTMLResponse,
+        dependencies=[Depends(require_admin)],
+    )
+    def admin_event(request: Request, event_id: str, tab: str = "overview"):
+        with G.LOCK:
+            ev = event(event_id)
+            row = db().load_game(event_id) or {}
+            phase = row.get("phase") or "SETUP"
+            data = None
+            authors = questions = 0
+            warnings: list[dict] = []
+            try:
+                data = service.event_data(settings().events_dir, ev)
+                authors, questions = len(data.authors), len(data.questions)
+                warnings = list(data.warnings)
+            except Exception as e:  # noqa: BLE001 — ошибки импорта показываем, но не тексты вопросов
+                warnings = [{"id": "-", "problem": str(e)}]
+            fallback = (
+                settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
+            ).is_file()
+            source_dir = settings().events_dir / event_id / "source"
+            sources = []
+            if source_dir.is_dir():
+                for path in sorted(source_dir.glob("*.pptx")):
+                    if path.name.startswith("~$"):
+                        continue
+                    login = path.stem.strip().lower()
+                    count = sum(1 for q in (data.questions if data else []) if q.author == login)
+                    sources.append(
+                        {
+                            "login": login,
+                            "name": path.name,
+                            "count": count,
+                            "size": path.stat().st_size,
+                            "mtime": path.stat().st_mtime,
+                        }
+                    )
+            rules = service.rules_text(settings().events_dir, event_id)
+            snapshot = (
+                settings().events_dir / event_id / "fallback" / f"{event_id}_state.json"
+            ).is_file()
+        return page(
+            "admin_event.html",
+            admin_view(
+                request,
+                event=ev,
+                phase=phase,
+                tab=tab,
+                data=data,
+                authors=authors,
+                questions=questions,
+                warnings=warnings,
+                fallback=fallback,
+                sources=sources,
+                rules=rules,
+                snapshot=snapshot,
+                title=ev["name"],
+            ),
+        )
+
+    @app.post("/admin/create")
+    def admin_create(
+        request: Request,
+        id: str = Form(...),
+        name: str = Form(""),
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
         with G.LOCK:
             try:
-                service.create_event(
+                ev = service.create_event(
                     db(), settings().events_dir, id.strip().lower(), name.strip() or None
                 )
             except service.RuleError as e:
-                return RedirectResponse(f"/admin/{key}?error={e}", status_code=303)
-            ev = db().get_event(id.strip().lower())
-            assert ev is not None  # create_event только что вставил строку
-            service.announce_host_link(settings().public_url, ev["id"], ev["host_slug"])
+                flash(request, str(e), "bad")
+                return RedirectResponse("/admin", status_code=303)
             from .fallback import ensure_fallback
 
             ensure_fallback(settings(), ev, db())
-        return RedirectResponse(f"/admin/{key}", status_code=303)
+        flash(request, "Мероприятие создано", "ok")
+        return RedirectResponse("/admin", status_code=303)
 
-    @app.post("/admin/{key}/mock")
-    def admin_mock(key: str, id: str = Form("mock")):
-        check_key(key)
+    @app.post("/admin/mock")
+    def admin_mock(request: Request, id: str = Form("mock"), csrf: str = Form("", alias="_csrf")):
+        require_admin(request)
+        check_csrf(request, csrf)
         with G.LOCK:
             try:
                 ev = service.create_mock_event(
                     db(), settings().events_dir, id.strip().lower() or "mock"
                 )
             except service.RuleError as e:
-                return RedirectResponse(f"/admin/{key}?error={e}", status_code=303)
+                flash(request, str(e), "bad")
+                return RedirectResponse("/admin", status_code=303)
+            (settings().events_dir / ev["id"] / ".managed").write_text(
+                "created from admin\n", encoding="utf-8"
+            )
             service.announce_host_link(settings().public_url, ev["id"], ev["host_slug"])
             from .fallback import ensure_fallback
 
             ensure_fallback(settings(), ev, db())
-        return RedirectResponse(f"/admin/{key}", status_code=303)
+        flash(request, "Демо-мероприятие создано", "ok")
+        return RedirectResponse("/admin", status_code=303)
 
-    @app.post("/admin/{key}/{event_id}/reset")
-    def admin_reset(key: str, event_id: str):
-        check_key(key)
+    @app.post("/admin/events/{event_id}/reset")
+    def admin_reset(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
+        require_admin(request)
+        check_csrf(request, csrf)
         with G.LOCK:
             event(event_id)
             service.reset_game(db(), event_id)
-        return RedirectResponse(f"/admin/{key}", status_code=303)
+        flash(request, "Игра сброшена", "ok")
+        return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
 
-    @app.post("/admin/{key}/{event_id}/delete")
-    def admin_delete(key: str, event_id: str):
-        check_key(key)
+    @app.post("/admin/events/{event_id}/delete")
+    def admin_delete(
+        request: Request,
+        event_id: str,
+        csrf: str = Form("", alias="_csrf"),
+        confirm_id: str = Form(""),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        if confirm_id != event_id:
+            flash(request, "Для удаления введите id мероприятия", "bad")
+            return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
         with G.LOCK:
             service.delete_event(db(), settings().events_dir, event_id, settings().data_dir)
-        return RedirectResponse(f"/admin/{key}", status_code=303)
+        flash(request, "Мероприятие удалено", "ok")
+        return RedirectResponse("/admin", status_code=303)
 
-    @app.post("/admin/{key}/{event_id}/fallback")
-    def admin_fallback(key: str, event_id: str):
-        check_key(key)
+    @app.post("/admin/events/{event_id}/fallback")
+    def admin_fallback(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
+        require_admin(request)
+        check_csrf(request, csrf)
         with G.LOCK:
             from .fallback import ensure_fallback
 
             ensure_fallback(settings(), event(event_id), db(), force=True)
-        return RedirectResponse(f"/admin/{key}", status_code=303)
+        flash(request, "Резервный комплект пересоздан", "ok")
+        return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
 
     def fallback_file(event_id: str) -> FileResponse:
         from .fallback import ensure_fallback
@@ -301,10 +554,18 @@ def create_app() -> FastAPI:
             ensure_fallback(settings(), event(event_id), db(), force=True)
         return FileResponse(path, filename=f"{event_id}_game.html", media_type="text/html")
 
-    @app.get("/admin/{key}/{event_id}/fallback/game.html")
-    def admin_fallback_download(key: str, event_id: str):
-        check_key(key)
+    @app.get("/admin/events/{event_id}/fallback/game.html", dependencies=[Depends(require_admin)])
+    def admin_fallback_download(event_id: str):
         return fallback_file(event_id)
+
+    @app.get("/admin/template.pptx", dependencies=[Depends(require_admin)])
+    def admin_template():
+        path = Path(__file__).resolve().parent.parent / "template.pptx"
+        return FileResponse(
+            path,
+            filename="template.pptx",
+            media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        )
 
     # ---------- экраны ----------
     @app.get("/e/{event_id}/tv", response_class=HTMLResponse)

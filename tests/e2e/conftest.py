@@ -17,7 +17,8 @@ pytest.importorskip("playwright", reason="Playwright не установлен (
 
 ROOT = Path(__file__).resolve().parents[2]
 ARTIFACTS = ROOT / "artifacts" / "e2e"
-KEY = "e2ekey"
+ADMIN_USER = "admin"
+ADMIN_PASS = "secret"
 
 
 def _free_port() -> int:
@@ -26,12 +27,48 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _login(client) -> None:
+    html = client.get("/admin/login").text
+    m = re.search(r'name="_csrf" value="([^"]+)"', html)
+    assert m is not None, html[:200]
+    r = client.post(
+        "/admin/login",
+        data={
+            "username": ADMIN_USER,
+            "password": ADMIN_PASS,
+            "_csrf": m.group(1),
+            "next": "/admin",
+        },
+    )
+    assert r.status_code in (200, 303), r.status_code
+
+
+def _csrf(client) -> str:
+    html = client.get("/admin").text
+    m = re.search(r'name="_csrf" value="([^"]+)"', html)
+    assert m is not None, html[:200]
+    return m.group(1)
+
+
+def admin_post(server, path: str, data: dict | None = None):
+    """POST в админку с логином и CSRF (нужен между прогонами: сервер один на сессию)."""
+    import httpx
+
+    with httpx.Client(base_url=server["base"], follow_redirects=False) as client:
+        _login(client)
+        payload = dict(data or {})
+        payload["_csrf"] = _csrf(client)
+        return client.post(path, data=payload)
+
+
 def current_slug(server) -> str:
     """Актуальный slug ведущего (меняется командой «Перевыпустить QR ведущего»)."""
-    import urllib.request
+    import httpx
 
-    html = urllib.request.urlopen(f"{server['base']}/admin/{server['key']}", timeout=10).read()
-    m = re.search(r'href="/e/mock/h/([A-Za-z0-9_-]+)"', html.decode())
+    with httpx.Client(base_url=server["base"], follow_redirects=False) as client:
+        _login(client)
+        html = client.get("/admin/events/mock").text
+    m = re.search(r'href="/e/mock/h/([A-Za-z0-9_-]+)"', html)
     assert m is not None, "на странице админки нет ссылки ведущего"
     return m.group(1)
 
@@ -57,7 +94,8 @@ def server(tmp_path_factory):
     env = {
         **os.environ,
         "PORT": str(port),
-        "HOST_KEY": KEY,
+        "ADMIN_USERNAME": ADMIN_USER,
+        "ADMIN_PASSWORD": ADMIN_PASS,
         "DATA_DIR": str(tmp / "data"),
         "EVENTS_DIR": str(tmp / "events"),
         "PUBLIC_URL": f"http://127.0.0.1:{port}",
@@ -87,25 +125,24 @@ def server(tmp_path_factory):
 
         for _ in range(100):
             try:
-                with urllib.request.urlopen(f"{base}/admin/{KEY}", timeout=1) as r:
+                with urllib.request.urlopen(f"{base}/admin/login", timeout=1) as r:
                     if r.status == 200:
                         break
             except OSError:
                 time.sleep(0.2)
         else:
             pytest.fail("сервер не поднялся")
-        from playwright.sync_api import sync_playwright
+        import httpx
 
-        with sync_playwright() as p:
-            req = p.request.new_context(base_url=base)
-            r = req.post(f"/admin/{KEY}/mock", form={"id": "mock"}, max_redirects=0)
-            assert r.status in (200, 303), r.status
-            page = req.get(f"/admin/{KEY}").text()
-            req.dispose()
+        with httpx.Client(base_url=base, follow_redirects=False) as client:
+            _login(client)
+            r = client.post("/admin/mock", data={"id": "mock", "_csrf": _csrf(client)})
+            assert r.status_code in (200, 303), r.status_code
+            page = client.get("/admin/events/mock").text
         m = re.search(r'href="/e/mock/h/([A-Za-z0-9_-]+)"', page)
         assert m is not None, page[:200]
         slug = m.group(1)
-        yield {"base": base, "slug": slug, "key": KEY}
+        yield {"base": base, "slug": slug}
     finally:
         proc.terminate()
         try:

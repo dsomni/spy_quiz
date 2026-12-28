@@ -114,6 +114,10 @@ class Settings:
     data_dir: Path
     events_dir: Path
     public_url: str
+    admin_username: str | None = None
+    admin_password: str | None = None
+    secret_key: str | None = None
+    trust_proxy: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "Settings":
@@ -134,10 +138,35 @@ class Settings:
             data_dir=Path(env.get("DATA_DIR", "data")),
             events_dir=Path(env.get("EVENTS_DIR", "events")),
             public_url=public_url,
+            admin_username=env.get("ADMIN_USERNAME") or None,
+            admin_password=env.get("ADMIN_PASSWORD") or None,
+            secret_key=env.get("SECRET_KEY") or None,
+            trust_proxy=env.get("TRUST_PROXY", "").strip().lower() in ("1", "true", "yes", "on"),
         )
 
     def host_key_file(self) -> Path:
         return self.data_dir / "host_key"
+
+    def secret_key_file(self) -> Path:
+        return self.data_dir / "secret_key"
+
+    def resolve_secret_key(self) -> str:
+        """Ключ подписи сессий админки: из окружения либо data/secret_key (создаётся при старте)."""
+        if self.secret_key:
+            return self.secret_key
+        path = self.secret_key_file()
+        if path.is_file():
+            key = path.read_text(encoding="utf-8").strip()
+            if key:
+                return key
+        key = secrets.token_urlsafe(48)
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(key, encoding="utf-8")
+        return key
+
+    @property
+    def admin_configured(self) -> bool:
+        return bool(self.admin_username and self.admin_password)
 
     def resolve_host_key(self) -> str:
         """Ключ ведущего: из окружения либо из data/host_key (создаётся при первом старте)."""
