@@ -343,6 +343,7 @@ def delete_event(
     _CACHE.clear()
     if data_dir is not None:
         shutil.rmtree(Path(data_dir) / "public" / event_id, ignore_errors=True)
+        shutil.rmtree(Path(data_dir) / "uploads" / event_id, ignore_errors=True)
     managed = bool(ev["managed"])
     if managed:
         # демо и мероприятия, созданные из админки, удаляются целиком

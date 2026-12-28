@@ -379,3 +379,15 @@ def test_pages_before_first_build_and_reset(world):
     r = client.post("/admin/events/acct/reset", data={"_csrf": token}, follow_redirects=False)
     assert r.status_code == 303
     assert db.load_game("acct")["phase"] == "SETUP"
+
+
+def test_delete_event_removes_uploads(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    path = settings.data_dir / "uploads" / "acct" / "alice" / ("a" * 32 + ".png")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x")
+    service.delete_event(db, settings.events_dir, "acct", settings.data_dir)
+    assert not (settings.data_dir / "uploads" / "acct").exists()
+    service.create_accounts_event(db, settings.events_dir, "acct", name="Аккаунты")
+    assert I.quota_used(settings, "acct", "alice") == 0
