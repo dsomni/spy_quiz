@@ -13,7 +13,7 @@
 </div>
 <nav class="tabs">
   {% for key, label in [('overview','Обзор'),('presentations','Презентации'),('preview','Просмотр (спойлеры)'),('settings','Настройки'),('fallback','Резервный комплект')] %}
-  <a class="{{ 'active' if v.tab == key }}" href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
+  <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
   {% endfor %}
 </nav>
 {% if v.tab == 'overview' %}
@@ -86,10 +86,14 @@
   <h3>Правила</h3>
   <form method="post" action="/admin/events/{{ v.event.id }}/rules" class="settings-form">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-    <textarea name="rules" rows="12">{{ v.rules }}</textarea>
-    <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Сохранить правила</button>
-    <button class="btn btn-secondary" type="submit" name="reset" value="1" {{ 'disabled' if v.phase != 'SETUP' }}>Вернуть по умолчанию</button>
+    <textarea name="rules" rows="12" maxlength="20000">{{ v.rules }}</textarea>
+    <div class="admin-actions">
+      <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Сохранить правила</button>
+      <button class="btn btn-secondary" type="submit" name="reset" value="1" {{ 'disabled' if v.phase != 'SETUP' }}>Вернуть по умолчанию</button>
+    </div>
   </form>
+  <h3>Превью правил</h3>
+  <div class="rules-preview panel-inset">{{ v.rules_html|safe }}</div>
 </section>
 {% elif v.tab == 'fallback' %}
 <section class="panel">

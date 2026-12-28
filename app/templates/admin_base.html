@@ -10,6 +10,7 @@
 <script src="/static/admin.js" defer></script>
 </head>
 <body class="admin-body" hx-headers='{"X-CSRF-Token": "{{ v.csrf }}"}'>
+<a class="skip-link" href="#admin-main">К содержанию</a>
 <header class="admin-topbar">
   <a class="admin-brand" href="/admin">ЧГК с кротами <span>админка</span></a>
   <div class="admin-topbar-right">
@@ -25,7 +26,7 @@
   {% for f in v.flash %}<div class="flash flash-{{ f.kind }}">{{ f.text }}</div>{% endfor %}
 </div>
 {% endif %}
-<main class="admin-main">
+<main class="admin-main" id="admin-main">
 {% block content %}{% endblock %}
 </main>
 </body>
