@@ -788,7 +788,7 @@ def _snapshot_from_game(mock, tmp_path):
     for _ in g.round_questions():
         host_command(db, g, "skip_question", {}, t0)
         host_command(db, g, "next", {}, t0)
-    accuse(db, g, "u1", g.round_questions()[0].num, "u3", t0)
+    accuse(db, g, "u1", g.round_questions()[0].num, "u3")
     skip(db, g, "u2")
     db.set_team("mock", 1, "Синие")  # название команды менялось в SETUP, в снимке оно актуальное
     g.teams[1] = "Синие"
