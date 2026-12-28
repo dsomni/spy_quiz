@@ -522,6 +522,23 @@
     }
   }
 
+  // Длинные правила на ТВ не должны обрезаться: уменьшаем шрифт .rules-body,
+  // пока текст не влезет по высоте и ширине (в колонках контент уходит вправо).
+  function fitRulesText() {
+    if (!TV) return;
+    const body = document.querySelector('#tv .rules-body');
+    if (!body) return;
+    body.style.fontSize = '';
+    let size = parseFloat(getComputedStyle(body).fontSize);
+    const min = 24;
+    for (let i = 0; i < 20; i++) {
+      if (body.scrollHeight <= body.clientHeight + 1 && body.scrollWidth <= body.clientWidth + 1) break;
+      if (size <= min) break;
+      size = Math.max(min, size * 0.92);
+      body.style.fontSize = size + 'px';
+    }
+  }
+
   function render() {
     view = publicView(state);
     if (TV) {
@@ -530,6 +547,7 @@
       fitQuestionText();
       fitReviewText();
       fitRecapText();
+      fitRulesText();
     } else {
       let host = ViewsHost.render(state, view, checks(state), warnings(state));
       if (notice) host = host.replace('<h2>Управление</h2>', '<h2>Управление</h2><p class="checks ' + (notice.kind === 'bad' ? 'bad' : 'ok') + '">' + esc(notice.text) + '</p>');
@@ -569,7 +587,7 @@
       const m = ev.data || {};
       if (m.type === 'hello' && !TV) { channel.postMessage({ type: 'pub', pub: publicView(state) }); return; }
       if (m.type === 'pub' && m.pub) {
-        if (TV) { view = m.pub; document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); fitQuestionText(); fitReviewText(); fitRecapText(); renderTimers(); }
+        if (TV) { view = m.pub; document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); fitQuestionText(); fitReviewText(); fitRecapText(); fitRulesText(); renderTimers(); }
         else { state = load(); render(); }
       }
     };
@@ -577,7 +595,7 @@
   window.addEventListener('storage', (e) => {
     if (e.key !== KEY) return;
     const fresh = load();
-    if (TV) { view = publicView(fresh); document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); fitQuestionText(); fitReviewText(); fitRecapText(); renderTimers(); }
+    if (TV) { view = publicView(fresh); document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); fitQuestionText(); fitReviewText(); fitRecapText(); fitRulesText(); renderTimers(); }
     else { state = fresh; render(); }
   });
 
@@ -657,7 +675,7 @@
     render();
     tick();
     setInterval(tick, 200);
-    window.addEventListener('resize', () => { fitQuestionText(); fitReviewText(); fitRecapText(); });
+    window.addEventListener('resize', () => { fitQuestionText(); fitReviewText(); fitRecapText(); fitRulesText(); });
     requestWakeLock();
   }
 })();

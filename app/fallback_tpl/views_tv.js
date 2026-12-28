@@ -3,33 +3,41 @@
   'use strict';
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const RECAP_SHOWN = 1; // ТВ показывает текущий шаг разбора (последний) — без скролла
-  const MAX_RULES_BLOCKS = 10; // абзацев/списков на страницу правил; обычные правила — одна страница
+  const MAX_RULES_BLOCKS = 10; // абзацев/списков на страницу правил
+  const MAX_RULES_CHARS = 1200; // ориентир по высоте: длинные страницы режем раньше
 
-  // Длинные правила разбиваем по заголовкам на страницы-слайды: на ТВ нет скролла, листает ведущий.
-  function rulesPages(html) {
+  // Длинные правила разбиваем на страницы-слайды: на ТВ нет скролла, листает ведущий.
+  function rulesPages(html, maxBlocks = MAX_RULES_BLOCKS) {
     const src = String(html || '');
     if (!src.trim()) return [''];
     const tokens = src.split(/(?=<h[23][\s>]|<p[\s>]|<ul[\s>]|<ol[\s>])/i).filter((t) => t.trim());
-    if (tokens.length <= MAX_RULES_BLOCKS + 1) return [src];
+    const textLen = src.replace(/<[^>]+>/g, '').length;
+    if (tokens.length <= maxBlocks && textLen <= MAX_RULES_CHARS) return [src];
     const pages = [];
     let page = [];
     let heading = '';
+    let chars = 0;
     const flush = () => {
       if (!page.length) return;
       pages.push(page.join(''));
       page = [];
+      chars = 0;
     };
     for (const token of tokens) {
+      const tokenLen = token.replace(/<[^>]+>/g, '').length;
       if (/^<h[23][\s>]/i.test(token)) {
         flush();
         heading = token;
         page = [token];
+        chars = tokenLen;
       } else {
-        if (page.length >= MAX_RULES_BLOCKS) {
+        if (page.length && (page.length >= maxBlocks || chars + tokenLen > MAX_RULES_CHARS)) {
           flush();
           page = heading ? [heading] : []; // продолжение раздела — с тем же заголовком
+          chars = heading ? heading.replace(/<[^>]+>/g, '').length : 0;
         }
         page.push(token);
+        chars += tokenLen;
       }
     }
     flush();

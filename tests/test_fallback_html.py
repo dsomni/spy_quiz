@@ -1070,3 +1070,50 @@ def test_host_review_hotkeys_set_marks(browser, kit, mock):
         assert not errors, errors
     finally:
         page.context.close()
+
+
+def test_long_rules_fit_tv_without_clipping(browser, tmp_path_factory, mock):
+    """Десять длинных абзацев правил: ТВ без скролла и без обрезки на 1280×720 и 1920×1080."""
+    ev, data, _, base, db = mock
+    long_rules = "\n\n".join(
+        f"## Раздел {i}\n\n" + ("Очень длинный абзац правил для проверки вёрстки. " * 8)
+        for i in range(1, 11)
+    )
+    path = build(
+        tmp_path_factory.mktemp("rules") / "game.html",
+        ev,
+        data,
+        long_rules,
+        base / "events",
+        Roster.from_db(db, "mock", data),
+    )
+    for width, height in ((1280, 720), (1920, 1080)):
+        context = browser.new_context(viewport={"width": width, "height": height})
+        host, tv = context.new_page(), context.new_page()
+        errors = watch(host) + watch(tv)
+        tv_errors = []
+        try:
+            host.goto(path.as_uri())
+            tv.goto(path.as_uri() + "?tv")
+            host.wait_for_function("() => !!window.SpyQuiz")
+            tv.wait_for_function("() => !!window.SpyQuiz")
+            host.get_by_role("button", name="Начать показ").click()
+            host.get_by_role("button", name="Дальше: правила").click()
+            tv.wait_for_function("() => document.body.classList.contains('phase-rules')")
+            tv.wait_for_timeout(300)
+            geo = tv.evaluate(
+                """() => {
+                  const st = document.querySelector('#tv .stage');
+                  const rb = document.querySelector('#tv .rules-body');
+                  return {
+                    stage: [st.clientWidth, st.clientHeight, st.scrollWidth, st.scrollHeight],
+                    rules: [rb.clientWidth, rb.clientHeight, rb.scrollWidth, rb.scrollHeight],
+                  };
+                }"""
+            )
+            assert geo["stage"][2] <= geo["stage"][0] and geo["stage"][3] <= geo["stage"][1], geo
+            assert geo["rules"][2] <= geo["rules"][0] and geo["rules"][3] <= geo["rules"][1], geo
+            assert host.evaluate("() => ViewsTv.rulesPages(SpyQuiz.PUB.rules_html).length") > 1
+            assert not errors and not tv_errors, (errors, tv_errors)
+        finally:
+            context.close()
