@@ -1594,8 +1594,10 @@ def create_app() -> FastAPI:
                 settings().data_dir / "uploads" / event_id / login_norm, ignore_errors=True
             )
             db().delete_membership(event_id, login_norm)
+            db().delete_player(event_id, login_norm)
             if ev.get("host_login") == login_norm:
                 db().update_event(event_id, host_login=None)
+            bump_game_version(event_id)
             flash(request, "Участник удалён", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
 

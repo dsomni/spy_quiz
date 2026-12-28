@@ -318,3 +318,20 @@ def test_lobby_updates_when_member_joins(world):
     r = client.get(f"/e/acct/host/frag?v={old_version}")
     assert r.status_code == 200
     assert "alice" in r.text and "bob" in r.text
+
+
+def test_delete_member_removes_player(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    db.upsert_player("acct", "alice", status="active")
+    before = db.load_game("acct")
+    before_version = before["version"] if before else 0
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/alice/delete",
+        data={"_csrf": token},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert all(p["login"] != "alice" for p in db.list_players("acct"))
+    assert db.load_game("acct")["version"] > before_version
