@@ -944,9 +944,10 @@ def create_app() -> FastAPI:
                 )
             authors = sorted(g.data.authors)
             rounds = list(range(1, len(g.data.rounds) + 1))
-        author = request.query_params.get("author", "")
-        round_filter = request.query_params.get("round", "")
         show_authors = request.query_params.get("authors") == "1"
+        # фильтр по автору раскрывает авторство: применяется только при показе авторов
+        author = request.query_params.get("author", "") if show_authors else ""
+        round_filter = request.query_params.get("round", "")
         questions = [
             q
             for q in all_questions

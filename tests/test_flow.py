@@ -266,6 +266,10 @@ def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):
     assert r.status_code == 303
     page = client.get("/admin/events/mock/preview")
     assert "Какой город" in page.text
+    # без показа авторов фильтр по автору игнорируется и не раскрывает логины
+    hidden = client.get("/admin/events/mock/preview?author=u1")
+    assert "автор:" not in hidden.text
+    assert hidden.text.count('class="preview-card"') == 8
     # остальные вкладки не содержат текстов вопросов
     assert "Какой город" not in client.get("/admin/events/mock?tab=overview").text
     assert "Какой город" not in client.get("/admin/events/mock?tab=presentations").text

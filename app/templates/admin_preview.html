@@ -29,12 +29,14 @@
 {% else %}
 <section class="panel">
   <form method="get" action="/admin/events/{{ v.event.id }}/preview" class="filter-form">
+    {% if v.show_authors %}
     <label>Автор
       <select name="author">
         <option value="">все</option>
         {% for a in v.authors %}<option value="{{ a }}" {{ 'selected' if v.selected_author == a }}>{{ a }}</option>{% endfor %}
       </select>
     </label>
+    {% endif %}
     <label>Раунд
       <select name="round">
         <option value="">все</option>
