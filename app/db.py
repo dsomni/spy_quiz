@@ -6,7 +6,8 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, name TEXT NOT NULL,
   host_slug TEXT NOT NULL, seed INTEGER NOT NULL, min_per_author INTEGER NOT NULL DEFAULT 5,
-  min_round_size INTEGER NOT NULL DEFAULT 4, is_mock INTEGER NOT NULL DEFAULT 0);
+  min_round_size INTEGER NOT NULL DEFAULT 4, is_mock INTEGER NOT NULL DEFAULT 0,
+  managed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS players(event_id TEXT, login TEXT, team INTEGER,
   is_captain INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',  -- active | pending
   PRIMARY KEY(event_id, login));
@@ -52,6 +53,8 @@ class Database:
             self.conn.execute(
                 "ALTER TABLE events ADD COLUMN min_round_size INTEGER NOT NULL DEFAULT 4"
             )
+        if "managed" not in cols:
+            self.conn.execute("ALTER TABLE events ADD COLUMN managed INTEGER NOT NULL DEFAULT 0")
         self.conn.commit()
 
     def close(self) -> None:
@@ -79,11 +82,20 @@ class Database:
         seed: int,
         min_round_size: int = 4,
         is_mock: bool = False,
+        managed: bool = False,
     ) -> dict:
         self.conn.execute(
-            "INSERT INTO events(id, name, host_slug, seed, min_round_size, is_mock)"
-            " VALUES(?,?,?,?,?,?)",
-            (event_id, name, host_slug, int(seed), int(min_round_size), int(is_mock)),
+            "INSERT INTO events(id, name, host_slug, seed, min_round_size, is_mock, managed)"
+            " VALUES(?,?,?,?,?,?,?)",
+            (
+                event_id,
+                name,
+                host_slug,
+                int(seed),
+                int(min_round_size),
+                int(is_mock),
+                int(managed),
+            ),
         )
         self.conn.commit()
         ev = self.get_event(event_id)
@@ -91,7 +103,7 @@ class Database:
         return ev
 
     def update_event(self, event_id: str, **fields) -> None:
-        allowed = {"name", "host_slug", "seed", "min_round_size", "is_mock"}
+        allowed = {"name", "host_slug", "seed", "min_round_size", "is_mock", "managed"}
         if not fields or set(fields) - allowed:
             raise ValueError("bad event fields")
         sets = ", ".join(f"{k}=?" for k in fields)
