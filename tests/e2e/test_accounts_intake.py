@@ -49,6 +49,7 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     page.get_by_role("button", name="Войти").click()
     page.wait_for_url(base + "/admin")
     page.goto(base + "/admin/new")
+    _shot(page, "10-admin-new")
     page.fill("input[name=name]", "E2E аккаунты")
     page.fill("input[name=id]", EVENT)
     page.fill("input[name=min_round_size]", "2")
@@ -61,6 +62,7 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     page.fill("input[name=max_questions]", "2")
     page.get_by_role("button", name="Добавить всех").click()
     page.wait_for_selector("#passwords-table")
+    _shot(page, "08-passwords")
     passwords = {}
     for row in page.locator("#passwords-table tbody tr").all():
         login = row.locator("td").nth(0).inner_text().strip()
@@ -185,6 +187,8 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     assert Path(csv_path).is_file()
 
     # --- выгрузка ZIP и восстановление ---
+    page.goto(base + "/admin")
+    _shot(page, "09-admin-events-zip")
     page.goto(f"{base}/admin/events/{EVENT}")
     with page.expect_download() as dl:
         page.get_by_role("link", name="Скачать ZIP", exact=True).click()
