@@ -400,11 +400,11 @@ def test_reset_keeps_version_monotonic(world):
     host_command(db, g, "start_round", {}, T0)
     second_game |= {g.version}
     assert second_game.isdisjoint(first_game) and min(second_game) > max(first_game)
-    # сброс из админки (service.reset_game): строка игры сохраняется с version + 1, а не теряется
-    from app.service import reset_game
-
+    # сброс из админки (Game.reset + save): строка игры сохраняется с version + 1
     v = Game.load(db, events, "mock").version
-    reset_game(db, "mock")
+    admin_game = Game.load(db, events, "mock")
+    admin_game.reset(db)
+    admin_game.save(db)
     row = db.load_game("mock")
     assert row["phase"] == "SETUP" and row["version"] == v + 1 and row["host_qr_visible"] == 1
     assert Game.load(db, events, "mock").host_qr_visible

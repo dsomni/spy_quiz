@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import config, service
+from . import config, exports, service
 from . import game as G
 from .config import Settings, get_settings
 from .db import Database
@@ -578,7 +578,9 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             event(event_id)
-            service.reset_game(db(), event_id)
+            g = G.Game.load(db(), settings().events_dir, event_id)
+            g.reset(db())
+            g.save(db())
         flash(request, "Игра сброшена", "ok")
         return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
 
@@ -604,7 +606,7 @@ def create_app() -> FastAPI:
         require_admin(request)
         check_csrf(request, csrf)
         with G.LOCK:
-            ensure_fallback(settings(), event(event_id), db())
+            exports.regenerate_fallback(settings(), db(), event(event_id))
         flash(request, "Резервный комплект пересоздан", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
 
@@ -619,59 +621,24 @@ def create_app() -> FastAPI:
 
     @app.get("/admin/events/{event_id}/totals.csv", dependencies=[Depends(require_admin)])
     def admin_totals_csv(event_id: str):
-        import csv
-        import io
-
-        from .render import _totals_view
-
         with G.LOCK:
             event(event_id)
             g = load_ticked(event_id)
             if g.phase != "TOTALS":
                 raise HTTPException(409, "итоги ещё не подведены")
-            rows = _totals_view(g)["rows"]
-        buf = io.StringIO()
-        writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
-        writer.writerow(["Игрок", "Команда", "Командные", "Личные", "Обвинения", "Сумма"])
-        for r in rows:
-            writer.writerow(
-                [
-                    r["login"],
-                    r["team_name"],
-                    r["team_points"],
-                    r["personal"],
-                    r["accusation"],
-                    r["total"],
-                ]
-            )
+            data = exports.totals_csv(g)
         return Response(
-            content=b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8"),
+            content=data,
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{event_id}_totals.csv"'},
         )
 
     @app.get("/admin/events/{event_id}/state.json", dependencies=[Depends(require_admin)])
     def admin_state_json(event_id: str):
-        from .snapshot import snapshot_path
-
         with G.LOCK:
             event(event_id)
             load_ticked(event_id)
-        path = snapshot_path(settings(), event_id)
-        if not path.is_file():
-            raise HTTPException(404, "снимок состояния ещё не создан")
-        return FileResponse(path, filename=f"{event_id}_state.json", media_type="application/json")
-
-    def _finish_rebuild(event_id: str, name: str | None) -> dict:
-        """Пересборка под LOCK; при успехе обновляет fallback."""
-        with G.LOCK:
-            row = db().load_game(event_id) or {}
-            if (row.get("phase") or "SETUP") != "SETUP":
-                raise service.RuleError("презентации можно менять только в фазе SETUP")
-            report = service.rebuild_event_from_sources(settings(), event_id, name=name)
-            if report["ok"]:
-                ensure_fallback(settings(), event(event_id), db())
-            return report
+            return exports.state_response(settings(), event_id)
 
     @app.post("/admin/events/{event_id}/sources")
     async def admin_sources_upload(
@@ -1029,15 +996,9 @@ def create_app() -> FastAPI:
         flash(request, "Правила сброшены" if reset else "Правила сохранены", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
 
-    def fallback_file(event_id: str) -> FileResponse:
-        path = settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
-        with G.LOCK:  # всегда пересобираем: состав, капитаны и вопросы — актуальные
-            ensure_fallback(settings(), event(event_id), db())
-        return FileResponse(path, filename=f"{event_id}_game.html", media_type="text/html")
-
     @app.get("/admin/events/{event_id}/fallback/game.html", dependencies=[Depends(require_admin)])
     def admin_fallback_download(event_id: str):
-        return fallback_file(event_id)
+        return exports.fallback_response(settings(), db(), event_id)
 
     @app.get("/admin/template.pptx", dependencies=[Depends(require_admin)])
     def admin_template():
@@ -1092,33 +1053,14 @@ def create_app() -> FastAPI:
     @app.get("/e/{event_id}/h/{slug}/totals.csv")
     def host_totals_csv(event_id: str, slug: str):
         """Итоги таблицей: «;», UTF-8 с BOM (Excel открывает кириллицу); только данные таблицы."""
-        import csv
-        import io
-
-        from .render import _totals_view
-
         with G.LOCK:
             host_event(event_id, slug)
             g = load_ticked(event_id)
             if g.phase != "TOTALS":
                 raise HTTPException(409, "итоги ещё не подведены")
-            rows = _totals_view(g)["rows"]
-        buf = io.StringIO()
-        writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
-        writer.writerow(["Игрок", "Команда", "Командные", "Личные", "Обвинения", "Сумма"])
-        for r in rows:
-            writer.writerow(
-                [
-                    r["login"],
-                    r["team_name"],
-                    r["team_points"],
-                    r["personal"],
-                    r["accusation"],
-                    r["total"],
-                ]
-            )
+            data = exports.totals_csv(g)
         return Response(
-            content=b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8"),
+            content=data,
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{event_id}_totals.csv"'},
         )
@@ -1126,26 +1068,21 @@ def create_app() -> FastAPI:
     @app.get("/e/{event_id}/h/{slug}/fallback/game.html")
     def host_fallback(event_id: str, slug: str):
         host_event(event_id, slug)
-        return fallback_file(event_id)
+        return exports.fallback_response(settings(), db(), event_id)
 
     @app.get("/e/{event_id}/h/{slug}/fallback/state.json")
     def host_state(event_id: str, slug: str):
         """Снимок состояния для продолжения игры в резервном HTML (пишется после каждой команды)."""
-        from .snapshot import snapshot_path
-
         host_event(event_id, slug)
         with G.LOCK:
             load_ticked(event_id)  # дотянуть фазу по дедлайну и записать снимок
-        path = snapshot_path(settings(), event_id)
-        if not path.is_file():
-            raise HTTPException(404, "снимок состояния ещё не создан")
-        return FileResponse(path, filename=f"{event_id}_state.json", media_type="application/json")
+            return exports.state_response(settings(), event_id)
 
     @app.post("/e/{event_id}/h/{slug}/fallback")
     def host_fallback_regen(event_id: str, slug: str):
         host_event(event_id, slug)
         with G.LOCK:
-            ensure_fallback(settings(), event(event_id), db())
+            exports.regenerate_fallback(settings(), db(), event(event_id))
         return RedirectResponse(f"/e/{event_id}/h/{slug}", status_code=303)
 
     @app.get("/e/{event_id}/join", response_class=HTMLResponse)

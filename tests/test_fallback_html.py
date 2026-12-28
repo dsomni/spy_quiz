@@ -759,7 +759,6 @@ def _snapshot_from_game(mock, tmp_path):
 
     from app.config import Settings
     from app.game import Game, accuse, host_command, skip
-    from app.service import reset_game
     from app.snapshot import write_snapshot
 
     ev, data, rules, base, db = mock
@@ -769,8 +768,9 @@ def _snapshot_from_game(mock, tmp_path):
         events_dir=base / "events",
         public_url="http://t",
     )
-    reset_game(db, "mock")  # функцию можно вызывать повторно в одном тестовом модуле
     g = Game.load(db, base / "events", "mock")
+    g.reset(db)  # функцию можно вызывать повторно в одном тестовом модуле
+    g.save(db)
     t0 = 1_000_000.0
     g.clock = lambda: t0
     host_command(db, g, "start_game", {}, t0)

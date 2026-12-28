@@ -124,6 +124,14 @@ class Game:
             version=self.version,
         )
 
+    def reset(self, db: Database) -> None:
+        """Сброс игры: состояние автомата, ответы, отметки, обвинения и пропуски."""
+        self.phase, self.round, self.pos, self.step = "SETUP", None, None, 0
+        self.deadline_ts = self.paused_left = self.auto_step_ts = None
+        self.answers, self.marks, self.accusations, self.skips = {}, {}, [], set()
+        self.host_qr_visible = True
+        db.clear_game(self.event["id"])
+
     # ---------- справочные ----------
     def player(self, login: str | None) -> Player | None:
         return next((p for p in self.players if p.login == login), None)
@@ -407,11 +415,7 @@ def _regen_slug(db: Database, g: Game, args: dict, now: float) -> None:
 
 
 def _reset(db: Database, g: Game, args: dict, now: float) -> None:
-    db.clear_game(g.event["id"])
-    g.phase, g.round, g.pos, g.step = "SETUP", None, None, 0
-    g.deadline_ts = g.paused_left = g.auto_step_ts = None
-    g.answers, g.marks, g.accusations, g.skips = {}, {}, [], set()
-    g.host_qr_visible = True
+    g.reset(db)
 
 
 # --- раунд ---
