@@ -1,7 +1,8 @@
 /* Экран ТВ: только публичное представление (publicView). Авторов и листков здесь нет до RECAP. */
 (function () {
   'use strict';
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const esc = window.CommonUI.esc;
+  const textOf = window.CommonUI.textOf;
   const RECAP_SHOWN = 1; // ТВ показывает текущий шаг разбора (последний) — без скролла
   const MAX_RULES_BLOCKS = 10; // абзацев/списков на страницу правил
   const MAX_RULES_CHARS = 1200; // ориентир по высоте: длинные страницы режем раньше

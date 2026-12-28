@@ -144,9 +144,15 @@ def build(
 ) -> Path:
     tpl = (TPL_DIR / "fallback.html").read_text(encoding="utf-8")
     css = (TPL_DIR / "fallback.css").read_text(encoding="utf-8")
+    script_paths = [
+        TPL_DIR / "scoring.js",
+        Path(__file__).with_name("static") / "common.js",
+        TPL_DIR / "engine.js",
+        TPL_DIR / "views_tv.js",
+        TPL_DIR / "views_host.js",
+    ]
     scripts = "\n".join(
-        f"<script>\n{(TPL_DIR / name).read_text(encoding='utf-8')}\n</script>"
-        for name in ("scoring.js", "engine.js", "views_tv.js", "views_host.js")
+        f"<script>\n{path.read_text(encoding='utf-8')}\n</script>" for path in script_paths
     )
     pub = public_data(event, data, rules, events_dir, roster)
     sec = base64.b64encode(

@@ -238,6 +238,7 @@ def build_view(
         v["qr_host_src"] = f"/e/{event_id}/qr/host.svg?s={slug_tag(g.event['host_slug'])}"
         v["host_url"] = f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}"
     v["base"] = f"/e/{event_id}"
+    v["host_base"] = f"/e/{event_id}/h/{g.event['host_slug']}"
     v["frag_url"] = {
         "tv": f"/e/{event_id}/tv/frag",
         "host": f"/e/{event_id}/h/{g.event['host_slug']}/frag",

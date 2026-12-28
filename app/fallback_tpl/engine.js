@@ -25,8 +25,8 @@
   const normalizeLogin = (login) => String(login ?? '').trim().toLowerCase();
   const hasQuestions = (login) => AUTHORS.has(normalizeLogin(login));
   const now = () => Date.now();
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const textOf = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const esc = window.CommonUI.esc;
+  const textOf = window.CommonUI.textOf;
 
   let channel = null;
   try {
@@ -456,72 +456,6 @@
     document.querySelectorAll('.timer').forEach((el) => el.classList.toggle('red', left <= 10000));
     document.querySelectorAll('[data-timer-note]').forEach((el) => { el.textContent = view.timer.pausedLeft != null ? 'Пауза' : ''; });
   }
-  // Длинный вопрос на ТВ не должен обрезаться: уменьшаем шрифт текста, пока он не влезет
-  // в оставшуюся высоту .qbody. Минимум — 24 px.
-  function fitQuestionText() {
-    if (!TV) return;
-    const qbody = document.querySelector('#tv .stage.question .qbody');
-    const qtext = document.querySelector('#tv .stage.question .qtext');
-    if (!qbody || !qtext) return;
-    qtext.style.fontSize = '';
-    let size = parseFloat(getComputedStyle(qtext).fontSize);
-    const min = 24;
-    for (let i = 0; i < 20 && qbody.scrollHeight > qbody.clientHeight + 1 && size > min; i++) {
-      size = Math.max(min, size * 0.92);
-      qtext.style.fontSize = size + 'px';
-    }
-  }
-
-  // Длинный вопрос и эталон на ТВ не должны обрезаться: уменьшаем шрифт текстовых блоков
-  // REVIEW, пока вопрос и answer-box не влезут в свою grid-строку.
-  function fitReviewText() {
-    if (!TV) return;
-    const stage = document.querySelector('#tv .stage.review');
-    if (!stage) return;
-    const qtext = stage.querySelector('.qtext');
-    const box = stage.querySelector('.answer-box');
-    if (!qtext || !box) return;
-    const els = Array.from(box.querySelectorAll('h2, .answer, .accepted, .comment'));
-    qtext.style.fontSize = '';
-    els.forEach((el) => { el.style.fontSize = ''; });
-    const qtextBase = parseFloat(getComputedStyle(qtext).fontSize);
-    const bases = els.map((el) => parseFloat(getComputedStyle(el).fontSize));
-    let scale = 1;
-    for (let i = 0; i < 20; i++) {
-      qtext.style.fontSize = qtextBase * scale + 'px';
-      els.forEach((el, j) => { el.style.fontSize = bases[j] * scale + 'px'; });
-      if (qtext.scrollHeight <= box.clientHeight + 1 && box.scrollHeight <= box.clientHeight + 1) break;
-      if (scale <= 0.4) break;
-      scale *= 0.92;
-    }
-  }
-
-  // Длинный разбор на ТВ не должен обрезаться: уменьшаем шрифт текстовых блоков recap-статьи,
-  // пока она не влезет в высоту под заголовком.
-  function fitRecapText() {
-    if (!TV) return;
-    const item = document.querySelector('#tv .stage.recap .recap-item');
-    if (!item) return;
-    const stage = item.closest('.stage');
-    const title = stage && stage.querySelector('h1');
-    if (!stage || !title) return;
-    const cs = getComputedStyle(stage);
-    const ts = getComputedStyle(title);
-    const titleOuter = title.offsetHeight + (parseFloat(ts.marginTop) || 0) + (parseFloat(ts.marginBottom) || 0);
-    const avail = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
-      - titleOuter - (parseFloat(cs.rowGap) || 0);
-    const els = Array.from(item.querySelectorAll('.qhead, .answer-box h2, .answer, .comment, .result, .reveal, .accusations, .muted'));
-    els.forEach((el) => { el.style.fontSize = ''; });
-    const bases = els.map((el) => parseFloat(getComputedStyle(el).fontSize));
-    let scale = 1;
-    for (let i = 0; i < 20; i++) {
-      els.forEach((el, j) => { el.style.fontSize = bases[j] * scale + 'px'; });
-      if (item.scrollHeight <= avail + 1) break;
-      if (scale <= 0.35) break;
-      scale *= 0.92;
-    }
-  }
-
   // Длинные правила на ТВ не должны обрезаться: уменьшаем шрифт .rules-body,
   // пока текст не влезет по высоте и ширине (в колонках контент уходит вправо).
   function fitRulesText() {
@@ -544,9 +478,9 @@
     if (TV) {
       document.getElementById('tv').innerHTML = ViewsTv.render(view);
       document.body.className = 'mode-tv phase-' + state.phase.toLowerCase();
-      fitQuestionText();
-      fitReviewText();
-      fitRecapText();
+      CommonUI.fitQuestionText('#tv');
+      CommonUI.fitReviewText('#tv');
+      CommonUI.fitRecapText('#tv');
       fitRulesText();
     } else {
       let host = ViewsHost.render(state, view, checks(state), warnings(state));
@@ -587,7 +521,7 @@
       const m = ev.data || {};
       if (m.type === 'hello' && !TV) { channel.postMessage({ type: 'pub', pub: publicView(state) }); return; }
       if (m.type === 'pub' && m.pub) {
-        if (TV) { view = m.pub; document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); fitQuestionText(); fitReviewText(); fitRecapText(); fitRulesText(); renderTimers(); }
+        if (TV) { view = m.pub; document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); CommonUI.fitQuestionText('#tv'); CommonUI.fitReviewText('#tv'); CommonUI.fitRecapText('#tv'); fitRulesText(); renderTimers(); }
         else { state = load(); render(); }
       }
     };
@@ -595,7 +529,7 @@
   window.addEventListener('storage', (e) => {
     if (e.key !== KEY) return;
     const fresh = load();
-    if (TV) { view = publicView(fresh); document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); fitQuestionText(); fitReviewText(); fitRecapText(); fitRulesText(); renderTimers(); }
+    if (TV) { view = publicView(fresh); document.getElementById('tv').innerHTML = ViewsTv.render(view); document.body.className = 'mode-tv phase-' + String(view.phase).toLowerCase(); CommonUI.fitQuestionText('#tv'); CommonUI.fitReviewText('#tv'); CommonUI.fitRecapText('#tv'); fitRulesText(); renderTimers(); }
     else { state = fresh; render(); }
   });
 
@@ -658,24 +592,11 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
-  // Screen Wake Lock для пульта и ТВ-окна: экран не гаснет во время игры; отсутствие API и ошибки
-  // молча игнорируем, после возврата вкладки запрос повторяем
-  async function requestWakeLock() {
-    try {
-      if (!('wakeLock' in navigator)) return;
-      await navigator.wakeLock.request('screen');
-    } catch (e) {
-      /* не критично */
-    }
-  }
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') requestWakeLock();
-  });
   function init() {
     render();
     tick();
     setInterval(tick, 200);
-    window.addEventListener('resize', () => { fitQuestionText(); fitReviewText(); fitRecapText(); fitRulesText(); });
-    requestWakeLock();
+    window.addEventListener('resize', () => { CommonUI.fitQuestionText('#tv'); CommonUI.fitReviewText('#tv'); CommonUI.fitRecapText('#tv'); fitRulesText(); });
+    CommonUI.requestWakeLock();
   }
 })();

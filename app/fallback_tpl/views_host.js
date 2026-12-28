@@ -2,8 +2,8 @@
    Контракт для engine.js: window.ViewsHost.render(state, view, problems, warnings). */
 (function () {
   'use strict';
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const textOf = (html) => String(html || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const esc = window.CommonUI.esc;
+  const textOf = window.CommonUI.textOf;
   const PHASE_LABEL = {
     SETUP: 'Подготовка', TITLE: 'Титул', RULES: 'Правила', TEAMS: 'Команды', ROUND: 'Раунд', Q_DISCUSS: 'Обсуждение',
     Q_ANSWER: 'Запись ответов', MOLE: 'Выбор крота', REVIEW: 'Проверка ответов', SCORES: 'Счёт', SLIPS: 'Листки',
@@ -118,9 +118,9 @@
       : '';
   }
 
-  function playerRow(p, i) {
+  function playerRow(p, i, state) {
     const isAuthor = authors.has(p.login);
-    const sel = (t) => '<option value="' + t + '"' + (p.team === t ? ' selected' : '') + '>' + esc(stateTeams[t] || 'Команда ' + t) + '</option>';
+    const sel = (t) => '<option value="' + t + '"' + (p.team === t ? ' selected' : '') + '>' + esc(state.teams[t] || 'Команда ' + t) + '</option>';
     return '<div class="player-row">' +
       '<span class="player-login">' + esc(p.login) + '</span>' +
       (isAuthor ? '' : '<span class="tag">без вопросов</span>') +
@@ -130,10 +130,8 @@
       '<dialog id="remove-player-' + i + '" class="host-dialog"><h2>Удалить игрока?</h2><p>Логин <b>' + esc(p.login) + '</b> будет удалён из ростера.</p><div class="dialog-actions"><button class="btn btn-secondary" type="button" data-close>Отмена</button>' + btn('Удалить', 'removePlayer', ' data-i="' + i + '"', 'btn-danger') + '</div></dialog>' +
       '</div>';
   }
-  let stateTeams = {};
 
   function teams(state) {
-    stateTeams = state.teams;
     const inTeam = (t) => state.players.map((p, i) => ({ p, i })).filter((x) => x.p.team === t);
     const unassigned = state.players.map((p, i) => ({ p, i })).filter((x) => x.p.team !== 1 && x.p.team !== 2);
     let html = '<div class="teams-editor">' + recoveryBlock() + '<p class="muted generated">Сгенерирован: ' + esc(PUB.generated_at || '—') + '</p>';
@@ -142,10 +140,10 @@
     html += '<div class="team-columns">' + [1, 2].map((t) => {
       const players = inTeam(t);
       return '<section class="team-card team-' + t + '"><header><h2>' + esc(state.teams[t] || 'Команда ' + t) + '</h2><span class="badge">' + players.length + ' игроков</span></header>' +
-        '<div class="player-list">' + (players.length ? players.map((x) => playerRow(x.p, x.i)).join('') : '<p class="muted">нет игроков</p>') + '</div></section>';
+        '<div class="player-list">' + (players.length ? players.map((x) => playerRow(x.p, x.i, state)).join('') : '<p class="muted">нет игроков</p>') + '</div></section>';
     }).join('') + '</div>';
     if (unassigned.length) {
-      html += '<section class="team-card unassigned"><header><h2>Без команды</h2><span class="badge">' + unassigned.length + '</span></header><div class="player-list">' + unassigned.map((x) => playerRow(x.p, x.i)).join('') + '</div></section>';
+      html += '<section class="team-card unassigned"><header><h2>Без команды</h2><span class="badge">' + unassigned.length + '</span></header><div class="player-list">' + unassigned.map((x) => playerRow(x.p, x.i, state)).join('') + '</div></section>';
     }
     html += '<form class="cmd add-player" data-form="addPlayer"><input name="login" placeholder="логин нового игрока" aria-label="Новый игрок"><button class="btn btn-secondary">Добавить игрока</button></form>';
     return html + '</div>';
