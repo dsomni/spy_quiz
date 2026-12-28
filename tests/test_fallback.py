@@ -22,7 +22,7 @@ ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
 
 def admin_login(client):
     page = client.get("/admin/login")
-    token = re.search(r'name="_csrf" value="([^"]+)"', page.text).group(1)
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
     r = client.post(
         "/admin/login",
         data={"username": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
@@ -34,7 +34,7 @@ def admin_login(client):
 def admin_csrf(client):
     page = client.get("/admin")
     assert page.status_code == 200, page.text
-    return re.search(r'name="_csrf" value="([^"]+)"', page.text).group(1)
+    return re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
 
 
 @pytest.fixture

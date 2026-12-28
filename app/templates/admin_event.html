@@ -39,7 +39,21 @@
   {% if v.sources %}
   <div class="source-list">
     {% for s in v.sources %}
-    <div class="source-row"><b>{{ s.login }}</b><span class="muted">{{ s.count }} вопросов · {{ (s.size / 1024)|round }} КБ</span></div>
+    <div class="source-row">
+      <div><b>{{ s.login }}</b> <span class="muted">{{ s.count }} вопросов · {{ (s.size / 1024)|round }} КБ</span>
+        {% if s.warn %}<span class="badge badge-warn">{{ s.warn }} предупреждений</span>{% endif %}</div>
+      <div class="admin-actions">
+        <form method="post" action="/admin/events/{{ v.event.id }}/sources/{{ s.login }}/replace" enctype="multipart/form-data" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+          <input type="file" name="files" accept=".pptx" required>
+          <button class="btn btn-secondary btn-sm" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Заменить</button>
+        </form>
+        <form method="post" action="/admin/events/{{ v.event.id }}/sources/{{ s.login }}/delete" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+          <button class="btn btn-danger btn-sm" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Удалить</button>
+        </form>
+      </div>
+    </div>
     {% endfor %}
   </div>
   {% else %}<div class="empty-state">Презентаций пока нет.</div>{% endif %}

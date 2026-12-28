@@ -4,15 +4,18 @@ import io
 import logging
 import os
 import secrets
+import shutil
 import sys
+import tempfile
 import threading
 import time
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import quote
 
 import segno
-from fastapi import Depends, FastAPI, Form, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -22,6 +25,7 @@ from . import config, service
 from . import game as G
 from .config import get_settings
 from .db import Database
+from .loader import LOGIN_RE
 from .render import build_view, render_fragment, templates
 from .snapshot import write_snapshot
 
@@ -275,6 +279,62 @@ def create_app() -> FastAPI:
     def safe_next(value: str) -> str:
         return value if value.startswith("/admin") and not value.startswith("//") else "/admin"
 
+    MAX_UPLOAD_FILES = 50
+    MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+    MAX_UNPACKED_BYTES = 200 * 1024 * 1024
+
+    def _validate_upload(filename: str, data: bytes) -> tuple[str, str | None]:
+        """Возвращает (login, ошибка). Проверка имени, размера и zip-бомбы."""
+        name = Path(filename or "").name
+        if not name.lower().endswith(".pptx"):
+            return "", "нужен файл .pptx"
+        login = Path(name).stem.strip().lower()
+        if not LOGIN_RE.match(login):
+            return "", "имя файла не является логином (латиница, цифры, . _ -)"
+        if len(data) > MAX_UPLOAD_BYTES:
+            return login, "файл больше 50 МБ"
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                total = sum(info.file_size for info in zf.infolist())
+                if total > MAX_UNPACKED_BYTES:
+                    return login, "распакованный размер больше 200 МБ"
+        except (zipfile.BadZipFile, OSError):
+            return login, "файл не является корректным pptx (zip)"
+        return login, None
+
+    def _save_uploads_to_source(
+        event_id: str, payloads: list[tuple[str, bytes]], replace_login: str | None = None
+    ) -> tuple[list[str], list[dict]]:
+        """Валидирует и сохраняет файлы в source. При любой ошибке не сохраняет ничего."""
+        if not payloads:
+            return [], [{"id": event_id, "problem": "нет файлов"}]
+        if len(payloads) > MAX_UPLOAD_FILES:
+            return [], [{"id": event_id, "problem": "больше 50 файлов за раз"}]
+        root = service.event_dir(settings().events_dir, event_id)
+        source = root / "source"
+        source.mkdir(parents=True, exist_ok=True)
+        staged: list[tuple[str, Path, bytes]] = []
+        for filename, data in payloads:
+            login, error = _validate_upload(filename, data)
+            if error:
+                return [], [{"id": Path(filename or "").name, "problem": error}]
+            if replace_login is not None and login != replace_login:
+                return [], [{"id": login, "problem": "имя файла должно совпадать с логином автора"}]
+            staged.append((login, source / f"{login}.pptx", data))
+        # проверяем парсинг во временной папке, не трогая текущие source
+        with tempfile.TemporaryDirectory(prefix="spyquiz-upload-") as tmp:
+            tmp_source = Path(tmp)
+            for login, _, data in staged:
+                (tmp_source / f"{login}.pptx").write_bytes(data)
+            from .importer import import_folder
+
+            probe = import_folder(tmp_source)
+            if probe.errors:
+                return [], [dict(e) for e in probe.errors]
+        for _login, target, data in staged:
+            target.write_bytes(data)
+        return [login for login, _, _ in staged], []
+
     _failed: dict[str, list[float]] = {}
     _failed_lock = threading.Lock()
 
@@ -441,6 +501,9 @@ def create_app() -> FastAPI:
                             "count": count,
                             "size": path.stat().st_size,
                             "mtime": path.stat().st_mtime,
+                            "warn": sum(
+                                1 for w in warnings if str(w.get("id", "")).startswith(login + "-")
+                            ),
                         }
                     )
             rules = service.rules_text(settings().events_dir, event_id)
@@ -603,6 +666,217 @@ def create_app() -> FastAPI:
         if not path.is_file():
             raise HTTPException(404, "снимок состояния ещё не создан")
         return FileResponse(path, filename=f"{event_id}_state.json", media_type="application/json")
+
+    def _finish_rebuild(event_id: str, name: str | None, min_per_author: int | None) -> dict:
+        """Пересборка под LOCK; при успехе обновляет fallback."""
+        with G.LOCK:
+            row = db().load_game(event_id) or {}
+            if (row.get("phase") or "SETUP") != "SETUP":
+                raise service.RuleError("презентации можно менять только в фазе SETUP")
+            report = service.rebuild_event_from_sources(
+                settings(), event_id, name=name, min_per_author=min_per_author
+            )
+            if report["ok"]:
+                from .fallback import ensure_fallback
+
+                ensure_fallback(settings(), event(event_id), db(), force=True)
+            return report
+
+    @app.post("/admin/events/{event_id}/sources")
+    async def admin_sources_upload(
+        request: Request,
+        event_id: str,
+        files: list[UploadFile] = File(...),  # noqa: B008
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        payloads: list[tuple[str, bytes]] = []
+        for upload in files:
+            payloads.append((upload.filename or "", await upload.read()))
+
+        def work():
+            with G.LOCK:
+                row = db().load_game(event_id) or {}
+                if (row.get("phase") or "SETUP") != "SETUP":
+                    raise service.RuleError("презентации можно менять только в фазе SETUP")
+                saved, errors = _save_uploads_to_source(event_id, payloads)
+                if errors:
+                    return saved, errors, None
+                report = service.rebuild_event_from_sources(settings(), event_id)
+                if report["ok"]:
+                    from .fallback import ensure_fallback
+
+                    ensure_fallback(settings(), event(event_id), db(), force=True)
+                return saved, [], report
+
+        try:
+            saved, errors, report = await run_in_threadpool(work)
+        except service.RuleError as e:
+            flash(request, str(e), "bad")
+            return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
+        if errors:
+            flash(
+                request,
+                "Файлы не сохранены: " + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
+                "bad",
+            )
+        else:
+            flash(
+                request,
+                f"Загружено авторов: {len(saved)}. Пересборка: "
+                + ("OK" if report and report["ok"] else "есть ошибки"),
+                "ok" if report and report["ok"] else "bad",
+            )
+        return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
+
+    @app.post("/admin/events/{event_id}/sources/{login}/replace")
+    async def admin_source_replace(
+        request: Request,
+        event_id: str,
+        login: str,
+        files: list[UploadFile] = File(...),  # noqa: B008
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        payloads = [(upload.filename or "", await upload.read()) for upload in files]
+
+        def work():
+            with G.LOCK:
+                row = db().load_game(event_id) or {}
+                if (row.get("phase") or "SETUP") != "SETUP":
+                    raise service.RuleError("презентации можно менять только в фазе SETUP")
+                saved, errors = _save_uploads_to_source(
+                    event_id, payloads, replace_login=login.lower()
+                )
+                if errors:
+                    return errors, None
+                report = service.rebuild_event_from_sources(settings(), event_id)
+                if report["ok"]:
+                    from .fallback import ensure_fallback
+
+                    ensure_fallback(settings(), event(event_id), db(), force=True)
+                return [], report
+
+        try:
+            errors, report = await run_in_threadpool(work)
+        except service.RuleError as e:
+            flash(request, str(e), "bad")
+            return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
+        if errors:
+            flash(
+                request,
+                "Файл не заменён: " + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
+                "bad",
+            )
+        else:
+            flash(
+                request,
+                "Презентация заменена, вопросы пересобраны",
+                "ok" if report and report["ok"] else "bad",
+            )
+        return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
+
+    @app.post("/admin/events/{event_id}/sources/{login}/delete")
+    def admin_source_delete(
+        request: Request, event_id: str, login: str, csrf: str = Form("", alias="_csrf")
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        with G.LOCK:
+            row = db().load_game(event_id) or {}
+            if (row.get("phase") or "SETUP") != "SETUP":
+                flash(request, "Сначала сбросьте игру", "bad")
+                return RedirectResponse(
+                    f"/admin/events/{event_id}?tab=presentations", status_code=303
+                )
+            path = (
+                service.event_dir(settings().events_dir, event_id)
+                / "source"
+                / f"{login.lower()}.pptx"
+            )
+            if not path.is_file():
+                flash(request, "Файл не найден", "bad")
+            else:
+                path.unlink()
+                report = service.rebuild_event_from_sources(settings(), event_id)
+                if report["ok"]:
+                    from .fallback import ensure_fallback
+
+                    ensure_fallback(settings(), event(event_id), db(), force=True)
+                flash(request, "Автор удалён, вопросы пересобраны", "ok" if report["ok"] else "bad")
+        return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
+
+    @app.get("/admin/new", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
+    def admin_new_page(request: Request):
+        return page("admin_new.html", admin_view(request, title="Новое мероприятие", report=None))
+
+    @app.post("/admin/new")
+    async def admin_new_event(
+        request: Request,
+        name: str = Form(""),
+        id: str = Form(""),
+        min_per_author: int = Form(5),
+        files: list[UploadFile] = File(...),  # noqa: B008
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        require_admin(request)
+        check_csrf(request, csrf)
+        event_id = id.strip().lower()
+        if not service.EVENT_ID_RE.match(event_id):
+            flash(request, "Недопустимый id мероприятия", "bad")
+            return RedirectResponse("/admin/new", status_code=303)
+        if db().get_event(event_id):
+            flash(request, "Мероприятие уже существует", "bad")
+            return RedirectResponse("/admin/new", status_code=303)
+        payloads = [(upload.filename or "", await upload.read()) for upload in files]
+
+        def work():
+            with G.LOCK:
+                root = service.event_dir(settings().events_dir, event_id)
+                if root.exists():
+                    raise service.RuleError("папка мероприятия уже существует")
+                root.mkdir(parents=True)
+                (root / "source").mkdir()
+                _, errors = _save_uploads_to_source(event_id, payloads)
+                if errors:
+                    shutil.rmtree(root, ignore_errors=True)
+                    return errors, None
+                report = service.rebuild_event_from_sources(
+                    settings(), event_id, name=name.strip() or None, min_per_author=min_per_author
+                )
+                if not report["ok"]:
+                    shutil.rmtree(root, ignore_errors=True)
+                    return report["errors"], report
+                ev = service.create_event(
+                    db(),
+                    settings().events_dir,
+                    event_id,
+                    name=name.strip() or None,
+                    min_per_author=min_per_author,
+                )
+                (root / ".managed").write_text("created from admin\n", encoding="utf-8")
+                from .fallback import ensure_fallback
+
+                ensure_fallback(settings(), ev, db())
+                return [], report
+
+        try:
+            errors, report = await run_in_threadpool(work)
+        except service.RuleError as e:
+            flash(request, str(e), "bad")
+            return RedirectResponse("/admin/new", status_code=303)
+        if errors:
+            flash(
+                request,
+                "Мероприятие не создано: "
+                + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
+                "bad",
+            )
+            return RedirectResponse("/admin/new", status_code=303)
+        flash(request, "Мероприятие создано", "ok")
+        return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
 
     def fallback_file(event_id: str) -> FileResponse:
         from .fallback import ensure_fallback

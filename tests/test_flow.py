@@ -20,7 +20,7 @@ FORM_HIDDEN_RE = re.compile(
 def login(client, username="admin", password="secret"):
     page = client.get("/admin/login")
     assert page.status_code == 200, page.text
-    token = re.search(r'name="_csrf" value="([^"]+)"', page.text).group(1)
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
     r = client.post(
         "/admin/login",
         data={"username": username, "password": password, "_csrf": token, "next": "/admin"},
@@ -32,7 +32,7 @@ def login(client, username="admin", password="secret"):
 def csrf(client):
     page = client.get("/admin")
     assert page.status_code == 200, page.text
-    return re.search(r'name="_csrf" value="([^"]+)"', page.text).group(1)
+    return re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
 
 
 @pytest.fixture
@@ -160,7 +160,7 @@ def test_admin_login_rate_limit(world):
     client.post("/admin/logout", data={"_csrf": csrf(client)}, follow_redirects=False)
     ip = "203.0.113.9"
     page = client.get("/admin/login", headers={"X-Forwarded-For": ip})
-    token = re.search(r'name="_csrf" value="([^"]+)"', page.text).group(1)
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
     for _ in range(5):
         r = client.post(
             "/admin/login",
