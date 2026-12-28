@@ -39,7 +39,6 @@ def csrf(client):
 def world(tmp_path, monkeypatch):
     settings = Settings(
         port=8000,
-        host_key="TESTKEY",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://testserver",
@@ -182,34 +181,36 @@ def test_admin_settings_and_rules(world):
     from app.service import DEFAULT_RULES, rules_text
 
     client, slug, db = world
+    seed_before = db.get_event("mock")["seed"]
     r = client.post(
         "/admin/events/mock/settings",
-        data={"name": "Новое название", "min_per_author": "2", "seed": "42", "_csrf": csrf(client)},
+        data={"name": "Новое название", "min_round_size": "2", "_csrf": csrf(client)},
         follow_redirects=False,
     )
     assert r.status_code == 303
     ev = db.get_event("mock")
-    assert ev["name"] == "Новое название" and ev["min_per_author"] == 2 and ev["seed"] == 42
+    assert (
+        ev["name"] == "Новое название" and ev["min_round_size"] == 2 and ev["seed"] == seed_before
+    )
     r = client.post(
         "/admin/events/mock/settings",
-        data={"name": "Новое название", "min_per_author": "3", "seed": "42", "_csrf": csrf(client)},
+        data={"name": "Новое название", "min_round_size": "0", "_csrf": csrf(client)},
         follow_redirects=False,
     )
     assert (
-        r.status_code == 303 and db.get_event("mock")["min_per_author"] == 2
+        r.status_code == 303 and db.get_event("mock")["min_round_size"] == 2
     )  # 3 невалидно для мока
     r = client.post(
         "/admin/events/mock/settings",
         data={
             "name": "Новое название",
-            "min_per_author": "2",
-            "seed": "42",
+            "min_round_size": "2",
             "shuffle": "1",
             "_csrf": csrf(client),
         },
         follow_redirects=False,
     )
-    assert r.status_code == 303 and db.get_event("mock")["seed"] != 42
+    assert r.status_code == 303 and db.get_event("mock")["seed"] != seed_before
     r = client.post(
         "/admin/events/mock/rules",
         data={"rules": "Новые правила", "_csrf": csrf(client)},
@@ -231,13 +232,25 @@ def test_admin_settings_and_rules(world):
         "/admin/events/mock/settings",
         data={
             "name": "Не должно сохраниться",
-            "min_per_author": "3",
-            "seed": "1",
+            "min_round_size": "3",
             "_csrf": csrf(client),
         },
         follow_redirects=False,
     )
     assert r.status_code == 303 and db.get_event("mock")["name"] == before
+
+
+def test_admin_event_shows_round_metadata(world):
+    client, slug, db = world
+    page = client.get("/admin/events/mock")
+    assert page.status_code == 200
+    assert "Раундов: 2" in page.text and "4, 4" in page.text
+    settings = client.get("/admin/events/mock?tab=settings")
+    assert 'name="min_round_size"' in settings.text
+    cards = client.get("/admin")
+    assert "Раунды" in cards.text and "4, 4" in cards.text
+    new_page = client.get("/admin/new")
+    assert 'name="min_round_size"' in new_page.text
 
 
 def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):
@@ -253,6 +266,10 @@ def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):
     assert r.status_code == 303
     page = client.get("/admin/events/mock/preview")
     assert "Какой город" in page.text
+    # без показа авторов фильтр по автору игнорируется и не раскрывает логины
+    hidden = client.get("/admin/events/mock/preview?author=u1")
+    assert "автор:" not in hidden.text
+    assert hidden.text.count('class="preview-card"') == 8
     # остальные вкладки не содержат текстов вопросов
     assert "Какой город" not in client.get("/admin/events/mock?tab=overview").text
     assert "Какой город" not in client.get("/admin/events/mock?tab=presentations").text
@@ -272,7 +289,6 @@ def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):
 def test_admin_disabled_returns_503(tmp_path, monkeypatch):
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",

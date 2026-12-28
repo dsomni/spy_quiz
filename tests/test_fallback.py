@@ -1,5 +1,6 @@
 """Резервный комплект — один HTML: самодостаточный файл, данные без авторов, интеграция."""
 
+import base64
 import json
 import re
 import subprocess
@@ -12,8 +13,8 @@ from fastapi.testclient import TestClient
 from app import config
 from app.config import Settings
 from app.db import Database
-from app.fallback import ensure_fallback, kit_paths
-from app.fallback_html import Roster, build, public_view_of
+from app.fallback import ensure_fallback
+from app.fallback_html import Roster, build
 from app.service import PublishError, create_mock_event, event_data, rules_text
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,6 +44,17 @@ def mock(tmp_path):
     ev = create_mock_event(db, tmp_path / "events")
     data = event_data(tmp_path / "events", ev)
     return ev, data, rules_text(tmp_path / "events", "mock"), tmp_path, db
+
+
+def public_view_of(path: Path) -> tuple[dict, dict]:
+    """(#pub, #sec) из собранного файла — помощник для тестов."""
+    text = Path(path).read_text(encoding="utf-8")
+    pub_m = re.search(r'<script id="pub" type="application/json">(.*?)</script>', text, re.S)
+    sec_m = re.search(r'<script id="sec" type="application/json">(.*?)</script>', text, re.S)
+    assert pub_m is not None and sec_m is not None, "в файле нет блоков #pub/#sec"
+    pub = json.loads(pub_m.group(1))
+    sec = json.loads(base64.b64decode(sec_m.group(1).strip()).decode("utf-8"))
+    return pub, sec
 
 
 def kit_file(tmp_path, ev, data, rules, roster=None):
@@ -133,7 +145,6 @@ def test_questions_have_opaque_keys_and_images(mock):
 def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",
@@ -201,17 +212,15 @@ def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
 def test_ensure_fallback_creates_only_html(tmp_path):
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",
     )
     db = Database(settings.data_dir / "game.db")
     ev = create_mock_event(db, settings.events_dir)
-    paths = ensure_fallback(settings, ev, db)
-    assert set(paths) == {"game.html"} and paths["game.html"].is_file()
-    assert set(kit_paths(settings, "mock")) == {"game.html"}
-    assert [p.name for p in paths["game.html"].parent.iterdir()] == ["mock_game.html"]
+    path = ensure_fallback(settings, ev, db)
+    assert path.is_file() and path.name == "mock_game.html"
+    assert [p.name for p in path.parent.iterdir()] == ["mock_game.html"]
 
 
 def test_make_fallback_script(tmp_path):
@@ -236,7 +245,7 @@ def test_make_fallback_script(tmp_path):
     assert "game.html" in r.stdout and "pptx" not in r.stdout
     out = events / "mock" / "fallback"
     assert (out / "mock_game.html").is_file() and not (out / "mock_game.pptx").exists()
-    r = run("--force")
+    r = run()
     assert r.returncode == 0, r.stderr and (out / "mock_game.html").is_file()
     assert sorted(p.name for p in out.iterdir()) == ["mock_game.html"]
     r = subprocess.run(
@@ -292,7 +301,6 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
     """Скачивание всегда пересобирает комплект: состав и капитаны актуальные, есть generated_at."""
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",

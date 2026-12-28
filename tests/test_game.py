@@ -57,7 +57,7 @@ def test_mock_fixture_and_load(world):
     assert [q.num for q in g.data.questions] == list(range(1, 9))
     assert all(q.index == q.round for q in g.data.questions)  # k-й вопрос автора в раунде k
     assert all(g.has_questions(p.login) for p in g.players)
-    assert ev["min_per_author"] == 2 and len(ev["host_slug"]) >= 24
+    assert ev["min_round_size"] == 4 and len(ev["host_slug"]) >= 24
 
 
 def test_start_game_validation(world):
@@ -160,32 +160,32 @@ def test_mole_token_per_round_and_skip(world):
     db, events, ev = world
     g = started(world)
     with pytest.raises(RuleError, match="закрыт"):
-        accuse(db, g, "u1", 1, "u3", T0)
+        accuse(db, g, "u1", 1, "u3")
     to_mole(db, g)
     assert g.phase == "MOLE" and g.mole_counts() == (0, 4)
     q_num = g.round_questions()[1].num
     with pytest.raises(RuleError, match="себя"):
-        accuse(db, g, "u1", q_num, "u1", T0)
+        accuse(db, g, "u1", q_num, "u1")
     with pytest.raises(RuleError, match="вашей команды"):
-        accuse(db, g, "u1", q_num, "u2", T0)
+        accuse(db, g, "u1", q_num, "u2")
     with pytest.raises(RuleError, match="не из этого раунда"):
-        accuse(db, g, "u1", 5, "u3", T0)  # №5 — второй раунд
+        accuse(db, g, "u1", 5, "u3")  # №5 — второй раунд
     g.join(db, "u9")  # поздний игрок без вопросов
     g.players[-1].team, g.players[-1].status = 1, "active"
     with pytest.raises(RuleError, match="не писал вопросы"):
-        accuse(db, g, "u1", q_num, "u9", T0)
-    accuse(db, g, "u1", q_num, "u3", T0)
+        accuse(db, g, "u1", q_num, "u9")
+    accuse(db, g, "u1", q_num, "u3")
     assert g.token_left("u1") == 0 and g.mole_counts() == (1, 5)
     with pytest.raises(RuleError, match="уже использован"):
-        accuse(db, g, "u1", q_num, "u3", T0)
+        accuse(db, g, "u1", q_num, "u3")
     with pytest.raises(RuleError, match="уже обвинили"):
-        skip(db, g, "u1", T0)  # обвинение и пропуск взаимоисключающие
-    skip(db, g, "u2", T0)
+        skip(db, g, "u1")  # обвинение и пропуск взаимоисключающие
+    skip(db, g, "u2")
     with pytest.raises(RuleError, match="уже пропустили"):
-        skip(db, g, "u2", T0)
+        skip(db, g, "u2")
     with pytest.raises(RuleError, match="уже пропустили"):
-        accuse(db, g, "u2", q_num, "u4", T0)
-    skip(db, g, "u3", T0)
+        accuse(db, g, "u2", q_num, "u4")
+    skip(db, g, "u3")
     assert g.mole_counts() == (3, 5) and g.token_left("u3") == 1  # пропуск не тратит жетон
     host_command(db, g, "to_review", {}, T0)
     assert g.phase == "REVIEW" and g.step == 0  # u4 не нажал — считается пропустившим
@@ -196,7 +196,7 @@ def test_mole_token_per_round_and_skip(world):
     to_mole(db, g)
     assert g.phase == "MOLE" and g.round == 2
     assert g.token_left("u1") == 1 and g.mole_counts() == (0, 5)  # в новом раунде жетон снова есть
-    accuse(db, g, "u1", 5, "u3", T0)
+    accuse(db, g, "u1", 5, "u3")
     assert g.token_left("u1") == 0
 
 
@@ -284,7 +284,7 @@ def test_pending_player_join_and_setup_commands(world):
     guest = g.player("guest")
     assert guest is not None and guest.status == "pending"
     host_command(db, g, "reject_player", {"login": "guest"}, T0)
-    assert g.player("guest") is None and db.get_player("mock", "guest") is None
+    assert g.player("guest") is None
     host_command(db, g, "set_captain", {"login": "u3", "captain": "1"}, T0)
     cap, u1 = g.captain_of(1), g.player("u1")
     assert cap is not None and u1 is not None
@@ -329,18 +329,17 @@ def test_delete_event_cleans_public_copies(world):
 
 def test_delete_managed_event_removes_whole_folder(world):
     db, events, ev = world
-    db.conn.execute("UPDATE events SET is_mock=0 WHERE id='mock'")
+    db.conn.execute("UPDATE events SET is_mock=0, managed=1 WHERE id='mock'")
     db.conn.commit()
-    (events / "mock" / ".managed").write_text("created from admin\n", encoding="utf-8")
     delete_event(db, events, "mock")
     assert not (events / "mock").exists()
     assert db.get_event("mock") is None
 
 
-def test_delete_non_mock_event_cleans_import_results_but_keeps_folder(world):
-    """У вручную созданной папки чистим fallback/source/questions/assets, но не удаляем её."""
+def test_delete_non_mock_event_keeps_manual_files(world):
+    """У вручную созданной папки удаляется только fallback; исходники остаются."""
     db, events, ev = world
-    db.conn.execute("UPDATE events SET is_mock=0 WHERE id='mock'")
+    db.conn.execute("UPDATE events SET is_mock=0, managed=0 WHERE id='mock'")
     db.conn.commit()
     fallback = events / "mock" / "fallback"
     fallback.mkdir(parents=True)
@@ -357,7 +356,7 @@ def test_delete_non_mock_event_cleans_import_results_but_keeps_folder(world):
     assert questions.is_file() and rules.is_file() and assets.is_dir()
     delete_event(db, events, "mock")
     assert rules.is_file() and (events / "mock").is_dir()  # папка и правила остаются
-    assert not questions.exists() and not assets.exists() and not source.exists()
+    assert questions.is_file() and assets.is_dir() and source.is_dir()
     assert not fallback.exists()
     assert db.get_event("mock") is None
     with pytest.raises(RuleError):
@@ -400,11 +399,11 @@ def test_reset_keeps_version_monotonic(world):
     host_command(db, g, "start_round", {}, T0)
     second_game |= {g.version}
     assert second_game.isdisjoint(first_game) and min(second_game) > max(first_game)
-    # сброс из админки (service.reset_game): строка игры сохраняется с version + 1, а не теряется
-    from app.service import reset_game
-
+    # сброс из админки (Game.reset + save): строка игры сохраняется с version + 1
     v = Game.load(db, events, "mock").version
-    reset_game(db, "mock")
+    admin_game = Game.load(db, events, "mock")
+    admin_game.reset(db)
+    admin_game.save(db)
     row = db.load_game("mock")
     assert row["phase"] == "SETUP" and row["version"] == v + 1 and row["host_qr_visible"] == 1
     assert Game.load(db, events, "mock").host_qr_visible
@@ -422,7 +421,6 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
 
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=events.parent / "data",
         events_dir=events,
         public_url="http://t",
@@ -444,8 +442,8 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
     for _ in g.round_questions():
         host_command(db, g, "skip_question", {}, T0)
         host_command(db, g, "next", {}, T0)
-    accuse(db, g, "u1", g.round_questions()[0].num, "u3", T0)
-    skip(db, g, "u2", T0)
+    accuse(db, g, "u1", g.round_questions()[0].num, "u3")
+    skip(db, g, "u2")
     g.join(db, "newbie")  # pending — не в снимке
     data = snapshot_data(g)
     assert data["event_id"] == "mock" and data["phase"] == "MOLE" and data["round"] == 2
@@ -463,3 +461,37 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
     assert path and json.loads(path.read_text(encoding="utf-8")) == data
     assert [p.name for p in path.parent.iterdir() if p.suffix == ".tmp"] == []
     assert os.access(path, os.R_OK)
+
+
+def test_managed_migration_from_old_db(tmp_path):
+    """Старая БД без managed и с файлом .managed мигрирует в managed=1; файл удаляется."""
+    import sqlite3
+    from types import SimpleNamespace
+
+    from app.service import migrate_managed
+
+    db_path = tmp_path / "old.db"
+    conn = sqlite3.connect(db_path)
+    conn.executescript(
+        """
+        CREATE TABLE events(id TEXT PRIMARY KEY, name TEXT NOT NULL, host_slug TEXT NOT NULL,
+          seed INTEGER NOT NULL, min_per_author INTEGER NOT NULL DEFAULT 5,
+          is_mock INTEGER NOT NULL DEFAULT 0);
+        INSERT INTO events(id,name,host_slug,seed,min_per_author,is_mock)
+          VALUES('old','Old','slug',1,5,0);
+        INSERT INTO events(id,name,host_slug,seed,min_per_author,is_mock)
+          VALUES('demo','Demo','slug2',1,5,1);
+        """
+    )
+    conn.commit()
+    conn.close()
+    db = Database(db_path)
+    events = tmp_path / "events"
+    (events / "old").mkdir(parents=True)
+    (events / "old" / ".managed").write_text("x", encoding="utf-8")
+    migrate_managed(SimpleNamespace(events_dir=events, data_dir=tmp_path), db)
+    old = db.get_event("old")
+    demo = db.get_event("demo")
+    assert old is not None and old["managed"] == 1
+    assert demo is not None and demo["managed"] == 1
+    assert not (events / "old" / ".managed").exists()

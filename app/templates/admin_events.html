@@ -23,6 +23,7 @@
     <dl class="event-meta">
       <div><dt>Авторы</dt><dd>{{ e.authors }}</dd></div>
       <div><dt>Вопросы</dt><dd>{{ e.questions }}</dd></div>
+      <div><dt>Раунды</dt><dd>{{ e.rounds_count }}{% if e.round_sizes %}<small>{{ e.round_sizes|join(', ') }}</small>{% endif %}</dd></div>
       <div><dt>Предупреждения</dt><dd class="{{ 'warn' if e.warnings else '' }}">{{ e.warnings }}</dd></div>
     </dl>
     <div class="event-card-foot">
@@ -49,7 +50,7 @@
 <dialog id="delete-dialog" class="admin-dialog">
   <form method="post" action="/admin/events/__ID__/delete" id="delete-form">
     <h2>Удалить мероприятие?</h2>
-    <p>Это удалит запись, публичные картинки и сгенерированные файлы. Для подтверждения введите id: <b id="delete-id-label"></b></p>
+    <p>Это удалит запись, публичные картинки и сгенерированные файлы. Записанные вручную файлы останутся на диске. Для подтверждения введите id: <b id="delete-id-label"></b></p>
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <input name="confirm_id" id="delete-confirm" autocomplete="off" placeholder="id мероприятия">
     <div class="dialog-actions">

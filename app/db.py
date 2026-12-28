@@ -1,13 +1,13 @@
 """SQLite (стандартный sqlite3): только изменяемые данные игры — схема раздела 4.2 дизайна v2.1."""
 
-import secrets
 import sqlite3
 from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, name TEXT NOT NULL,
   host_slug TEXT NOT NULL, seed INTEGER NOT NULL, min_per_author INTEGER NOT NULL DEFAULT 5,
-  is_mock INTEGER NOT NULL DEFAULT 0);
+  min_round_size INTEGER NOT NULL DEFAULT 4, is_mock INTEGER NOT NULL DEFAULT 0,
+  managed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS players(event_id TEXT, login TEXT, team INTEGER,
   is_captain INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',  -- active | pending
   PRIMARY KEY(event_id, login));
@@ -38,10 +38,6 @@ GAME_FIELDS = (
 )
 
 
-def new_slug() -> str:
-    return secrets.token_urlsafe(24)
-
-
 class Database:
     def __init__(self, path: str | Path):
         path = Path(path)
@@ -51,6 +47,14 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
+        # миграция существующих баз: раньше поле min_round_size отсутствовало
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(events)")}
+        if "min_round_size" not in cols:
+            self.conn.execute(
+                "ALTER TABLE events ADD COLUMN min_round_size INTEGER NOT NULL DEFAULT 4"
+            )
+        if "managed" not in cols:
+            self.conn.execute("ALTER TABLE events ADD COLUMN managed INTEGER NOT NULL DEFAULT 0")
         self.conn.commit()
 
     def close(self) -> None:
@@ -76,13 +80,22 @@ class Database:
         name: str,
         host_slug: str,
         seed: int,
-        min_per_author: int = 5,
+        min_round_size: int = 4,
         is_mock: bool = False,
+        managed: bool = False,
     ) -> dict:
         self.conn.execute(
-            "INSERT INTO events(id, name, host_slug, seed, min_per_author, is_mock)"
-            " VALUES(?,?,?,?,?,?)",
-            (event_id, name, host_slug, int(seed), int(min_per_author), int(is_mock)),
+            "INSERT INTO events(id, name, host_slug, seed, min_round_size, is_mock, managed)"
+            " VALUES(?,?,?,?,?,?,?)",
+            (
+                event_id,
+                name,
+                host_slug,
+                int(seed),
+                int(min_round_size),
+                int(is_mock),
+                int(managed),
+            ),
         )
         self.conn.commit()
         ev = self.get_event(event_id)
@@ -90,7 +103,7 @@ class Database:
         return ev
 
     def update_event(self, event_id: str, **fields) -> None:
-        allowed = {"name", "host_slug", "seed", "min_per_author", "is_mock"}
+        allowed = {"name", "host_slug", "seed", "min_round_size", "is_mock", "managed"}
         if not fields or set(fields) - allowed:
             raise ValueError("bad event fields")
         sets = ", ".join(f"{k}=?" for k in fields)
@@ -106,9 +119,6 @@ class Database:
     # ---- players ----
     def list_players(self, event_id: str) -> list[dict]:
         return self._rows("SELECT * FROM players WHERE event_id=? ORDER BY rowid", (event_id,))
-
-    def get_player(self, event_id: str, login: str) -> dict | None:
-        return self._one("SELECT * FROM players WHERE event_id=? AND login=?", (event_id, login))
 
     def upsert_player(
         self,
@@ -148,7 +158,6 @@ class Database:
         """INSERT OR REPLACE по event_id: поля, не переданные явно, берутся из текущей строки."""
         row = self.load_game(event_id) or {}
         values = {f: fields.get(f, row.get(f)) for f in GAME_FIELDS}
-        values.setdefault("phase", None)
         cols = ",".join(["event_id", *GAME_FIELDS])
         marks = ",".join("?" * (len(GAME_FIELDS) + 1))
         self.conn.execute(

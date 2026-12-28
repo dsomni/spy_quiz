@@ -60,14 +60,13 @@ def world(tmp_path):
     db = Database(tmp_path / "data" / "game.db")
     events = tmp_path / "events"
     write_event(events)  # u4 — игрок без вопросов, но автором не является
-    create_event(db, events, "ev", min_per_author=2, seed=1)
+    create_event(db, events, "ev", min_round_size=2, seed=1)
     for i in range(1, 5):
         db.upsert_player("ev", f"u{i}", team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
     db.set_team("ev", 1, "Синие")
     db.set_team("ev", 2, "Красные")
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=events,
         public_url="http://t",
@@ -163,9 +162,9 @@ def test_no_leaks_across_phases(world):
             host_command(db, g, "next", {}, T0)
         snap("mole")
         first = g.round_questions()[0].num
-        accuse(db, g, "u1", first, "u3", T0)
-        skip(db, g, "u2", T0)
-        accuse(db, g, "u3", g.round_questions()[1].num, "u1", T0)
+        accuse(db, g, "u1", first, "u3")
+        skip(db, g, "u2")
+        accuse(db, g, "u3", g.round_questions()[1].num, "u1")
         snap("mole-after")
         captain = render(g, settings, "player", "player.html", login="u1")
         assert "Принято" in captain and "Жетон раунда: 0/1" in captain and "→" not in captain
@@ -347,8 +346,8 @@ def _to_recap(db, g):
         for _ in g.round_questions():
             host_command(db, g, "skip_question", {}, T0)
             host_command(db, g, "next", {}, T0)
-        accuse(db, g, "u1", g.round_questions()[0].num, "u3", T0)
-        skip(db, g, "u2", T0)
+        accuse(db, g, "u1", g.round_questions()[0].num, "u3")
+        skip(db, g, "u2")
         host_command(db, g, "to_review", {}, T0)
         for _ in g.round_questions():
             host_command(db, g, "mark", {"team": 1, "correct": "1"}, T0)

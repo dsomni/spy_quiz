@@ -3,37 +3,24 @@
 from pathlib import Path
 
 from .db import Database
-from .service import EventData, RuleError, event_data, rules_text
+from .service import EventData, event_data, rules_text
 
 
 def fallback_dir(events_dir: Path, event_id: str) -> Path:
     return Path(events_dir) / event_id / "fallback"
 
 
-def kit_paths(settings, event_id: str) -> dict[str, Path]:
-    d = fallback_dir(settings.events_dir, event_id)
-    return {"game.html": d / f"{event_id}_game.html"}
-
-
-def ensure_fallback(
-    settings, event: dict, db: Database | None = None, force: bool = False
-) -> dict[str, Path]:
-    """Создаёт (или пересоздаёт) комплект по тем же раундам и порядку, что и в приложении.
-
-    Ростер и названия команд берутся из БД на момент генерации, поэтому при пересоздании
-    состав в HTML не вводят заново.
-    """
+def ensure_fallback(settings, event: dict, db: Database | None = None) -> Path:
+    """Всегда пересобирает комплект по текущим раундам, составу и правилам."""
     from .fallback_html import Roster
     from .fallback_html import build as build_html
 
-    paths = kit_paths(settings, event["id"])
-    if not force and all(p.is_file() for p in paths.values()):
-        return paths
+    path = fallback_dir(settings.events_dir, event["id"]) / f"{event['id']}_game.html"
     data: EventData = event_data(settings.events_dir, event)
     rules = rules_text(settings.events_dir, event["id"])
     roster = Roster.from_db(db, event["id"], data)
-    build_html(paths["game.html"], event, data, rules, settings.events_dir, roster)
-    return paths
+    build_html(path, event, data, rules, settings.events_dir, roster)
+    return path
 
 
-__all__ = ["RuleError", "ensure_fallback", "fallback_dir", "kit_paths"]
+__all__ = ["ensure_fallback", "fallback_dir"]

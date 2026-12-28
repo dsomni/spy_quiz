@@ -162,7 +162,7 @@ def _time_seconds(shape) -> tuple[int, str | None]:
     return value, None
 
 
-def import_presentation(path: Path, min_per_author: int | None = None) -> ImportResult:
+def import_presentation(path: Path) -> ImportResult:
     """Один <login>.pptx → вопросы, картинки и ошибки (id: проблема) без текста вопросов."""
     from pptx import Presentation
 
@@ -175,7 +175,11 @@ def import_presentation(path: Path, min_per_author: int | None = None) -> Import
             {"id": path.stem, "problem": "имя файла не является логином (латиница, цифры, . _ -)"}
         )
         return res
-    prs = Presentation(str(path))
+    try:
+        prs = Presentation(str(path))
+    except Exception as e:  # noqa: BLE001 — битый pptx не должен ронять импорт
+        res.errors.append({"id": login, "problem": f"не читается как pptx ({type(e).__name__})"})
+        return res
     res.authors.append(login)
     slides = list(prs.slides)[1:]  # титульный слайд — инструкция
     if not slides:
@@ -283,10 +287,10 @@ def write_event(
     return path
 
 
-def validate(events_dir: Path, event_id: str, min_per_author: int) -> list[dict]:
+def validate(events_dir: Path, event_id: str) -> list[dict]:
     """loader.load_event по записанному файлу: ошибки импорта и структуры — «id: проблема»."""
     try:
-        loaded = load_event(Path(events_dir) / event_id, min_per_author=min_per_author)
+        loaded = load_event(Path(events_dir) / event_id)
     except Exception as e:  # noqa: BLE001 — любая ошибка загрузки — ошибка импорта
         return [{"id": event_id, "problem": f"questions.json не читается: {type(e).__name__}"}]
     return list(loaded.errors)

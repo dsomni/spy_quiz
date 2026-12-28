@@ -179,46 +179,68 @@ def publish_images(
     return mapping, warnings
 
 
-def build_rounds(questions: list[Question], seed: int) -> list[list[Question]]:
-    """Раунд k = k-е вопросы всех авторов (по index) в случайном порядке; нумерация сквозная."""
+def build_rounds(
+    questions: list[Question], seed: int, min_round_size: int = 4
+) -> list[list[Question]]:
+    """Раунды по естественным группам: k-й вопрос каждого автора, кто его написал.
+
+    Естественные раунды идут по порядку; группа закрывается, когда в ней не меньше
+    эффективного минимума (min(min_round_size, число авторов)). Остаток присоединяется
+    к последней группе. Внутри группы порядок детерминированно перемешивается по seed.
+    """
     by_author: dict[str, list[Question]] = {}
     for q in questions:
         by_author.setdefault(q.author, []).append(q)
     for lst in by_author.values():
         lst.sort(key=lambda q: q.index)
-    n = min((len(lst) for lst in by_author.values()), default=0)
+    if not by_author:
+        return []
+    max_len = max(len(lst) for lst in by_author.values())
+    natural = [
+        [lst[k - 1] for lst in by_author.values() if len(lst) >= k] for k in range(1, max_len + 1)
+    ]
+    effective_min = max(1, min(int(min_round_size), len(by_author)))
+    groups: list[list[Question]] = []
+    current: list[Question] = []
+    for rnd in natural:
+        current.extend(rnd)
+        if len(current) >= effective_min:
+            groups.append(current)
+            current = []
+    if current:
+        if groups:
+            groups[-1].extend(current)
+        else:
+            groups.append(current)
     rng = random.Random(seed)
     rounds: list[list[Question]] = []
     num = 0
-    for k in range(1, n + 1):
-        kth = [lst[k - 1] for lst in by_author.values() if len(lst) >= k]
-        rng.shuffle(kth)
-        for pos, q in enumerate(kth, start=1):
+    for round_no, group in enumerate(groups, start=1):
+        rng.shuffle(group)
+        for pos, q in enumerate(group, start=1):
             num += 1
-            q.round, q.pos, q.num = k, pos, num
-        rounds.append(kth)
+            q.round, q.pos, q.num = round_no, pos, num
+        rounds.append(group)
     return rounds
 
 
-_CACHE: dict[tuple[str, int, int], tuple[list[str], list[Question], list[dict]] | str] = {}
+_CACHE: dict[tuple[str, int], tuple[list[str], list[Question], list[dict]] | str] = {}
 
 
-def read_questions(
-    events_dir: Path, event_id: str, min_per_author: int
-) -> tuple[list[str], list[Question], list[dict]]:
+def read_questions(events_dir: Path, event_id: str) -> tuple[list[str], list[Question], list[dict]]:
     """Читает и проверяет questions.json (кэш по mtime).
 
     Ошибки импорта содержат только id и тип проблемы, без текста вопросов.
     """
     path = event_dir(events_dir, event_id) / "questions.json"
     mtime = path.stat().st_mtime_ns if path.is_file() else 0
-    key = (str(path), mtime, int(min_per_author))
+    key = (str(path), mtime)
     cached = _CACHE.get(key)
     if cached is not None:
         if isinstance(cached, str):
             raise RuleError(cached)
         return cached
-    res = loader.load_event(path.parent, min_per_author=int(min_per_author))
+    res = loader.load_event(path.parent)
     if not res.ok:
         message = "questions.json: " + "; ".join(
             f"{e['id'] or '-'}: {e['problem']}" for e in res.errors
@@ -232,17 +254,11 @@ def read_questions(
 
 def event_data(events_dir: Path, event: dict) -> EventData:
     """Авторы, вопросы в порядке показа и раунды, собранные по seed мероприятия."""
-    authors, questions, warnings = read_questions(
-        events_dir, event["id"], int(event["min_per_author"])
+    authors, questions, warnings = read_questions(events_dir, event["id"])
+    rounds = build_rounds(
+        [replace(q) for q in questions], int(event["seed"]), int(event["min_round_size"])
     )
-    rounds = build_rounds([replace(q) for q in questions], int(event["seed"]))
-    used = {q.id for rnd in rounds for q in rnd}
-    unused = [
-        {"id": q.id, "problem": "лишний вопрос не используется"}
-        for q in questions
-        if q.id not in used
-    ]
-    return EventData(authors, [q for rnd in rounds for q in rnd], rounds, warnings + unused)
+    return EventData(authors, [q for rnd in rounds for q in rnd], rounds, warnings)
 
 
 def create_event(
@@ -251,7 +267,7 @@ def create_event(
     event_id: str,
     name: str | None = None,
     is_mock: bool = False,
-    min_per_author: int | None = None,
+    min_round_size: int = 4,
     seed: int | None = None,
 ) -> dict:
     if db.get_event(event_id):
@@ -259,8 +275,7 @@ def create_event(
     folder = event_dir(events_dir, event_id)
     if not folder.is_dir():
         raise RuleError("папка мероприятия не найдена")
-    mpa = int(min_per_author or 5)
-    probe = loader.load_event(folder, min_per_author=mpa)
+    probe = loader.load_event(folder)
     if not probe.ok:
         raise RuleError(
             "questions.json: "
@@ -271,7 +286,7 @@ def create_event(
         name or event_id,
         host_slug=secrets.token_urlsafe(24),
         seed=int(seed if seed is not None else secrets.randbits(31)),
-        min_per_author=mpa,
+        min_round_size=int(min_round_size),
         is_mock=is_mock,
     )
 
@@ -282,15 +297,6 @@ def regen_host_slug(db: Database, event_id: str) -> str:
     slug = secrets.token_urlsafe(24)
     db.update_event(event_id, host_slug=slug)
     return slug
-
-
-def reset_game(db: Database, event_id: str) -> None:
-    """Сброс из админки: как host_command("reset") — версия не обнуляется, а растёт."""
-    if db.get_event(event_id) is None:
-        raise RuleError("мероприятие не найдено")
-    old = (db.load_game(event_id) or {}).get("version") or 0
-    db.clear_game(event_id)
-    db.save_game(event_id, phase="SETUP", step=0, host_qr_visible=1, version=old + 1)
 
 
 def delete_event(
@@ -304,24 +310,20 @@ def delete_event(
     _CACHE.clear()
     if data_dir is not None:
         shutil.rmtree(Path(data_dir) / "public" / event_id, ignore_errors=True)
-    managed = ev["is_mock"] or (root / ".managed").is_file()
+    managed = bool(ev["managed"])
     if managed:
         # демо и мероприятия, созданные из админки, удаляются целиком
         shutil.rmtree(root, ignore_errors=True)
     else:
-        # папка создана вручную: исходники (rules.md и пр.) не трогаем, чистим только
-        # сгенерированное и результаты импорта
+        # папка создана вручную: исходники (source/, assets/, questions.json, rules.md)
+        # не трогаем — это единственная копия вопросов; удаляем только fallback
         shutil.rmtree(root / "fallback", ignore_errors=True)
-        shutil.rmtree(root / "source", ignore_errors=True)
-        shutil.rmtree(root / "assets", ignore_errors=True)
-        (root / "questions.json").unlink(missing_ok=True)
 
 
 def rebuild_event_from_sources(
     settings,
     event_id: str,
     name: str | None = None,
-    min_per_author: int | None = None,
     source_dir: Path | None = None,
 ) -> dict:
     """Пересобирает questions.json и assets из source/<login>.pptx.
@@ -351,7 +353,6 @@ def rebuild_event_from_sources(
             "errors": [{"id": event_id, "problem": "в source нет файлов <login>.pptx"}],
         }
     result = import_folder(source)
-    mpa = int(min_per_author or 5)
     report = {
         "ok": not result.errors,
         "authors": list(result.authors),
@@ -364,7 +365,7 @@ def rebuild_event_from_sources(
     with tempfile.TemporaryDirectory(prefix="spyquiz-rebuild-") as tmp:
         tmp_events = Path(tmp)
         write_event(tmp_events, event_id, result, name=name)
-        errors = validate(tmp_events, event_id, mpa)
+        errors = validate(tmp_events, event_id)
         if errors:
             report["ok"] = False
             report["errors"] = [dict(e) for e in errors]
@@ -375,7 +376,48 @@ def rebuild_event_from_sources(
         for item in (tmp_events / event_id / "assets").iterdir():
             shutil.copy2(item, root / "assets" / item.name)
         shutil.copy2(tmp_events / event_id / "questions.json", root / "questions.json")
+    # публичные копии картинок пересоздаются с новыми токенами/содержимым
+    shutil.rmtree(Path(settings.data_dir) / "public" / event_id, ignore_errors=True)
     _CACHE.clear()
+    return report
+
+
+def apply_source_change(
+    settings,
+    event_id: str,
+    ev: dict,
+    upload: dict[str, bytes] | None = None,
+    remove=(),
+) -> dict:
+    """Применяет добавление/замену/удаление pptx транзакционно.
+
+    Сначала изменения применяются к временной копии source и запускается пересборка.
+    Только при успешном отчёте файлы записываются в реальный source; при ошибке source
+    и questions.json остаются нетронутыми.
+    """
+    root = event_dir(settings.events_dir, event_id)
+    source = root / "source"
+    upload = dict(upload or {})
+    remove = {str(login).lower() for login in remove}
+    with tempfile.TemporaryDirectory(prefix="spyquiz-source-") as tmp:
+        stage = Path(tmp)
+        if source.is_dir():
+            for path in source.glob("*.pptx"):
+                if path.name.startswith("~$") or path.name.lower() == "template.pptx":
+                    continue
+                shutil.copy2(path, stage / path.name)
+        for login in remove:
+            (stage / f"{login}.pptx").unlink(missing_ok=True)
+        for login, data in upload.items():
+            (stage / f"{login.lower()}.pptx").write_bytes(data)
+        report = rebuild_event_from_sources(settings, event_id, name=ev["name"], source_dir=stage)
+        if not report["ok"]:
+            return report
+        source.mkdir(parents=True, exist_ok=True)
+        for login in remove:
+            (source / f"{login}.pptx").unlink(missing_ok=True)
+        for login, data in upload.items():
+            (source / f"{login.lower()}.pptx").write_bytes(data)
     return report
 
 
@@ -425,8 +467,9 @@ def create_mock_event(
             name,
             host_slug=secrets.token_urlsafe(24),
             seed=mock.MOCK_SEED,
-            min_per_author=mock.MOCK_MIN_PER_AUTHOR,
+            min_round_size=mock.MOCK_MIN_ROUND_SIZE,
             is_mock=True,
+            managed=True,
         )
     else:
         db.clear_game(event_id)
@@ -435,12 +478,13 @@ def create_mock_event(
             name=name,
             seed=mock.MOCK_SEED,
             is_mock=True,
-            min_per_author=mock.MOCK_MIN_PER_AUTHOR,
+            min_round_size=mock.MOCK_MIN_ROUND_SIZE,
+            managed=True,
         )
         db.conn.execute("DELETE FROM teams WHERE event_id=?", (event_id,))
         db.conn.commit()
     _CACHE.clear()
-    read_questions(events_dir, event_id, mock.MOCK_MIN_PER_AUTHOR)  # проверка
+    read_questions(events_dir, event_id)  # проверка
     for i in range(1, players + 1):
         login = f"u{i}"
         db.upsert_player(event_id, login, team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
@@ -449,3 +493,34 @@ def create_mock_event(
     ev = db.get_event(event_id)
     assert ev is not None  # только что создан или обновлён
     return ev
+
+
+def setup_demo_event(
+    settings,
+    db: Database,
+    event_id: str,
+    players: int,
+    authors: int,
+    per_author: int,
+    *,
+    announce: bool = True,
+) -> dict:
+    """Демо-мероприятие: мок + managed-метка + резервный комплект + ссылка ведущего."""
+    ev = create_mock_event(db, settings.events_dir, event_id, players, authors, per_author)
+    db.update_event(event_id, managed=1)
+    from .fallback import ensure_fallback
+
+    ensure_fallback(settings, ev, db)
+    if announce:
+        announce_host_link(settings.public_url, event_id, ev["host_slug"])
+    return ev
+
+
+def migrate_managed(settings, db: Database) -> None:
+    """Миграция старых баз: .managed/is_mock -> events.managed; файл больше не нужен."""
+    for ev in db.list_events():
+        root = event_dir(settings.events_dir, ev["id"])
+        marker = root / ".managed"
+        if ev["is_mock"] or marker.is_file():
+            db.update_event(ev["id"], managed=1)
+            marker.unlink(missing_ok=True)

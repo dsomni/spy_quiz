@@ -22,10 +22,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import config, service
+from . import config, exports, service
 from . import game as G
-from .config import get_settings
+from .config import Settings, get_settings
 from .db import Database
+from .fallback import ensure_fallback
 from .loader import LOGIN_RE
 from .render import build_view, render_fragment, templates
 from .snapshot import write_snapshot
@@ -52,10 +53,6 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         settings = get_settings()
-        if not settings.host_key:  # случайный ключ при первом старте, хранится в data/host_key
-            from dataclasses import replace
-
-            settings = replace(settings, host_key=settings.resolve_host_key())
         if not logging.getLogger().handlers:  # uvicorn не настраивает корневой логгер
             logging.basicConfig(
                 level=os.environ.get("LOG_LEVEL", "INFO").upper(),
@@ -63,24 +60,14 @@ def create_app() -> FastAPI:
             )
         app.state.settings = settings
         app.state.db = Database(settings.data_dir / "game.db")
+        service.migrate_managed(settings, app.state.db)
         # публичные копии картинок (токены вместо имён с логинами авторов)
         public_dir = settings.data_dir / "public"
         public_dir.mkdir(parents=True, exist_ok=True)
         app.router.routes = [r for r in app.router.routes if getattr(r, "name", "") != "public"]
         app.mount("/public", StaticFiles(directory=str(public_dir)), name="public")
         print(f"Адрес для QR (PUBLIC_URL): {settings.public_url}", flush=True)
-        container = config.in_container()
-        config.warn_if_loopback(settings.public_url, out=sys.stdout, container=container)
-        if not os.environ.get("PUBLIC_URL") and not container:
-            candidates = config.lan_candidates()
-            if len(candidates) > 1:  # VPN и т.п.: подсказываем задать нужный адрес явно
-                print(
-                    "Возможные адреса для QR: "
-                    + ", ".join(candidates)
-                    + ". Если выбран не тот, задайте PUBLIC_URL=http://<нужный адрес>:"
-                    + str(settings.port),
-                    flush=True,
-                )
+        config.warn_if_loopback(settings.public_url, out=sys.stdout)
         if not settings.admin_configured:
             log.warning("ADMIN_USERNAME/ADMIN_PASSWORD не заданы — админка будет отвечать 503")
         print(f"Админка: {settings.public_url}/admin", flush=True)
@@ -89,7 +76,7 @@ def create_app() -> FastAPI:
         finally:
             app.state.db.close()
 
-    initial = get_settings()
+    initial = Settings.from_env()
     app = FastAPI(title="ЧГК с кротами", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(
         SessionMiddleware,
@@ -304,38 +291,34 @@ def create_app() -> FastAPI:
             return login, "файл не является корректным pptx (zip)"
         return login, None
 
-    def _save_uploads_to_source(
+    def _validate_uploads(
         event_id: str, payloads: list[tuple[str, bytes]], replace_login: str | None = None
-    ) -> tuple[list[str], list[dict]]:
-        """Валидирует и сохраняет файлы в source. При любой ошибке не сохраняет ничего."""
+    ) -> tuple[dict[str, bytes], list[dict]]:
+        """Проверяет файлы без записи в source: имя, размер, zip, пробный import_folder."""
         if not payloads:
-            return [], [{"id": event_id, "problem": "нет файлов"}]
+            return {}, [{"id": event_id, "problem": "нет файлов"}]
         if len(payloads) > MAX_UPLOAD_FILES:
-            return [], [{"id": event_id, "problem": "больше 50 файлов за раз"}]
-        root = service.event_dir(settings().events_dir, event_id)
-        source = root / "source"
-        source.mkdir(parents=True, exist_ok=True)
-        staged: list[tuple[str, Path, bytes]] = []
+            return {}, [{"id": event_id, "problem": "больше 50 файлов за раз"}]
+        staged: dict[str, bytes] = {}
         for filename, data in payloads:
             login, error = _validate_upload(filename, data)
             if error:
-                return [], [{"id": Path(filename or "").name, "problem": error}]
+                return {}, [{"id": Path(filename or "").name, "problem": error}]
             if replace_login is not None and login != replace_login:
-                return [], [{"id": login, "problem": "имя файла должно совпадать с логином автора"}]
-            staged.append((login, source / f"{login}.pptx", data))
-        # проверяем парсинг во временной папке, не трогая текущие source
+                return {}, [{"id": login, "problem": "имя файла должно совпадать с логином автора"}]
+            if login in staged:
+                return {}, [{"id": login, "problem": "повторяющийся логин в загрузке"}]
+            staged[login] = data
         with tempfile.TemporaryDirectory(prefix="spyquiz-upload-") as tmp:
             tmp_source = Path(tmp)
-            for login, _, data in staged:
+            for login, data in staged.items():
                 (tmp_source / f"{login}.pptx").write_bytes(data)
             from .importer import import_folder
 
             probe = import_folder(tmp_source)
             if probe.errors:
-                return [], [dict(e) for e in probe.errors]
-        for _login, target, data in staged:
-            target.write_bytes(data)
-        return [login for login, _, _ in staged], []
+                return {}, [dict(e) for e in probe.errors]
+        return staged, []
 
     _failed: dict[str, list[float]] = {}
     _failed_lock = threading.Lock()
@@ -438,6 +421,8 @@ def create_app() -> FastAPI:
             for ev in db().list_events():
                 row = db().load_game(ev["id"]) or {}
                 authors = questions = warnings = 0
+                rounds_count = 0
+                round_sizes: list[int] = []
                 try:
                     data = service.event_data(settings().events_dir, ev)
                     authors, questions, warnings = (
@@ -445,6 +430,8 @@ def create_app() -> FastAPI:
                         len(data.questions),
                         len(data.warnings),
                     )
+                    rounds_count = len(data.rounds)
+                    round_sizes = [len(rnd) for rnd in data.rounds]
                 except Exception:  # noqa: BLE001 — карточка не должна падать из-за битого questions.json
                     pass
                 fb = settings().events_dir / ev["id"] / "fallback" / f"{ev['id']}_game.html"
@@ -456,9 +443,11 @@ def create_app() -> FastAPI:
                         "authors": authors,
                         "questions": questions,
                         "warnings": warnings,
+                        "rounds_count": rounds_count,
+                        "round_sizes": round_sizes,
                         "fallback": fb.is_file(),
                         "is_mock": bool(ev["is_mock"]),
-                        "managed": (settings().events_dir / ev["id"] / ".managed").is_file(),
+                        "managed": bool(ev["managed"]),
                         "status": ("Готово" if questions else "Черновик")
                         if (row.get("phase") or "SETUP") == "SETUP"
                         else (row.get("phase") or "SETUP"),
@@ -485,6 +474,7 @@ def create_app() -> FastAPI:
                 warnings = list(data.warnings)
             except Exception as e:  # noqa: BLE001 — ошибки импорта показываем, но не тексты вопросов
                 warnings = [{"id": "-", "problem": str(e)}]
+            round_sizes = [len(rnd) for rnd in data.rounds] if data else []
             fallback = (
                 settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file()
@@ -527,6 +517,8 @@ def create_app() -> FastAPI:
                 authors=authors,
                 questions=questions,
                 warnings=warnings,
+                rounds_count=len(round_sizes),
+                round_sizes=round_sizes,
                 fallback=fallback,
                 sources=sources,
                 rules=rules,
@@ -553,8 +545,6 @@ def create_app() -> FastAPI:
             except service.RuleError as e:
                 flash(request, str(e), "bad")
                 return RedirectResponse("/admin", status_code=303)
-            from .fallback import ensure_fallback
-
             ensure_fallback(settings(), ev, db())
         flash(request, "Мероприятие создано", "ok")
         return RedirectResponse("/admin", status_code=303)
@@ -565,19 +555,10 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             try:
-                ev = service.create_mock_event(
-                    db(), settings().events_dir, id.strip().lower() or "mock"
-                )
+                service.setup_demo_event(settings(), db(), id.strip().lower() or "mock", 4, 4, 2)
             except service.RuleError as e:
                 flash(request, str(e), "bad")
                 return RedirectResponse("/admin", status_code=303)
-            (settings().events_dir / ev["id"] / ".managed").write_text(
-                "created from admin\n", encoding="utf-8"
-            )
-            service.announce_host_link(settings().public_url, ev["id"], ev["host_slug"])
-            from .fallback import ensure_fallback
-
-            ensure_fallback(settings(), ev, db())
         flash(request, "Демо-мероприятие создано", "ok")
         return RedirectResponse("/admin", status_code=303)
 
@@ -587,7 +568,9 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             event(event_id)
-            service.reset_game(db(), event_id)
+            g = G.Game.load(db(), settings().events_dir, event_id)
+            g.reset(db())
+            g.save(db())
         flash(request, "Игра сброшена", "ok")
         return RedirectResponse(f"/admin/events/{event_id}", status_code=303)
 
@@ -613,9 +596,7 @@ def create_app() -> FastAPI:
         require_admin(request)
         check_csrf(request, csrf)
         with G.LOCK:
-            from .fallback import ensure_fallback
-
-            ensure_fallback(settings(), event(event_id), db(), force=True)
+            exports.regenerate_fallback(settings(), db(), event(event_id))
         flash(request, "Резервный комплект пересоздан", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
 
@@ -630,63 +611,24 @@ def create_app() -> FastAPI:
 
     @app.get("/admin/events/{event_id}/totals.csv", dependencies=[Depends(require_admin)])
     def admin_totals_csv(event_id: str):
-        import csv
-        import io
-
-        from .render import _totals_view
-
         with G.LOCK:
             event(event_id)
             g = load_ticked(event_id)
             if g.phase != "TOTALS":
                 raise HTTPException(409, "итоги ещё не подведены")
-            rows = _totals_view(g)["rows"]
-        buf = io.StringIO()
-        writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
-        writer.writerow(["Игрок", "Команда", "Командные", "Личные", "Обвинения", "Сумма"])
-        for r in rows:
-            writer.writerow(
-                [
-                    r["login"],
-                    r["team_name"],
-                    r["team_points"],
-                    r["personal"],
-                    r["accusation"],
-                    r["total"],
-                ]
-            )
+            data = exports.totals_csv(g)
         return Response(
-            content=b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8"),
+            content=data,
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{event_id}_totals.csv"'},
         )
 
     @app.get("/admin/events/{event_id}/state.json", dependencies=[Depends(require_admin)])
     def admin_state_json(event_id: str):
-        from .snapshot import snapshot_path
-
         with G.LOCK:
             event(event_id)
             load_ticked(event_id)
-        path = snapshot_path(settings(), event_id)
-        if not path.is_file():
-            raise HTTPException(404, "снимок состояния ещё не создан")
-        return FileResponse(path, filename=f"{event_id}_state.json", media_type="application/json")
-
-    def _finish_rebuild(event_id: str, name: str | None, min_per_author: int | None) -> dict:
-        """Пересборка под LOCK; при успехе обновляет fallback."""
-        with G.LOCK:
-            row = db().load_game(event_id) or {}
-            if (row.get("phase") or "SETUP") != "SETUP":
-                raise service.RuleError("презентации можно менять только в фазе SETUP")
-            report = service.rebuild_event_from_sources(
-                settings(), event_id, name=name, min_per_author=min_per_author
-            )
-            if report["ok"]:
-                from .fallback import ensure_fallback
-
-                ensure_fallback(settings(), event(event_id), db(), force=True)
-            return report
+            return exports.state_response(settings(), event_id)
 
     @app.post("/admin/events/{event_id}/sources")
     async def admin_sources_upload(
@@ -706,15 +648,15 @@ def create_app() -> FastAPI:
                 row = db().load_game(event_id) or {}
                 if (row.get("phase") or "SETUP") != "SETUP":
                     raise service.RuleError("презентации можно менять только в фазе SETUP")
-                saved, errors = _save_uploads_to_source(event_id, payloads)
+                uploads, errors = _validate_uploads(event_id, payloads)
                 if errors:
-                    return saved, errors, None
-                report = service.rebuild_event_from_sources(settings(), event_id)
+                    return {}, errors, None
+                report = service.apply_source_change(
+                    settings(), event_id, event(event_id), upload=uploads
+                )
                 if report["ok"]:
-                    from .fallback import ensure_fallback
-
-                    ensure_fallback(settings(), event(event_id), db(), force=True)
-                return saved, [], report
+                    ensure_fallback(settings(), event(event_id), db())
+                return uploads, [], report
 
         try:
             saved, errors, report = await run_in_threadpool(work)
@@ -727,13 +669,15 @@ def create_app() -> FastAPI:
                 "Файлы не сохранены: " + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
                 "bad",
             )
-        else:
+        elif not report or not report["ok"]:
             flash(
                 request,
-                f"Загружено авторов: {len(saved)}. Пересборка: "
-                + ("OK" if report and report["ok"] else "есть ошибки"),
-                "ok" if report and report["ok"] else "bad",
+                "Файлы не сохранены: "
+                + "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]),
+                "bad",
             )
+        else:
+            flash(request, f"Загружено авторов: {len(saved)}. Вопросы пересобраны.", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
 
     @app.post("/admin/events/{event_id}/sources/{login}/replace")
@@ -753,16 +697,14 @@ def create_app() -> FastAPI:
                 row = db().load_game(event_id) or {}
                 if (row.get("phase") or "SETUP") != "SETUP":
                     raise service.RuleError("презентации можно менять только в фазе SETUP")
-                saved, errors = _save_uploads_to_source(
-                    event_id, payloads, replace_login=login.lower()
-                )
+                uploads, errors = _validate_uploads(event_id, payloads, replace_login=login.lower())
                 if errors:
                     return errors, None
-                report = service.rebuild_event_from_sources(settings(), event_id)
+                report = service.apply_source_change(
+                    settings(), event_id, event(event_id), upload=uploads
+                )
                 if report["ok"]:
-                    from .fallback import ensure_fallback
-
-                    ensure_fallback(settings(), event(event_id), db(), force=True)
+                    ensure_fallback(settings(), event(event_id), db())
                 return [], report
 
         try:
@@ -776,12 +718,15 @@ def create_app() -> FastAPI:
                 "Файл не заменён: " + "; ".join(f"{e['id']}: {e['problem']}" for e in errors),
                 "bad",
             )
-        else:
+        elif not report or not report["ok"]:
             flash(
                 request,
-                "Презентация заменена, вопросы пересобраны",
-                "ok" if report and report["ok"] else "bad",
+                "Файл не заменён: "
+                + "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]),
+                "bad",
             )
+        else:
+            flash(request, "Презентация заменена, вопросы пересобраны", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
 
     @app.post("/admin/events/{event_id}/sources/{login}/delete")
@@ -797,21 +742,19 @@ def create_app() -> FastAPI:
                 return RedirectResponse(
                     f"/admin/events/{event_id}?tab=presentations", status_code=303
                 )
-            path = (
-                service.event_dir(settings().events_dir, event_id)
-                / "source"
-                / f"{login.lower()}.pptx"
+            report = service.apply_source_change(
+                settings(), event_id, event(event_id), remove={login.lower()}
             )
-            if not path.is_file():
-                flash(request, "Файл не найден", "bad")
+            if report["ok"]:
+                ensure_fallback(settings(), event(event_id), db())
+                flash(request, "Автор удалён, вопросы пересобраны", "ok")
             else:
-                path.unlink()
-                report = service.rebuild_event_from_sources(settings(), event_id)
-                if report["ok"]:
-                    from .fallback import ensure_fallback
-
-                    ensure_fallback(settings(), event(event_id), db(), force=True)
-                flash(request, "Автор удалён, вопросы пересобраны", "ok" if report["ok"] else "bad")
+                flash(
+                    request,
+                    "Автор не удалён: "
+                    + "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]),
+                    "bad",
+                )
         return RedirectResponse(f"/admin/events/{event_id}?tab=presentations", status_code=303)
 
     @app.get("/admin/new", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
@@ -823,7 +766,7 @@ def create_app() -> FastAPI:
         request: Request,
         name: str = Form(""),
         id: str = Form(""),
-        min_per_author: int = Form(5),
+        min_round_size: int = Form(4),
         files: list[UploadFile] = File(...),  # noqa: B008
         csrf: str = Form("", alias="_csrf"),
     ):
@@ -836,6 +779,9 @@ def create_app() -> FastAPI:
         if db().get_event(event_id):
             flash(request, "Мероприятие уже существует", "bad")
             return RedirectResponse("/admin/new", status_code=303)
+        if not 1 <= int(min_round_size) <= 20:
+            flash(request, "Минимум вопросов в раунде должен быть от 1 до 20", "bad")
+            return RedirectResponse("/admin/new", status_code=303)
         payloads = [(upload.filename or "", await upload.read()) for upload in files]
 
         def work():
@@ -845,28 +791,36 @@ def create_app() -> FastAPI:
                     raise service.RuleError("папка мероприятия уже существует")
                 root.mkdir(parents=True)
                 (root / "source").mkdir()
-                _, errors = _save_uploads_to_source(event_id, payloads)
-                if errors:
-                    shutil.rmtree(root, ignore_errors=True)
-                    return errors, None
-                report = service.rebuild_event_from_sources(
-                    settings(), event_id, name=name.strip() or None, min_per_author=min_per_author
-                )
-                if not report["ok"]:
-                    shutil.rmtree(root, ignore_errors=True)
-                    return report["errors"], report
-                ev = service.create_event(
-                    db(),
-                    settings().events_dir,
-                    event_id,
-                    name=name.strip() or None,
-                    min_per_author=min_per_author,
-                )
-                (root / ".managed").write_text("created from admin\n", encoding="utf-8")
-                from .fallback import ensure_fallback
-
-                ensure_fallback(settings(), ev, db())
-                return [], report
+                created = False
+                ok = False
+                try:
+                    uploads, errors = _validate_uploads(event_id, payloads)
+                    if errors:
+                        return errors, None
+                    for login, data in uploads.items():
+                        (root / "source" / f"{login}.pptx").write_bytes(data)
+                    report = service.rebuild_event_from_sources(
+                        settings(), event_id, name=name.strip() or None
+                    )
+                    if not report["ok"]:
+                        return report["errors"], report
+                    ev = service.create_event(
+                        db(),
+                        settings().events_dir,
+                        event_id,
+                        name=name.strip() or None,
+                        min_round_size=min_round_size,
+                    )
+                    created = True
+                    db().update_event(event_id, managed=1)
+                    ensure_fallback(settings(), ev, db())
+                    ok = True
+                    return [], report
+                finally:
+                    if not ok:
+                        if created:
+                            db().delete_event(event_id)
+                        shutil.rmtree(root, ignore_errors=True)
 
         try:
             errors, report = await run_in_threadpool(work)
@@ -903,7 +857,6 @@ def create_app() -> FastAPI:
             ev = event(event_id)
             g = load_ticked(event_id)
             urls = g.public_images
-            used = {q.id for rnd in g.data.rounds for q in rnd}
             all_questions = []
             for q in g.data.questions:
                 all_questions.append(
@@ -918,14 +871,14 @@ def create_app() -> FastAPI:
                         "comment": html_with_images(g, q.comment_html, urls),
                         "answer_image": urls.get(q.answer_image or ""),
                         "time": q.time_sec,
-                        "unused": q.id not in used,
                     }
                 )
             authors = sorted(g.data.authors)
             rounds = list(range(1, len(g.data.rounds) + 1))
-        author = request.query_params.get("author", "")
-        round_filter = request.query_params.get("round", "")
         show_authors = request.query_params.get("authors") == "1"
+        # фильтр по автору раскрывает авторство: применяется только при показе авторов
+        author = request.query_params.get("author", "") if show_authors else ""
+        round_filter = request.query_params.get("round", "")
         questions = [
             q
             for q in all_questions
@@ -969,8 +922,7 @@ def create_app() -> FastAPI:
         request: Request,
         event_id: str,
         name: str = Form(""),
-        min_per_author: int = Form(5),
-        seed: int = Form(0),
+        min_round_size: int = Form(4),
         shuffle: str = Form(""),
         csrf: str = Form("", alias="_csrf"),
     ):
@@ -982,24 +934,18 @@ def create_app() -> FastAPI:
             if (row.get("phase") or "SETUP") != "SETUP":
                 flash(request, "Настройки можно менять только в фазе SETUP", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+            if not 1 <= int(min_round_size) <= 20:
+                flash(request, "Минимум вопросов в раунде должен быть от 1 до 20", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
             fields: dict = {
                 "name": name.strip() or ev["name"],
-                "min_per_author": max(1, min_per_author),
+                "min_round_size": int(min_round_size),
             }
-            fields["seed"] = secrets.randbits(31) if shuffle else int(seed)
-            try:
-                service.read_questions(
-                    settings().events_dir, event_id, int(fields["min_per_author"])
-                )
-            except service.RuleError as e:
-                flash(request, f"Настройки не сохранены: {e}", "bad")
-                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+            fields["seed"] = secrets.randbits(31) if shuffle else ev["seed"]
             db().update_event(event_id, **fields)
             service._CACHE.clear()
-            from .fallback import ensure_fallback
-
             try:
-                ensure_fallback(settings(), event(event_id), db(), force=True)
+                ensure_fallback(settings(), event(event_id), db())
             except service.RuleError as e:
                 flash(request, f"Настройки сохранены, но комплект не пересобран: {e}", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
@@ -1031,27 +977,18 @@ def create_app() -> FastAPI:
             else:
                 path.write_text(rules, encoding="utf-8")
             service._CACHE.clear()
-            from .fallback import ensure_fallback
-
             try:
-                ensure_fallback(settings(), event(event_id), db(), force=True)
+                ensure_fallback(settings(), event(event_id), db())
             except service.RuleError as e:
                 flash(request, f"Правила сохранены, но комплект не пересобран: {e}", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
         flash(request, "Правила сброшены" if reset else "Правила сохранены", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
 
-    def fallback_file(event_id: str) -> FileResponse:
-        from .fallback import ensure_fallback
-
-        path = settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
-        with G.LOCK:  # всегда пересобираем: состав, капитаны и вопросы — актуальные
-            ensure_fallback(settings(), event(event_id), db(), force=True)
-        return FileResponse(path, filename=f"{event_id}_game.html", media_type="text/html")
-
     @app.get("/admin/events/{event_id}/fallback/game.html", dependencies=[Depends(require_admin)])
     def admin_fallback_download(event_id: str):
-        return fallback_file(event_id)
+        with G.LOCK:
+            return exports.fallback_response(settings(), db(), event_id)
 
     @app.get("/admin/template.pptx", dependencies=[Depends(require_admin)])
     def admin_template():
@@ -1106,62 +1043,37 @@ def create_app() -> FastAPI:
     @app.get("/e/{event_id}/h/{slug}/totals.csv")
     def host_totals_csv(event_id: str, slug: str):
         """Итоги таблицей: «;», UTF-8 с BOM (Excel открывает кириллицу); только данные таблицы."""
-        import csv
-        import io
-
-        from .render import _totals_view
-
         with G.LOCK:
             host_event(event_id, slug)
             g = load_ticked(event_id)
             if g.phase != "TOTALS":
                 raise HTTPException(409, "итоги ещё не подведены")
-            rows = _totals_view(g)["rows"]
-        buf = io.StringIO()
-        writer = csv.writer(buf, delimiter=";", lineterminator="\r\n")
-        writer.writerow(["Игрок", "Команда", "Командные", "Личные", "Обвинения", "Сумма"])
-        for r in rows:
-            writer.writerow(
-                [
-                    r["login"],
-                    r["team_name"],
-                    r["team_points"],
-                    r["personal"],
-                    r["accusation"],
-                    r["total"],
-                ]
-            )
+            data = exports.totals_csv(g)
         return Response(
-            content=b"\xef\xbb\xbf" + buf.getvalue().encode("utf-8"),
+            content=data,
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": f'attachment; filename="{event_id}_totals.csv"'},
         )
 
     @app.get("/e/{event_id}/h/{slug}/fallback/game.html")
     def host_fallback(event_id: str, slug: str):
-        host_event(event_id, slug)
-        return fallback_file(event_id)
+        with G.LOCK:
+            host_event(event_id, slug)
+            return exports.fallback_response(settings(), db(), event_id)
 
     @app.get("/e/{event_id}/h/{slug}/fallback/state.json")
     def host_state(event_id: str, slug: str):
         """Снимок состояния для продолжения игры в резервном HTML (пишется после каждой команды)."""
-        from .snapshot import snapshot_path
-
         host_event(event_id, slug)
         with G.LOCK:
             load_ticked(event_id)  # дотянуть фазу по дедлайну и записать снимок
-        path = snapshot_path(settings(), event_id)
-        if not path.is_file():
-            raise HTTPException(404, "снимок состояния ещё не создан")
-        return FileResponse(path, filename=f"{event_id}_state.json", media_type="application/json")
+            return exports.state_response(settings(), event_id)
 
     @app.post("/e/{event_id}/h/{slug}/fallback")
     def host_fallback_regen(event_id: str, slug: str):
         host_event(event_id, slug)
         with G.LOCK:
-            from .fallback import ensure_fallback
-
-            ensure_fallback(settings(), event(event_id), db(), force=True)
+            exports.regenerate_fallback(settings(), db(), event(event_id))
         return RedirectResponse(f"/e/{event_id}/h/{slug}", status_code=303)
 
     @app.get("/e/{event_id}/join", response_class=HTMLResponse)

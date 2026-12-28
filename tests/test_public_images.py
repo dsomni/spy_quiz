@@ -71,14 +71,13 @@ def world(tmp_path):
     data_dir, events = tmp_path / "data", tmp_path / "events"
     write_event(events)
     db = Database(data_dir / "game.db")
-    create_event(db, events, "ev", min_per_author=2, seed=1)
+    create_event(db, events, "ev", min_round_size=2, seed=1)
     for i in range(1, 5):
         db.upsert_player("ev", f"u{i}", team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
     db.set_team("ev", 1, "Синие")
     db.set_team("ev", 2, "Красные")
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=data_dir,
         events_dir=events,
         public_url="http://t",

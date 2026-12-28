@@ -9,7 +9,7 @@
   <div class="wizard-grid">
     <label>Название<input name="name" placeholder="Название мероприятия"></label>
     <label>Id (папка events/&lt;id&gt;)<input name="id" pattern="[a-z0-9][a-z0-9_-]{0,63}" placeholder="например, new-year-2026" required></label>
-    <label>Минимум вопросов на автора<input name="min_per_author" type="number" min="1" value="5"></label>
+    <label>Минимум вопросов в раунде<input name="min_round_size" type="number" min="1" max="20" value="4"></label>
   </div>
   <h2>2. Презентации авторов</h2>
   <p class="muted">Файлы <code>&lt;login&gt;.pptx</code> по шаблону. Логин берётся из имени файла. До 50 файлов, до 50 МБ каждый.</p>

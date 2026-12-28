@@ -184,8 +184,8 @@ def test_write_event_matches_loader_and_has_no_pptx_metadata(tmp_path, decks):
         "alice-2-a.png",
         "alice-2-q.png",
     ]
-    assert importer.validate(tmp_path / "events", "party", min_per_author=1) == []
-    loaded = load_event(tmp_path / "events" / "party", min_per_author=1)
+    assert importer.validate(tmp_path / "events", "party") == []
+    loaded = load_event(tmp_path / "events" / "party")
     assert loaded.ok and len(loaded.questions) == 4 and loaded.authors == ["alice", "bob"]
     assert [q.id for q in loaded.questions][:1] == ["alice-1"]  # до build_rounds num = 0
     # картинки перекодированы без метаданных и отличаются от исходных байтов (перекодировка Pillow)
@@ -193,9 +193,7 @@ def test_write_event_matches_loader_and_has_no_pptx_metadata(tmp_path, decks):
 
     with Image.open(tmp_path / "events" / "party" / "assets" / "alice-2-q.png") as im:
         assert im.size == (32, 24) and not im.getexif()
-    assert importer.validate(tmp_path / "events", "party", min_per_author=5)[0][
-        "problem"
-    ].startswith("author alice: 3 valid questions, need 5")
+    assert importer.validate(tmp_path / "events", "party") == []
 
 
 def test_missing_required_shape_is_error_per_slide(tmp_path, template):
@@ -288,7 +286,7 @@ def test_import_script_writes_validates_and_creates(tmp_path, decks, monkeypatch
             timeout=120,
         )
 
-    r = run("--name", "Вечеринка", "--min-per-author", "1", "--create")
+    r = run("--name", "Вечеринка", "--min-round-size", "1", "--create")
     assert r.returncode == 0, r.stdout + r.stderr
     assert "Записано:" in r.stdout and "авторы: alice, bob" in r.stdout
     assert "Вход ведущего" in r.stdout and "http://q:8000/e/party/h/" in r.stdout
@@ -298,8 +296,8 @@ def test_import_script_writes_validates_and_creates(tmp_path, decks, monkeypatch
 
     created = Database(data / "game.db").get_event("party")
     assert created is not None and created["name"] == "Вечеринка"
-    r = run("--min-per-author", "5")  # структура: авторам не хватает вопросов
-    assert r.returncode == 1 and "author alice: 3 valid questions, need 5" in r.stdout
+    r = run("--min-round-size", "5")  # минимум ограничен числом авторов, вопросы валидны
+    assert r.returncode == 0 and "Записано:" in r.stdout
     assert "3600" not in r.stdout  # тексты вопросов в вывод не попадают
     r = subprocess.run(
         [sys.executable, str(root / "scripts" / "import_pptx.py"), str(tmp_path / "nope"), "x"],
@@ -325,7 +323,7 @@ def test_rebuild_event_from_sources_is_atomic_and_clears_assets(tmp_path, decks)
     (root / "assets").mkdir()
     (root / "assets" / "old.png").write_bytes(b"old")
     settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
-    report = service.rebuild_event_from_sources(settings, "ev", name="Тест", min_per_author=1)
+    report = service.rebuild_event_from_sources(settings, "ev", name="Тест")
     assert report["ok"], report
     assert report["questions"] == 4 and set(report["authors"]) == {"alice", "bob"}
     assert (root / "questions.json").is_file()
@@ -334,7 +332,7 @@ def test_rebuild_event_from_sources_is_atomic_and_clears_assets(tmp_path, decks)
 
 
 def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch):
-    """Мастер: загрузка pptx, пересборка, создание мероприятия с .managed."""
+    """Мастер: загрузка pptx, пересборка, создание мероприятия с managed=1."""
     from fastapi.testclient import TestClient
 
     from app import config
@@ -343,7 +341,6 @@ def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch)
 
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=tmp_path / "events",
         public_url="http://t",
@@ -376,7 +373,7 @@ def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch)
         token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
         r = client.post(
             "/admin/new",
-            data={"name": "Тест", "id": "new", "min_per_author": "1", "_csrf": token},
+            data={"name": "Тест", "id": "new", "min_round_size": "1", "_csrf": token},
             files=[
                 (
                     "files",
@@ -393,6 +390,67 @@ def test_admin_creates_event_from_uploaded_pptx(tmp_path, template, monkeypatch)
         assert client.get("/admin/new", follow_redirects=False).status_code == 200
         db = app.state.db
         assert db.get_event("new") is not None
-        assert (settings.events_dir / "new" / ".managed").is_file()
+        assert db.get_event("new")["managed"] == 1
         assert (settings.events_dir / "new" / "questions.json").is_file()
         assert (settings.events_dir / "new" / "source" / "alice.pptx").is_file()
+
+
+def test_apply_source_change_replace_delete_and_last_author(tmp_path, decks, template):
+    """Замена/удаление транзакционны; удаление последнего автора отклоняется."""
+    import shutil
+    from types import SimpleNamespace
+
+    events = tmp_path / "events"
+    source = events / "ev" / "source"
+    source.mkdir(parents=True)
+    for path in decks.glob("*.pptx"):
+        shutil.copy2(path, source / path.name)
+    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
+    ev = {"id": "ev", "name": "Тест"}
+    report = service.rebuild_event_from_sources(settings, "ev", name="Тест")
+    assert report["ok"], report
+    data = json.loads((events / "ev" / "questions.json").read_text(encoding="utf-8"))
+    assert data["event"] == "Тест" and set(data["authors"]) == {"alice", "bob"}
+
+    new_alice = make_deck(
+        tmp_path / "alice2.pptx",
+        [{"question": "Новый вопрос Алисы", "answer": "Новый ответ"}],
+        template,
+    ).read_bytes()
+    report = service.apply_source_change(settings, "ev", ev, upload={"alice": new_alice})
+    assert report["ok"], report
+    data = json.loads((events / "ev" / "questions.json").read_text(encoding="utf-8"))
+    assert "Новый вопрос Алисы" in json.dumps(data, ensure_ascii=False)
+    assert not (settings.data_dir / "public" / "ev").exists()
+
+    report = service.apply_source_change(settings, "ev", ev, remove={"bob"})
+    assert report["ok"], report
+    assert not (source / "bob.pptx").exists()
+    data = json.loads((events / "ev" / "questions.json").read_text(encoding="utf-8"))
+    assert data["authors"] == ["alice"]
+
+    before = (events / "ev" / "questions.json").read_bytes()
+    report = service.apply_source_change(settings, "ev", ev, remove={"alice"})
+    assert not report["ok"]
+    assert (source / "alice.pptx").exists()
+    assert (events / "ev" / "questions.json").read_bytes() == before
+
+
+def test_apply_source_change_invalid_upload_changes_nothing(tmp_path, decks, template):
+    import shutil
+    from types import SimpleNamespace
+
+    events = tmp_path / "events"
+    source = events / "ev" / "source"
+    source.mkdir(parents=True)
+    for path in decks.glob("*.pptx"):
+        shutil.copy2(path, source / path.name)
+    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
+    ev = {"id": "ev", "name": "Тест"}
+    assert service.rebuild_event_from_sources(settings, "ev", name="Тест")["ok"]
+    before_q = (events / "ev" / "questions.json").read_bytes()
+    before_src = {p.name: p.read_bytes() for p in source.glob("*.pptx")}
+    report = service.apply_source_change(settings, "ev", ev, upload={"alice": b"not a pptx"})
+    assert not report["ok"]
+    assert (events / "ev" / "questions.json").read_bytes() == before_q
+    assert {p.name: p.read_bytes() for p in source.glob("*.pptx")} == before_src

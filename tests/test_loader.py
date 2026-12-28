@@ -68,13 +68,13 @@ def test_missing_answer_and_time(tmp_path):
     make(tmp_path, qs)
     r = load_event(tmp_path)
     probs = {e["problem"] for e in r.errors}
-    assert "empty answer" in probs and any("time_sec" in p for p in probs)
+    assert "пустой ответ" in probs and any("time_sec" in p for p in probs)
     assert not r.ok
 
 
-def test_author_min_count(tmp_path):
+def test_author_with_questions_is_valid(tmp_path):
     make(tmp_path, five()[:3])
-    assert any("need 5" in e["problem"] for e in load_event(tmp_path).errors)
+    assert load_event(tmp_path).ok
 
 
 def test_unknown_author_and_dup(tmp_path):
@@ -83,7 +83,7 @@ def test_unknown_author_and_dup(tmp_path):
     qs[2]["id"] = qs[1]["id"]
     make(tmp_path, qs)
     probs = [e["problem"] for e in load_event(tmp_path).errors]
-    assert "author not in authors list" in probs and "duplicate id" in probs
+    assert "автора нет в списке authors" in probs and "повторяющийся id" in probs
 
 
 def test_image_checks(tmp_path):
@@ -93,12 +93,12 @@ def test_image_checks(tmp_path):
     Image.new("RGB", (4, 4)).save(tmp_path / "assets" / "ok.png")
     assert load_event(tmp_path).ok
     make(tmp_path, five(question_image="assets/none.png"))
-    assert any("not found" in e["problem"] for e in load_event(tmp_path).errors)
+    assert any("не найдена" in e["problem"] for e in load_event(tmp_path).errors)
     (tmp_path / "assets" / "bad.png").write_bytes(b"nope")
     make(tmp_path, five(question_image="assets/bad.png"))
-    assert any("cannot be opened" in e["problem"] for e in load_event(tmp_path).errors)
+    assert any("не открывается" in e["problem"] for e in load_event(tmp_path).errors)
     make(tmp_path, five(question_image="../etc/passwd"))
-    assert any("bad image path" in e["problem"] for e in load_event(tmp_path).errors)
+    assert any("недопустимый путь" in e["problem"] for e in load_event(tmp_path).errors)
 
 
 def test_errors_do_not_leak_content(tmp_path):

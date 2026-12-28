@@ -29,12 +29,14 @@
 {% else %}
 <section class="panel">
   <form method="get" action="/admin/events/{{ v.event.id }}/preview" class="filter-form">
+    {% if v.show_authors %}
     <label>Автор
       <select name="author">
         <option value="">все</option>
         {% for a in v.authors %}<option value="{{ a }}" {{ 'selected' if v.selected_author == a }}>{{ a }}</option>{% endfor %}
       </select>
     </label>
+    {% endif %}
     <label>Раунд
       <select name="round">
         <option value="">все</option>
@@ -48,7 +50,7 @@
   <div class="preview-list">
     {% for q in v.questions %}
     <article class="preview-card">
-      <header><span class="badge badge-info">№{{ q.num }}</span><span class="muted">раунд {{ q.round or '—' }}</span>{% if v.show_authors %}<span class="muted">автор: {{ q.author }}</span>{% endif %}{% if q.unused %}<span class="badge badge-warn">лишний вопрос</span>{% endif %}<span class="muted">{{ q.time }} с</span></header>
+      <header><span class="badge badge-info">№{{ q.num }}</span><span class="muted">раунд {{ q.round or '—' }}</span>{% if v.show_authors %}<span class="muted">автор: {{ q.author }}</span>{% endif %}<span class="muted">{{ q.time }} с</span></header>
       <div class="preview-question">{{ q.html|safe }}</div>
       {% if q.image %}<img class="preview-img" src="{{ q.image }}" alt="Картинка вопроса">{% endif %}
       <h3>Эталон</h3><div class="preview-answer">{{ q.answer|safe }}</div>

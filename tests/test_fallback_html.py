@@ -15,15 +15,16 @@ pytest.importorskip("playwright", reason="Playwright не установлен (
 from app import scoring  # noqa: E402
 from app.db import Database  # noqa: E402
 from app.fallback_html import Roster, build  # noqa: E402
-from app.service import create_mock_event, event_data, rules_text  # noqa: E402
+from app.loader import Question  # noqa: E402
+from app.service import EventData, build_rounds, create_mock_event, event_data, rules_text  # noqa: E402  # noqa: E402
 
 AUTHOR_LOGIN = re.compile(r"(?<![A-Za-z0-9_])u[1-4](?![A-Za-z0-9_])")
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
 DISTINCT_ROSTER = [
-    {"login": "p1", "team": 1, "captain": True},
-    {"login": "p2", "team": 2, "captain": True},
-    {"login": "p3", "team": 1, "captain": False},
-    {"login": "p4", "team": 2, "captain": False},
+    {"login": "p1", "team": 1, "is_captain": True},
+    {"login": "p2", "team": 2, "is_captain": True},
+    {"login": "p3", "team": 1, "is_captain": False},
+    {"login": "p4", "team": 2, "is_captain": False},
 ]
 ALL_PHASES = {
     "TITLE",
@@ -223,6 +224,58 @@ def test_score_parity_random_scenarios(browser, kit, mock):
     assert got["accusation"]["u1"] == 3 and got["accusation"]["u3"] == -2
     assert got["personal"]["u3"] == -1 * sum(1 for q in data.questions if q.author == "u3")
     assert {int(k): v for k, v in got["teamTotal"].items()} == {1: 8, 2: 8}  # 8 вопросов, все верно
+
+
+def test_score_parity_uneven_rounds(browser, tmp_path_factory):
+    """Паритет JS/Python на раундах разного размера (5,5,5,3 → 4,4,4,6)."""
+    from dataclasses import replace
+
+    counts = {"alice": 5, "bob": 5, "carol": 5, "dave": 3}
+    questions = [
+        Question(
+            id=f"{author}-{i}",
+            author=author,
+            index=i,
+            question_html="<p>вопрос</p>",
+            answer_html="<p>ответ</p>",
+        )
+        for author, n in counts.items()
+        for i in range(1, n + 1)
+    ]
+    rounds = build_rounds([replace(q) for q in questions], seed=5, min_round_size=4)
+    assert [len(r) for r in rounds] == [4, 4, 4, 6]
+    data = EventData(list(counts), [q for rnd in rounds for q in rnd], rounds, [])
+    roster = Roster(
+        [
+            {"login": "p1", "team": 1, "is_captain": True},
+            {"login": "p2", "team": 2, "is_captain": True},
+            {"login": "p3", "team": 1, "is_captain": False},
+            {"login": "p4", "team": 2, "is_captain": False},
+        ],
+        {1: "Команда 1", 2: "Команда 2"},
+        list(counts),
+    )
+    path = build(
+        tmp_path_factory.mktemp("uneven") / "game.html",
+        {"id": "uneven", "name": "Неравные раунды"},
+        data,
+        "# Правила\n\nТекст.",
+        tmp_path_factory.mktemp("uneven-events"),
+        roster,
+    )
+    _, page, errors = open_page(browser, path)
+    try:
+        rng = random.Random(11)
+        scenarios = [random_state(rng, data) for _ in range(30)]
+        results = page.evaluate(
+            "(states) => states.map((s) => Scoring.compute(SpyQuiz.PUB, SpyQuiz.SEC, s))",
+            scenarios,
+        )
+    finally:
+        page.context.close()
+    assert not errors, errors
+    for state, got in zip(scenarios, results, strict=True):
+        assert_parity(data, state, got)
 
 
 # ---------- 2. утечки ----------
@@ -706,19 +759,18 @@ def _snapshot_from_game(mock, tmp_path):
 
     from app.config import Settings
     from app.game import Game, accuse, host_command, skip
-    from app.service import reset_game
     from app.snapshot import write_snapshot
 
     ev, data, rules, base, db = mock
     settings = Settings(
         port=8000,
-        host_key="K",
         data_dir=tmp_path / "data",
         events_dir=base / "events",
         public_url="http://t",
     )
-    reset_game(db, "mock")  # функцию можно вызывать повторно в одном тестовом модуле
     g = Game.load(db, base / "events", "mock")
+    g.reset(db)  # функцию можно вызывать повторно в одном тестовом модуле
+    g.save(db)
     t0 = 1_000_000.0
     g.clock = lambda: t0
     host_command(db, g, "start_game", {}, t0)
@@ -736,8 +788,8 @@ def _snapshot_from_game(mock, tmp_path):
     for _ in g.round_questions():
         host_command(db, g, "skip_question", {}, t0)
         host_command(db, g, "next", {}, t0)
-    accuse(db, g, "u1", g.round_questions()[0].num, "u3", t0)
-    skip(db, g, "u2", t0)
+    accuse(db, g, "u1", g.round_questions()[0].num, "u3")
+    skip(db, g, "u2")
     db.set_team("mock", 1, "Синие")  # название команды менялось в SETUP, в снимке оно актуальное
     g.teams[1] = "Синие"
     path = write_snapshot(settings, g)
@@ -900,7 +952,8 @@ def test_kit_totals_fit_tv_with_many_players(browser, tmp_path_factory, mock):
     """8 игроков: итоги на ТВ (игроки — столбцы) влезают в 1920×1080 без скролла."""
     ev, data, rules, base, _ = mock
     players = [
-        {"login": f"p{i}", "team": 1 if i % 2 else 2, "captain": i in (1, 2)} for i in range(1, 9)
+        {"login": f"p{i}", "team": 1 if i % 2 else 2, "is_captain": i in (1, 2)}
+        for i in range(1, 9)
     ]
     path = build(
         tmp_path_factory.mktemp("many") / "game.html",
@@ -1017,3 +1070,50 @@ def test_host_review_hotkeys_set_marks(browser, kit, mock):
         assert not errors, errors
     finally:
         page.context.close()
+
+
+def test_long_rules_fit_tv_without_clipping(browser, tmp_path_factory, mock):
+    """Десять длинных абзацев правил: ТВ без скролла и без обрезки на 1280×720 и 1920×1080."""
+    ev, data, _, base, db = mock
+    long_rules = "\n\n".join(
+        f"## Раздел {i}\n\n" + ("Очень длинный абзац правил для проверки вёрстки. " * 8)
+        for i in range(1, 11)
+    )
+    path = build(
+        tmp_path_factory.mktemp("rules") / "game.html",
+        ev,
+        data,
+        long_rules,
+        base / "events",
+        Roster.from_db(db, "mock", data),
+    )
+    for width, height in ((1280, 720), (1920, 1080)):
+        context = browser.new_context(viewport={"width": width, "height": height})
+        host, tv = context.new_page(), context.new_page()
+        errors = watch(host) + watch(tv)
+        tv_errors = []
+        try:
+            host.goto(path.as_uri())
+            tv.goto(path.as_uri() + "?tv")
+            host.wait_for_function("() => !!window.SpyQuiz")
+            tv.wait_for_function("() => !!window.SpyQuiz")
+            host.get_by_role("button", name="Начать показ").click()
+            host.get_by_role("button", name="Дальше: правила").click()
+            tv.wait_for_function("() => document.body.classList.contains('phase-rules')")
+            tv.wait_for_timeout(300)
+            geo = tv.evaluate(
+                """() => {
+                  const st = document.querySelector('#tv .stage');
+                  const rb = document.querySelector('#tv .rules-body');
+                  return {
+                    stage: [st.clientWidth, st.clientHeight, st.scrollWidth, st.scrollHeight],
+                    rules: [rb.clientWidth, rb.clientHeight, rb.scrollWidth, rb.scrollHeight],
+                  };
+                }"""
+            )
+            assert geo["stage"][2] <= geo["stage"][0] and geo["stage"][3] <= geo["stage"][1], geo
+            assert geo["rules"][2] <= geo["rules"][0] and geo["rules"][3] <= geo["rules"][1], geo
+            assert host.evaluate("() => ViewsTv.rulesPages(SpyQuiz.PUB.rules_html).length") > 1
+            assert not errors and not tv_errors, (errors, tv_errors)
+        finally:
+            context.close()
