@@ -998,7 +998,8 @@ def create_app() -> FastAPI:
 
     @app.get("/admin/events/{event_id}/fallback/game.html", dependencies=[Depends(require_admin)])
     def admin_fallback_download(event_id: str):
-        return exports.fallback_response(settings(), db(), event_id)
+        with G.LOCK:
+            return exports.fallback_response(settings(), db(), event_id)
 
     @app.get("/admin/template.pptx", dependencies=[Depends(require_admin)])
     def admin_template():
@@ -1067,8 +1068,9 @@ def create_app() -> FastAPI:
 
     @app.get("/e/{event_id}/h/{slug}/fallback/game.html")
     def host_fallback(event_id: str, slug: str):
-        host_event(event_id, slug)
-        return exports.fallback_response(settings(), db(), event_id)
+        with G.LOCK:
+            host_event(event_id, slug)
+            return exports.fallback_response(settings(), db(), event_id)
 
     @app.get("/e/{event_id}/h/{slug}/fallback/state.json")
     def host_state(event_id: str, slug: str):
