@@ -324,12 +324,9 @@ def delete_event(
         # демо и мероприятия, созданные из админки, удаляются целиком
         shutil.rmtree(root, ignore_errors=True)
     else:
-        # папка создана вручную: исходники (rules.md и пр.) не трогаем, чистим только
-        # сгенерированное и результаты импорта
+        # папка создана вручную: исходники (source/, assets/, questions.json, rules.md)
+        # не трогаем — это единственная копия вопросов; удаляем только fallback
         shutil.rmtree(root / "fallback", ignore_errors=True)
-        shutil.rmtree(root / "source", ignore_errors=True)
-        shutil.rmtree(root / "assets", ignore_errors=True)
-        (root / "questions.json").unlink(missing_ok=True)
 
 
 def rebuild_event_from_sources(

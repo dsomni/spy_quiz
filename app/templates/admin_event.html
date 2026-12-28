@@ -111,7 +111,7 @@
 <dialog id="delete-dialog" class="admin-dialog">
   <form method="post" action="/admin/events/__ID__/delete" id="delete-form">
     <h2>Удалить мероприятие?</h2>
-    <p>Для подтверждения введите id: <b id="delete-id-label"></b></p>
+    <p>Записанные вручную файлы останутся на диске. Для подтверждения введите id: <b id="delete-id-label"></b></p>
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <input name="confirm_id" id="delete-confirm" autocomplete="off" placeholder="id мероприятия">
     <div class="dialog-actions">

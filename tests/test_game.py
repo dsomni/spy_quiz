@@ -337,8 +337,8 @@ def test_delete_managed_event_removes_whole_folder(world):
     assert db.get_event("mock") is None
 
 
-def test_delete_non_mock_event_cleans_import_results_but_keeps_folder(world):
-    """У вручную созданной папки чистим fallback/source/questions/assets, но не удаляем её."""
+def test_delete_non_mock_event_keeps_manual_files(world):
+    """У вручную созданной папки удаляется только fallback; исходники остаются."""
     db, events, ev = world
     db.conn.execute("UPDATE events SET is_mock=0 WHERE id='mock'")
     db.conn.commit()
@@ -357,7 +357,7 @@ def test_delete_non_mock_event_cleans_import_results_but_keeps_folder(world):
     assert questions.is_file() and rules.is_file() and assets.is_dir()
     delete_event(db, events, "mock")
     assert rules.is_file() and (events / "mock").is_dir()  # папка и правила остаются
-    assert not questions.exists() and not assets.exists() and not source.exists()
+    assert questions.is_file() and assets.is_dir() and source.is_dir()
     assert not fallback.exists()
     assert db.get_event("mock") is None
     with pytest.raises(RuleError):
