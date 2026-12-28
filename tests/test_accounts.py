@@ -369,6 +369,6 @@ def test_session_post_requires_csrf(world):
     assert alice.post("/e/acct/host/cmd/start_game", data={}).status_code == 403
     r = alice.post("/e/acct/host/cmd/start_game", data={}, headers={"X-CSRF-Token": token})
     assert r.status_code == 200
-    assert alice.post("/e/acct/host/fallback").status_code == 403
-    r = alice.post("/e/acct/host/fallback", headers={"X-CSRF-Token": token})
+    assert alice.post("/e/acct/host/fallback", follow_redirects=False).status_code == 403
+    r = alice.post("/e/acct/host/fallback", headers={"X-CSRF-Token": token}, follow_redirects=False)
     assert r.status_code == 303
