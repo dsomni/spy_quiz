@@ -204,13 +204,12 @@ def test_members_add_bulk_existing_reset_and_reserved(world):
     assert db.get_membership("acct", "alice")["max_questions"] == 5
     assert db.get_membership("acct", "bob")["min_questions"] == 1
     assert db.get_user("alice")["password_hash"] == A.hash_password(alice_password) or True
-    # reserved admin login
+    # админ через форму добавления — как add-me: пароль из .env, в таблице не показывается
     token = csrf_of(client, path)
-    r = client.post(
-        "/admin/events/acct/members/add",
-        data={"login": "admin", "_csrf": token},
-    )
-    assert "зарезервированный" in r.text
+    r = client.post("/admin/events/acct/members/add", data={"login": "admin", "_csrf": token})
+    assert r.status_code == 200 and "зарезервированный" not in r.text
+    assert "пароль — из .env" in r.text
+    assert db.get_membership("acct", "admin") is not None
     # reset
     token = csrf_of(client, path)
     r = client.post("/admin/events/acct/members/alice/reset", data={"_csrf": token})
@@ -607,3 +606,68 @@ def test_login_redirect_from_join_keeps_play_path(world):
     )
     assert r.status_code == 200 and r.url.path == "/e/acct/play"
     assert 'id="app"' in r.text
+
+
+def _member_post(client, path, route, **data):
+    data["_csrf"] = csrf_of(client, path)
+    return client.post(f"/admin/events/acct/members/{route}", data=data, follow_redirects=True)
+
+
+def test_admin_via_member_lists_like_add_me(world):
+    """Админ добавляется через add, bulk и add-existing одной логикой с add-me."""
+    client, db, settings = world
+    path = "/admin/events/acct?tab=members"
+
+    # 1) add: пароль из .env, в таблице не показывается, игрок создан в SETUP
+    r = _member_post(client, path, "add", login="Admin", min_questions="1", max_questions="4")
+    assert r.status_code == 200
+    body = r.text
+    assert "пароль — из .env" in body and "зарезервированный" not in body
+    assert "data-password=" not in body  # пароль админа не показывается никогда
+    row = re.search(r"<tr>\s*<td>admin</td>.*?</tr>", body, re.S)
+    assert row and "пароль — из .env" in row.group(0)
+    assert A.verify_password("secret", db.get_user("admin")["password_hash"])
+    m = db.get_membership("acct", "admin")
+    assert (m["min_questions"], m["max_questions"]) == (1, 4)
+    assert db.get_player("acct", "admin") is not None
+
+    # 2) bulk: повторное добавление не меняет лимиты; версия — только за нового newbie
+    version = db.load_game("acct")["version"]
+    r = _member_post(
+        client, path, "bulk", logins="admin\nnewbie", min_questions="0", max_questions="2"
+    )
+    assert r.status_code == 200
+    assert db.get_membership("acct", "admin")["max_questions"] == 4
+    assert "лимиты не менялись" in r.text and "пароль — из .env" in r.text
+    assert db.get_membership("acct", "newbie") is not None
+    assert db.load_game("acct")["version"] == version + 1
+
+    # 3) add-existing: админ выбирается из зарегистрированных (он уже в users)
+    db.delete_membership("acct", "admin")
+    db.delete_player("acct", "admin")
+    page = client.get(path)
+    assert 'name="logins" value="admin"' in page.text
+    r = _member_post(client, path, "add-existing", logins=["admin", "nobody"], max_questions="3")
+    assert "Добавлено зарегистрированных участников: 1" in r.text
+    assert db.get_membership("acct", "admin")["max_questions"] == 3
+    assert db.get_player("acct", "admin") is not None
+
+    # 4) сброс пароля админа по-прежнему запрещён
+    r = _member_post(client, path, "admin/reset")
+    assert "Пароль админа берётся из .env" in r.text
+    assert A.verify_password("secret", db.get_user("admin")["password_hash"])
+
+
+def test_add_me_and_lists_agree_on_admin_limits_and_phase(world):
+    client, db, settings = world
+    path = "/admin/events/acct?tab=members"
+    admin = lambda: db.get_membership("acct", "admin")  # noqa: E731
+    _member_post(client, path, "add-me")
+    assert (admin()["min_questions"], admin()["max_questions"]) == (0, 10)
+    _member_post(client, path, "add-me")  # повторный add-me безвреден
+    r = _member_post(client, path, "add", login="admin", min_questions="5", max_questions="6")
+    assert "лимиты не менялись" in r.text and admin()["max_questions"] == 10
+    # вне SETUP список отвечает как остальные
+    db.save_game("acct", phase="READY", round=1, pos=None, step=0, version=1)
+    r = _member_post(client, path, "add", login="admin")
+    assert "Участников можно добавлять только до начала игры" in r.text

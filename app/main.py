@@ -1244,6 +1244,48 @@ def create_app() -> FastAPI:
             ),
         )
 
+    def _add_member(
+        ev: dict,
+        login_norm: str,
+        min_q: int,
+        max_q: int,
+        length: int,
+        charset: str,
+        allow_new: bool = True,
+    ) -> dict | None:
+        """Один участник — общая логика для add, bulk, add-existing и «Добавить меня участником».
+
+        Админ (ADMIN_USERNAME) всегда как в add-me: пароль из .env (хэш обновляется при смене),
+        новый пароль не генерируется и в таблице не показывается. Уже участник — лимиты не
+        меняются. Незнакомый логин при allow_new=False пропускается (None).
+        """
+        if login_norm == admin_login_name():
+            A.ensure_admin_user(db(), login_norm, settings().admin_password or "")
+            status, password, note = "admin", "", "пароль — из .env"
+        else:
+            user = db().get_user(login_norm)
+            password = ""
+            if user is None:
+                if not allow_new:
+                    return None
+                password = A.generate_password(length, charset)  # ValueError — наружу
+                db().create_user(login_norm, A.hash_password(password))
+                status, note = "created", ""
+            else:
+                status, note = "existing", ""
+        if db().get_membership(ev["id"], login_norm) is not None:
+            note = "уже участник — лимиты не менялись"
+            if status == "admin":
+                note += "; пароль — из .env"
+            else:
+                status = "existing"
+        else:
+            db().add_membership(ev["id"], login_norm, int(min_q), int(max_q))
+            row = db().load_game(ev["id"]) or {}
+            if (row.get("phase") or "SETUP") == "SETUP":
+                activate_member(ev["id"], login_norm)
+        return {"login": login_norm, "password": password, "status": status, "note": note}
+
     def _add_members(
         ev: dict,
         logins: list[str],
@@ -1252,7 +1294,7 @@ def create_app() -> FastAPI:
         length: int,
         charset: str,
         allow_new: bool = True,
-    ):
+    ) -> tuple[list[dict], str | None]:
         rows: list[dict] = []
         seen: set[str] = set()
         for raw in logins:
@@ -1280,40 +1322,14 @@ def create_app() -> FastAPI:
                     }
                 )
                 continue
-            if login_norm == (settings().admin_username or "").lower():
-                rows.append(
-                    {
-                        "login": login_norm,
-                        "password": "",
-                        "status": "error",
-                        "note": (
-                            "зарезервированный логин админа; используйте «Добавить меня участником»"
-                        ),
-                    }
+            try:
+                row = _add_member(
+                    ev, login_norm, min_q, max_q, length, charset, allow_new=allow_new
                 )
-                continue
-            user = db().get_user(login_norm)
-            password = ""
-            if user is None:
-                if not allow_new:
-                    continue
-                try:
-                    password = A.generate_password(length, charset)
-                except ValueError as e:
-                    return [], str(e)
-                db().create_user(login_norm, A.hash_password(password))
-                status = "created"
-            else:
-                status = "existing"
-            note = ""
-            if db().get_membership(ev["id"], login_norm) is not None:
-                status, note = "existing", "уже участник — лимиты не менялись"
-            else:
-                db().add_membership(ev["id"], login_norm, int(min_q), int(max_q))
-                row = db().load_game(ev["id"]) or {}
-                if (row.get("phase") or "SETUP") == "SETUP":
-                    activate_member(ev["id"], login_norm)
-            rows.append({"login": login_norm, "password": password, "status": status, "note": note})
+            except ValueError as e:
+                return [], str(e)
+            if row is not None:
+                rows.append(row)
         return rows, None
 
     @app.post("/admin/events/{event_id}/members/add")
@@ -1621,22 +1637,16 @@ def create_app() -> FastAPI:
     def admin_member_add_me(request: Request, event_id: str, csrf: str = Form("", alias="_csrf")):
         require_admin(request)
         check_csrf(request, csrf)
-        admin_login = (settings().admin_username or "").lower()
+        admin_login = admin_login_name()
         if not admin_login:
             raise HTTPException(503, "Админка не настроена")
-        admin_password = settings().admin_password or ""
         with G.LOCK:
-            event(event_id)
+            ev = event(event_id)
             row = db().load_game(event_id) or {}
             if (row.get("phase") or "SETUP") != "SETUP":
                 flash(request, "Участников можно добавлять только до начала игры", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            A.ensure_admin_user(db(), admin_login, admin_password)
-            if db().get_membership(event_id, admin_login) is None:
-                db().add_membership(event_id, admin_login, 0, 10)
-            row = db().load_game(event_id) or {}
-            if (row.get("phase") or "SETUP") == "SETUP":
-                activate_member(event_id, admin_login)
+            _add_member(ev, admin_login, 0, 10, 4, "digits")  # та же логика, что и в списках
             flash(request, "Вы добавлены участником. Пароль — из .env.", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
 
