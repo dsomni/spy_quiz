@@ -144,7 +144,10 @@ class Game:
         return next((p for p in self.players if p.login == login), None)
 
     def has_questions(self, login: str) -> bool:
-        return login in self.data.authors
+        """Автор ли игрок: логины сравниваются без регистра и пробелов (questions.json могли
+        собрать вручную)."""
+        key = login.strip().lower()
+        return any(a.strip().lower() == key for a in self.data.authors)
 
     def active_players(self) -> list[Player]:
         return list(self.players)

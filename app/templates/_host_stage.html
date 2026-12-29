@@ -52,6 +52,16 @@
   {{ cmd('К следующему вопросу' if v.pos < v.pos_total else 'К выбору крота', 'next') }}
 {% elif v.phase == 'MOLE' %}
   <h1>Выбор крота</h1><p class="big-num">Готово {{ v.mole.ready }}/{{ v.mole.total }}</p>
+  {% if v.me and v.me.team %}
+  <section class="host-mole" id="host-mole" aria-label="Ваш выбор крота">
+    <h2>Ваш выбор крота</h2>
+    {% if v.mole.token_left is not none %}<p class="muted">Жетон раунда: {{ v.mole.token_left }}/1</p>{% endif %}
+    <div id="mole-status" role="status" aria-live="polite">{% include '_mole_status.html' %}</div>
+    {% if not v.mole.done %}{% with status_mode=true, action_base='/e/' ~ v.event_id ~ '/play', target='#mole-status', swap='innerHTML' %}{% include '_mole_form.html' %}{% endwith %}{% endif %}
+  </section>
+  {% else %}
+  <p class="muted host-mole-hint">Вы не играете</p>
+  {% endif %}
   {{ cmd('К проверке', 'to_review') }}
 {% elif v.phase == 'REVIEW' %}
   {% set r = v.review %}

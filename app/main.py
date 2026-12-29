@@ -222,6 +222,20 @@ def create_app() -> FastAPI:
                 error = str(e)
             if error is None and action in ("accuse", "skip"):
                 write_snapshot(settings(), g)
+            if action in ("accuse", "skip") and str(args.get("status", "")) == "1":
+                # ведущий-игрок: небольшой статус-фрагмент в контейнер блока, а не весь #app пульта
+                done = None
+                if error is None:
+                    acc = g.accused_this_round(login)
+                    done = (
+                        {"accused": acc.suspect}
+                        if acc
+                        else ("skipped" if g.skipped_this_round(login) else None)
+                    )
+                return HTMLResponse(
+                    render_fragment("_mole_status.html", {"error": error, "done": done}),
+                    headers={"Cache-Control": "no-store"},
+                )
             if action == "answer":
                 # ответ капитана не меняет версию: только статус, без перерисовки приложения
                 html = render_fragment("_answer_status.html", {"error": error})

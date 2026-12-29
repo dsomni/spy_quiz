@@ -488,3 +488,47 @@ def test_lobby_marks_captains_for_tv_and_players(world):
     assert "u1 · капитан" in player and "u3 · капитан" not in player
     host = render(g, settings, "host", "_app_host.html")
     assert "Сделать капитаном" in host and "Капитан ✓" in host
+
+
+def _to_mole(db, g):
+    host_command(db, g, "start_game", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, T0)
+        host_command(db, g, "next", {}, T0)
+    assert g.phase == "MOLE"
+
+
+def test_mole_suspects_without_teammate_authors_show_hint(world):
+    """Подозреваемые — только товарищи-авторы; если их нет — подсказка и «Обвинить» выключена."""
+    db, events, settings = world
+    g = load(world)
+    _to_mole(db, g)
+    g.player("u2").team = None  # u4 остался в команде 2 без авторов (u4 сам вопросов не писал)
+    page = render(g, settings, "player", "player.html", login="u4")
+    assert "нет авторов вопросов, кроме вас" in page
+    assert "Обвинить" in page and "Пропустить, никого не обвиняю" in page
+    assert re.search(r'<select name="suspect"[^>]*disabled', page)
+    assert re.search(r'<button type="submit" class="primary" disabled>Обвинить</button>', page)
+    assert re.search(r'<select name="suspect"[^>]*>\s*</select>', page)
+    # у автора в той же команде, что и другой автор, — список из товарищей
+    page = render(g, settings, "player", "player.html", login="u1")
+    suspects = page.split('name="suspect"')[1].split("</select>")[0]
+    assert re.findall(r'<option value="(\w+)"', suspects) == ["u3"]
+
+
+def test_mole_question_options_are_compact_with_full_title(world):
+    from app.render import MOLE_OPTION_TITLE, cut_title
+
+    db, events, settings = world
+    g = load(world)
+    _to_mole(db, g)
+    page = render(g, settings, "player", "player.html", login="u1")
+    options = re.findall(r'<option value="\d+" title="([^"]+)">([^<]+)</option>', page)
+    assert options
+    for full, label in options:
+        assert label.startswith("№") and " · " in label
+        body = label.split(" · ", 1)[1]
+        assert len(body) <= MOLE_OPTION_TITLE + 1
+        assert full.startswith(body.rstrip("…"))
+    assert cut_title("abc", 30) == "abc" and cut_title("x" * 31, 30) == "x" * 30 + "…"

@@ -32,6 +32,8 @@
       }
       const user = (config && config.callbacks) || {};
       const userBefore = user.beforeNodeMorphed;
+      const userAfter = user.afterNodeMorphed;
+      let selectValue = null; // выбор в <select> переживает morph: options обновляются, value возвращается
       // Не трогаем только то, что пользователь редактирует прямо сейчас (сфокусированный элемент),
       // и элементы с data-keep (выбор в <select> формы крота переживает опрос). Остальные поля и
       // списки обновляются с сервера — иначе после «Разбросать случайно» списки показывают старое.
@@ -53,7 +55,19 @@
         {
           beforeNodeMorphed: function (oldNode, newNode) {
             if (userBefore && userBefore(oldNode, newNode) === false) return false;
+            if (oldNode instanceof HTMLSelectElement && oldNode.closest('#app')) {
+              selectValue = oldNode.value; // список подозреваемых обновляется с сервера, выбор сохраняем
+            }
             return keepControl(oldNode);
+          },
+          afterNodeMorphed: function (oldNode, newNode) {
+            if (userAfter) userAfter(oldNode, newNode);
+            if (oldNode instanceof HTMLSelectElement && selectValue !== null) {
+              if (Array.prototype.some.call(oldNode.options, (o) => o.value === selectValue)) {
+                oldNode.value = selectValue;
+              }
+              selectValue = null;
+            }
           },
         }
       );

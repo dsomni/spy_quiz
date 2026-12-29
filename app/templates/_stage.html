@@ -42,19 +42,12 @@
     {% if v.role == 'player' and v.me.team %}
       {% if v.mole.token_left is not none %}<p class="muted">Жетон раунда: {{ v.mole.token_left }}/1</p>{% endif %}
       {% if v.mole.done %}
-        <p class="ok">{% if v.mole.done == 'skipped' %}Пропуск принят{% else %}Принято{% endif %}</p>
+        {% include '_mole_status.html' %}
       {% else %}
-      <form class="mole-form" data-keep-state hx-post="{{ v.cmd_url }}/accuse" hx-target="#app" hx-swap="morph:outerHTML">
-        <label>Вопрос раунда <select name="question" data-keep required>{% for q in v.mole.questions %}<option value="{{ q.num }}">№{{ q.num }}. {{ q.title }}</option>{% endfor %}</select></label>
-        <label>Кто автор? <select name="suspect" data-keep required>{% for s in v.mole.suspects %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>
-        <div class="row">
-          <button type="submit" class="primary">Обвинить</button>
-          <button type="submit" class="secondary" formaction="{{ v.cmd_url }}/skip" formnovalidate>Пропустить, никого не обвиняю</button>
-        </div>
-      </form>
+        {% include '_mole_form.html' %}
       {% endif %}
-    {% else %}
-      <p class="muted">Обвините участника своей команды или пропустите — на телефоне.</p>
+    {% elif v.role == 'tv' %}
+      <p class="muted">Игроки выбирают крота на телефонах.</p>
     {% endif %}
   </section>
 {% elif v.phase == 'REVIEW' %}

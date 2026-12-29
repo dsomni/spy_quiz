@@ -499,3 +499,54 @@ def test_admin_members_page_has_no_nested_forms(world):
     checker = Checker()
     checker.feed(page.text)
     assert not checker.nested
+
+
+def test_host_who_plays_accuses_from_panel(world):
+    """Ведущий-игрок выбирает крота на пульте: статус-фрагмент в блок, жетон списывается."""
+    from app.game import Game
+
+    client, db = world
+    client.post("/admin/events/mock/members/add-me", data={"_csrf": csrf(client)})
+    client.post(
+        "/admin/events/mock/members/login-as-me",
+        data={"_csrf": csrf(client)},
+        follow_redirects=False,
+    )
+    host_cmd(client, "assign_team", login="admin", team=1)
+    host_cmd(client, "start_game")
+    host_cmd(client, "start_round")
+    for _ in range(4):
+        host_cmd(client, "skip_question")
+        host_cmd(client, "next")
+    assert phase_of(client) == "MOLE"
+    page = client.get("/e/mock/host").text
+    assert "Ваш выбор крота" in page and "Вы не играете" not in page
+    form = page.split('id="host-mole"', 1)[1].split("</section>", 1)[0]
+    assert 'hx-post="/e/mock/play/accuse"' in form and 'name="status"' in form
+    assert 'hx-target="#mole-status"' in form and 'hx-swap="innerHTML"' in form
+    suspects = form.split('name="suspect"', 1)[1].split("</select>", 1)[0]
+    assert "u3" in suspects and "u2" not in suspects
+    before = Game.load(db, config.settings.events_dir, "mock").mole_counts()[0]
+    token = session_csrf(client, "/e/mock/host")
+    r = client.post(
+        "/e/mock/play/accuse",
+        data={"question": 1, "suspect": "u3", "status": "1"},
+        headers={"X-CSRF-Token": token},
+    )
+    assert r.status_code == 200 and "Принято" in r.text, r.text
+    assert 'id="app"' not in r.text  # не весь пульт, а маленький фрагмент
+    g = Game.load(db, config.settings.events_dir, "mock")
+    assert g.mole_counts()[0] == before + 1 and g.token_left("admin") == 0
+    frag = client.get("/e/mock/host/frag?v=-1").text
+    assert "Принято" in frag and 'name="suspect"' not in frag
+
+
+def test_host_who_does_not_play_sees_hint(world):
+    client, db = world
+    host_cmd(client, "start_game")
+    host_cmd(client, "start_round")
+    for _ in range(4):
+        host_cmd(client, "skip_question")
+        host_cmd(client, "next")
+    page = client.get("/e/mock/host").text
+    assert "Вы не играете" in page and "Ваш выбор крота" not in page

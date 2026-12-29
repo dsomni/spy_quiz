@@ -9,6 +9,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import scoring
 from .game import ANSWER_WINDOW, Game
+from .sanitize import text_of
 from .service import html_with_images
 from .textutil import md_to_html
 
@@ -18,6 +19,7 @@ templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates"))
 templates.env.filters["md"] = md_to_html
 
 
+MOLE_OPTION_TITLE = 30  # символов текста вопроса в подписи <option> формы крота
 PHASE_LABELS = {
     "SETUP": "Подготовка",
     "READY": "Готов к раунду",
@@ -64,6 +66,11 @@ def _timer_view(v: dict, now: float) -> None:
     total = v.get("timer_total") or 10
     v["timer_left"] = int(left + 0.999)  # ceil: «60» видно ровно секунду
     v["timer_pct"] = round(min(1.0, left / total) * 100)
+
+
+def cut_title(text: str, limit: int) -> str:
+    """Обрезает текст до limit символов; многоточие — только при обрезке."""
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
 
 
 def _question_view(g: Game, q, urls: dict[str, str]) -> dict:
@@ -319,18 +326,17 @@ def build_view(
         if q is not None:
             v["question"] = _question_view(g, q, urls)
             v["timer_total"] = q.time_sec if g.phase == "Q_DISCUSS" else ANSWER_WINDOW
+    me = g.player(login) if login else None  # игрок сессии: и для игрока, и для ведущего-игрока
     if g.phase == "MOLE":
         ready, total = g.mole_counts()
-        me = g.player(login) if role == "player" else None
         mole: dict[str, Any] = {
             "ready": ready,
             "total": total,
             "questions": [
                 {
                     "num": q.num,
-                    "title": (lambda t: t if len(t) <= 40 else t[:40].rstrip() + "…")(
-                        g.question_title(q)
-                    ),
+                    "title": cut_title(g.question_title(q), MOLE_OPTION_TITLE),
+                    "title_full": text_of(q.question_html) or f"Вопрос {q.num}",
                 }
                 for q in g.round_questions()
             ],
@@ -339,11 +345,13 @@ def build_view(
             "done": None,
         }
         if me is not None and me.team is not None:
+            # подозреваемые — только товарищи по команде, писавшие вопросы (авторы questions.json)
             mole["suspects"] = [
                 p.login
                 for p in g.team_players(me.team)
                 if p.login != me.login and g.has_questions(p.login)
             ]
+            mole["no_suspects"] = not mole["suspects"]
             mole["token_left"] = g.token_left(me.login)
             acc = g.accused_this_round(me.login)
             mole["done"] = (
@@ -391,7 +399,7 @@ def build_view(
                 settings.events_dir / event_id / "fallback" / f"{event_id}_state.json"
             ).is_file(),
         }
-    if role == "player":
+    if role == "player" or login:
         p = g.player(login)
         me = {
             "login": login,
