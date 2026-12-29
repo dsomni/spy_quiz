@@ -338,3 +338,11 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
         roster = _pub_of(third)["roster"]
         assert "u5" in {p["login"] for p in roster} and len(roster) == 5
         assert "Сгенерирован:" in third
+
+
+def test_kit_uses_sub_class_for_login_team_pairs(mock):
+    """В резервном комплекте пара «логин / команда» — .sub (блок под логином)."""
+    ev, data, rules, tmp_path, _db = mock
+    html = kit_file(tmp_path, ev, data, rules).read_text(encoding="utf-8")
+    assert ".sub { display:block" in html and "<small>" not in html
+    assert '<span class="sub">' in html

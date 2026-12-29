@@ -413,7 +413,8 @@ def test_tv_totals_are_transposed_players_as_columns(world):
         host_command(db, g, "recap_next", {}, T0)
     tv = render(g, settings, "tv", "_app_tv.html")
     head = tv.split("<tr><th>Игрок</th>", 1)[1].split("</tr>", 1)[0]
-    assert [t for t in re.findall(r"<th>(\w+)<small>", head)] == ["u1", "u2", "u3", "u4"]
+    logins = re.findall(r'<th>(\w+)<span class="sub">', head)
+    assert logins == ["u1", "u2", "u3", "u4"]
     assert (
         'style="--cols:5"' in tv and tv.count("<tr><th>") == 4
     )  # Командные/Личные/Обвинения/Сумма
@@ -532,3 +533,39 @@ def test_mole_question_options_are_compact_with_full_title(world):
         assert len(body) <= MOLE_OPTION_TITLE + 1
         assert full.startswith(body.rstrip("…"))
     assert cut_title("abc", 30) == "abc" and cut_title("x" * 31, 30) == "x" * 30 + "…"
+
+
+def _play_round(db, g):
+    host_command(db, g, "start_round", {}, T0)
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, T0)
+        host_command(db, g, "next", {}, T0)
+    host_command(db, g, "to_review", {}, T0)
+    for _ in g.round_questions():
+        host_command(db, g, "mark", {"team": 1, "correct": "1"}, T0)
+        host_command(db, g, "mark", {"team": 2, "correct": "0"}, T0)
+        host_command(db, g, "review_next", {}, T0)
+    assert g.phase == "SCORES"
+
+
+def test_login_team_pairs_use_sub_class(world):
+    """Пара «логин / команда» — блок .sub (th и td), результаты команд — колонка с отступом."""
+    db, events, settings = world
+    g = load(world)
+    host_command(db, g, "start_game", {}, T0)
+    _play_round(db, g)
+    host_command(db, g, "next_round", {}, T0)
+    assert g.phase == "READY"
+    _play_round(db, g)
+    host_command(db, g, "next_round", {}, T0)
+    assert g.phase == "RECAP"
+    while g.step < 2:
+        host_command(db, g, "recap_next", {}, T0)
+    tv = render(g, settings, "tv", "_app_tv.html")
+    assert '<td>u1<span class="sub">' in tv and "<small>" not in tv
+    player = render(g, settings, "player", "player.html", login="u3")
+    assert '<div class="team-result yes"><b>Синие</b><span>ответила</span></div>' in player
+    while g.phase != "TOTALS":
+        host_command(db, g, "recap_next", {}, T0)
+    tv = render(g, settings, "tv", "_app_tv.html")
+    assert '<th>u1<span class="sub">Синие</span></th>' in tv

@@ -148,7 +148,7 @@ table.scores { border-collapse: collapse; margin: 8px auto; font-size: 1.2rem; }
 .tv table.scores { font-size: clamp(32px, 3.4vw, 64px); }
 .tv .stage.totals table.scores { font-size: min(2.7vw, calc(58vw / var(--cols, 5))); }
 .tv .stage.totals table.scores th, .tv .stage.totals table.scores td { padding: 0.15em 0.45em; }
-table.scores th small { display: block; font-size: 0.45em; font-weight: 400; color: var(--muted); margin-top: 0.15em; }
+.tv table.scores .sub { font-size: 0.45em; }
 table.scores td.win { color: var(--accent); }
 .player table.scores { font-size: 1rem; }
 table.scores { font-variant-numeric: tabular-nums; }
@@ -160,6 +160,15 @@ table.scores .total td, table.scores .total th { font-weight: 800; border-top: 3
 .tv .winner { font-size: clamp(32px, 3.2vw, 60px); }
 
 .recap-item { border-top: 2px solid var(--line); padding: 12px 0; }
+/* результаты команд и очки за вопрос на телефоне: пара «логин / команда» и «команда / ответила» не слипаются */
+.result-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.team-result { background: var(--panel); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 3px; }
+.team-result span { color: var(--muted); font-size: 0.85em; }
+.team-result.yes { border-left: 5px solid var(--ok); }
+.team-result.no { border-left: 5px solid var(--danger); }
+.team-result.none { border-left: 5px solid var(--muted); }
+.points-wrap table.scores { width: 100%; }
+.points-wrap td { white-space: normal; }
 .tv .recap-item { padding: 1.2vh 0; }
 .result { display: flex; gap: 1.5em; color: var(--muted); flex-wrap: wrap; }
 .tv .result { font-size: clamp(22px, 1.8vw, 34px); }

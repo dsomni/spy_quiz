@@ -153,7 +153,7 @@
               const rows = it.points;
               const half = Math.ceil(rows.length / 2);
               const table = (list) => '<table class="scores points"><tr><th>Игрок</th><th>Очки</th></tr>' +
-                list.map((r) => '<tr><td>' + esc(r.login) + '<small>' + esc(r.teamName || '') + '</small></td><td class="' + (r.points > 0 ? 'plus' : 'minus') + '">' + (r.points > 0 ? '+' : '') + r.points + '</td></tr>').join('') + '</table>';
+                list.map((r) => '<tr><td>' + esc(r.login) + '<span class="sub">' + esc(r.teamName || '') + '</span></td><td class="' + (r.points > 0 ? 'plus' : 'minus') + '">' + (r.points > 0 ? '+' : '') + r.points + '</td></tr>').join('') + '</table>';
               html += '<div class="points-wrap">' + (rows.length > 8 ? table(rows.slice(0, half)) + table(rows.slice(half)) : table(rows)) + '</div>';
             }
           }
@@ -167,7 +167,7 @@
         const t = v.totals;
         const winners = new Set(t.winners);
         const cell = (r, key) => '<td' + (winners.has(r.login) ? ' class="win"' : '') + '>' + r[key] + '</td>';
-        const header = '<tr><th>Игрок</th>' + t.rows.map((r) => '<th>' + esc(r.login) + '<small>' + esc(r.teamName) + '</small></th>').join('') + '</tr>';
+        const header = '<tr><th>Игрок</th>' + t.rows.map((r) => '<th>' + esc(r.login) + '<span class="sub">' + esc(r.teamName) + '</span></th>').join('') + '</tr>';
         return '<section class="stage center totals"><h1 class="huge">Итоги</h1>' +
           '<table class="scores totals" style="--cols:' + (t.rows.length + 1) + '">' + header +
           '<tr><th>Командные</th>' + t.rows.map((r) => cell(r, 'teamPoints')).join('') + '</tr>' +

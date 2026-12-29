@@ -9,8 +9,7 @@
     </div>
     <p class="join-hint">Войдите по QR или по ссылке <span class="join-url">{{ v.join_url }}</span></p>
     <div class="lobby-teams">
-      {% for t in v.teams %}<div class="team"><b>{{ t.name or 'Команда ' ~ t.idx }}</b>:
-        {%- for p in t.players %}<span class="player {% if p.is_captain %}captain{% endif %}">{% if p.is_captain %}<span class="star">★</span> {{ p.login }} · капитан{% else %}{{ p.login }}{% endif %}</span>{{ ", " if not loop.last }}{%- endfor %}</div>{% endfor %}
+      {% for t in v.teams %}<div class="team"><b>{{ t.name or 'Команда ' ~ t.idx }}</b>: {% for p in t.players %}<span class="player {% if p.is_captain %}captain{% endif %}">{% if p.is_captain %}<span class="star">★</span> {{ p.login }} · капитан{% else %}{{ p.login }}{% endif %}</span>{{ ", " if not loop.last }}{%- endfor %}</div>{% endfor %}
       <div class="muted">Вошли: {% for p in v.players %}<span class="player {% if p.is_captain %}captain{% endif %}">{% if p.is_captain %}<span class="star">★</span> {{ p.login }} · капитан{% else %}{{ p.login }}{% endif %}</span>{{ ", " if not loop.last }}{% endfor %}</div>
     </div>
   </section>
@@ -114,7 +113,7 @@
             {% set parts = [rows[:half], rows[half:]] if rows|length > 8 else [rows] %}
             {% for part in parts %}
             <table class="scores points"><tr><th>Игрок</th><th>Очки</th></tr>
-              {% for r in part %}<tr><td>{{ r.login }}<small>{{ r.team_name }}</small></td><td class="{{ 'plus' if r.points > 0 else 'minus' }}">{{ '+' if r.points > 0 else '' }}{{ r.points }}</td></tr>{% endfor %}
+              {% for r in part %}<tr><td>{{ r.login }}<span class="sub">{{ r.team_name }}</span></td><td class="{{ 'plus' if r.points > 0 else 'minus' }}">{{ '+' if r.points > 0 else '' }}{{ r.points }}</td></tr>{% endfor %}
             </table>
             {% endfor %}
           </div>
@@ -132,7 +131,7 @@
     {# ТВ: игроки — столбцы, показатели — строки; шрифт зависит от числа столбцов (--cols) #}
     {% set winners = v.totals.winners %}
     <table class="scores totals" style="--cols:{{ v.totals.rows|length + 1 }}">
-      <tr><th>Игрок</th>{% for r in v.totals.rows %}<th>{{ r.login }}<small>{{ r.team_name }}</small></th>{% endfor %}</tr>
+      <tr><th>Игрок</th>{% for r in v.totals.rows %}<th>{{ r.login }}<span class="sub">{{ r.team_name }}</span></th>{% endfor %}</tr>
       <tr><th>Командные</th>{% for r in v.totals.rows %}<td class="{{ 'win' if r.login in winners }}">{{ r.team_points }}</td>{% endfor %}</tr>
       <tr><th>Личные</th>{% for r in v.totals.rows %}<td class="{{ 'win' if r.login in winners }}">{{ r.personal }}</td>{% endfor %}</tr>
       <tr><th>Обвинения</th>{% for r in v.totals.rows %}<td class="{{ 'win' if r.login in winners }}">{{ r.accusation }}</td>{% endfor %}</tr>
