@@ -1,7 +1,5 @@
 """Моковое мероприятие: 4 игрока (u1–u4), по 2 вопроса у каждого, 2 раунда по 4 вопроса."""
 
-import json
-from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw
@@ -14,16 +12,22 @@ MOCK_MIN_ROUND_SIZE = 4
 MOCK_TEAM_NAMES = ("Команда 1", "Команда 2")
 
 
-def _clock(path: Path) -> None:
+def _clock() -> bytes:
+    import io
+
     img = Image.new("RGB", (640, 360), (40, 60, 90))
     d = ImageDraw.Draw(img)
     d.ellipse((140, 30, 500, 350), fill=(240, 240, 230))
     d.line((320, 190, 320, 90), fill=(20, 20, 20), width=10)
     d.line((320, 190, 400, 220), fill=(20, 20, 20), width=6)
-    img.save(path)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
 
 
-def _leaf(path: Path, color: tuple[int, int, int]) -> None:
+def _leaf(color: tuple[int, int, int]) -> bytes:
+    import io
+
     img = Image.new("RGB", (640, 360), (245, 245, 240))
     d = ImageDraw.Draw(img)
     d.polygon(
@@ -49,124 +53,81 @@ def _leaf(path: Path, color: tuple[int, int, int]) -> None:
         fill=color,
     )
     d.rectangle((316, 300, 324, 350), fill=(90, 60, 30))
-    img.save(path)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
 
 
 # (номер автора, индекс вопроса) -> содержимое; остальное генерируется формулой.
-_MOCK: dict[tuple[int, int], dict[str, Any]] = {  # значения: str | Callable[[Path], None]
+_MOCK: dict[tuple[int, int], dict[str, Any]] = {
     (1, 1): {
-        "q": "<p>Сколько секунд в одном часе?</p>",
-        "a": "<p><b>3600</b></p>",
-        "acc": "<ul><li>3600 секунд</li></ul>",
-        "c": "<p>В минуте 60 секунд, в часе 60 минут: 60 × 60 = 3600.</p>",
-        "image": _clock,
+        "q": "**Сколько секунд в одном часе?**",
+        "a": "**3600**",
+        "acc": "- 3600 секунд",
+        "c": "В минуте 60 секунд, в часе 60 минут: 60 × 60 = 3600.",
+        "image": "clock",
     },
     (1, 2): {
-        "q": "<p>Какая планета Солнечной системы расположена ближе всех к Солнцу?</p>",
-        "a": "<p>Меркурий</p>",
-        "c": "<p>Среднее расстояние от Солнца — около 58 млн км.</p>",
+        "q": "Какая планета Солнечной системы расположена ближе всех к Солнцу?",
+        "a": "Меркурий",
+        "c": "Среднее расстояние от Солнца — около 58 млн км.",
     },
     (2, 1): {
-        "q": "<p>Сколько сторон у правильного гексагона?</p>",
-        "a": "<p><b>6</b></p>",
-        "c": "<p>Гексагон — шестиугольник.</p>",
+        "q": "Сколько сторон у правильного гексагона?",
+        "a": "**6**",
+        "c": "Гексагон — шестиугольник.",
         "time": 30,
     },
     (2, 2): {
-        "q": "<p>Какой газ преобладает в атмосфере Земли?</p>",
-        "a": "<p>Азот</p>",
-        "acc": "<ul><li>N₂</li><li>нитроген</li></ul>",
-        "c": "<p>Азот составляет около 78 % атмосферы.</p>",
+        "q": "Какой газ преобладает в атмосфере Земли?",
+        "a": "Азот",
+        "acc": "- N₂\n- нитроген",
+        "c": "Азот составляет около 78 % атмосферы.",
     },
     (3, 1): {
-        "q": "<p>Какой город является столицей Канады?</p>",
-        "a": "<p>Оттава</p>",
-        "acc": "<ul><li>Ottawa</li></ul>",
-        "c": "<p>Не Торонто и не Монреаль.</p>",
+        "q": "Какой город является столицей Канады?",
+        "a": "Оттава",
+        "acc": "- Ottawa",
+        "c": "Не Торонто и не Монреаль.",
     },
     (3, 2): {
-        "q": "<p>Что изображено на флаге Канады?</p>",
-        "a": "<p>Кленовый лист</p>",
-        "c": "<p>Лист сахарного клёна — символ Канады с 1965 года.</p>",
-        "image": lambda p: _leaf(p, (200, 30, 30)),
-        "aimage": lambda p: _leaf(p, (40, 140, 60)),
+        "q": "Что изображено на флаге Канады?",
+        "a": "Кленовый лист",
+        "c": "Лист сахарного клёна — символ Канады с 1965 года.",
+        "image": "leaf-red",
+        "aimage": "leaf-green",
     },
     (4, 1): {
-        "q": "<p>Что из перечисленного является <b>государством</b>?</p>"
-        "<ul><li>Евразия</li><li>Гренландия</li><li>Франция</li></ul>",
-        "a": "<p><b>Франция</b></p>",
-        "acc": "<ul><li>Французская Республика</li></ul>",
-        "c": "<p><b>Разбор:</b></p><ul><li>Евразия — континент</li>"
-        "<li>Гренландия — территория Дании</li></ul>",
+        "q": (
+            "Что из перечисленного является **государством**?\n\n- Евразия\n- Гренландия\n- Франция"
+        ),
+        "a": "**Франция**",
+        "acc": "- Французская Республика",
+        "c": "**Разбор:**\n- Евразия — континент\n- Гренландия — территория Дании",
     },
     (4, 2): {
-        "q": "<p>Сколько килограммов в одной тонне?</p>",
-        "a": "<p>1000</p>",
-        "c": "<p>Приставка «кило» означает тысячу.</p>",
+        "q": "Сколько килограммов в одной тонне?",
+        "a": "1000",
+        "c": "Приставка «кило» означает тысячу.",
     },
 }
 
 
-def build(
-    root: Path,
-    players: int = MOCK_PLAYERS,
-    authors: int = MOCK_AUTHORS,
-    per_author: int = MOCK_PER_AUTHOR,
-) -> dict:
-    """Пишет events/<id>/questions.json и assets/, возвращает содержимое questions.json."""
-    root = Path(root)
-    (root / "assets").mkdir(parents=True, exist_ok=True)
-    logins = [f"u{i}" for i in range(1, players + 1)]
-    author_logins = logins[:authors]
-    qs = []
-    for a in author_logins:
-        num = int(a[1:])
-        for i in range(1, per_author + 1):
-            qid = f"{a}-{i}"
-            spec: dict[str, Any] | None = _MOCK.get((num, i))
-            if spec is None:
-                spec = {
-                    "q": f"<p>Вопрос {qid}: сколько будет <b>{i}+{i}</b>?</p>",
-                    "a": f"<p><b>{2 * i}</b></p>",
-                    "acc": "",
-                    "c": "<p>Это моковый вопрос.</p>",
-                }
-            q = {
-                "id": qid,
-                "author": a,
-                "index": i,
-                "question_html": spec["q"],
-                "answer_html": spec["a"],
-                "accepted_html": spec.get("acc", ""),
-                "comment_html": spec.get("c", ""),
-                "question_image": None,
-                "answer_image": None,
-            }
-            if spec.get("image"):
-                rel = f"assets/{qid}-q.png"
-                spec["image"](root / rel)
-                q["question_image"] = rel
-            if spec.get("aimage"):
-                rel = f"assets/{qid}-a.png"
-                spec["aimage"](root / rel)
-                q["answer_image"] = rel
-            if spec.get("time"):
-                q["time_sec"] = spec["time"]
-            qs.append(q)
-    data = {"event": root.name, "authors": author_logins, "questions": qs, "warnings": []}
-    (root / "questions.json").write_text(
-        json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8"
-    )
-    return data
+def _image_bytes(kind: str) -> bytes:
+    if kind == "clock":
+        return _clock()
+    return _leaf((200, 30, 30) if kind == "leaf-red" else (40, 140, 60))
 
 
 def question_rows(
+    settings,
+    event_id: str,
     players: int = MOCK_PLAYERS,
     authors: int = MOCK_AUTHORS,
     per_author: int = MOCK_PER_AUTHOR,
 ) -> list[dict]:
-    """Строки для таблицы questions (текстовые вопросы, без картинок)."""
-    from .sanitize import text_of
+    """Строки для таблицы questions (Markdown + картинки как загрузки)."""
+    from . import intake
 
     logins = [f"u{i}" for i in range(1, players + 1)]
     rows = []
@@ -174,20 +135,27 @@ def question_rows(
         num = int(a[1:])
         for i in range(1, per_author + 1):
             spec = _MOCK.get((num, i)) or {
-                "q": f"<p>Вопрос {a}-{i}: сколько будет <b>{i}+{i}</b>?</p>",
-                "a": f"<p><b>{2 * i}</b></p>",
+                "q": f"Вопрос {a}-{i}: сколько будет **{i}+{i}**?",
+                "a": f"**{2 * i}**",
                 "acc": "",
-                "c": "<p>Это моковый вопрос.</p>",
+                "c": "Это моковый вопрос.",
             }
-            rows.append(
-                {
-                    "author": a,
-                    "idx": i,
-                    "question_md": text_of(spec["q"]),
-                    "answer_md": text_of(spec["a"]),
-                    "accepted_md": text_of(spec.get("acc", "")),
-                    "comment_md": text_of(spec.get("c", "")),
-                    "time_sec": spec.get("time", 60),
-                }
-            )
+            row = {
+                "author": a,
+                "idx": i,
+                "question_md": spec["q"],
+                "answer_md": spec["a"],
+                "accepted_md": spec.get("acc", ""),
+                "comment_md": spec.get("c", ""),
+                "time_sec": spec.get("time", 60),
+            }
+            if spec.get("image"):
+                row["question_image"] = intake.save_upload(
+                    settings, event_id, a, _image_bytes(spec["image"]), ".png"
+                )
+            if spec.get("aimage"):
+                row["answer_image"] = intake.save_upload(
+                    settings, event_id, a, _image_bytes(spec["aimage"]), ".png"
+                )
+            rows.append(row)
     return rows

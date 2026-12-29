@@ -319,7 +319,7 @@ def test_lobby_updates_when_member_joins(world):
 def test_delete_member_removes_player(world):
     client, db, settings = world
     add_member(db, "alice")
-    db.upsert_player("acct", "alice", status="active")
+    db.upsert_player("acct", "alice")
     before = db.load_game("acct")
     before_version = before["version"] if before else 0
     token = csrf_of(client, "/admin/events/acct?tab=members")
@@ -400,6 +400,7 @@ def test_admin_login_as_player_and_add_me(world):
 
 def test_add_existing_users(world):
     client, db, settings = world
+    write_questions(settings)
     db.create_user("carol", A.hash_password("1234"))
     db.create_user("dave", A.hash_password("1234"))
     token = csrf_of(client, "/admin/events/acct?tab=members")
@@ -417,6 +418,8 @@ def test_add_existing_users(world):
     assert db.get_membership("acct", "carol")["min_questions"] == 1
     assert db.get_membership("acct", "dave") is not None
     assert db.get_membership("acct", "ghost") is None
+    assert any(p["login"] == "carol" for p in db.list_players("acct"))
+    assert "carol" in client.get("/e/acct/host").text
 
 
 def test_bulk_delete_selected_removes_players_and_questions(world):
@@ -424,7 +427,7 @@ def test_bulk_delete_selected_removes_players_and_questions(world):
     add_member(db, "alice")
     add_member(db, "bob")
     db.upsert_question("acct", "alice", 1, question_md="В", answer_md="О")
-    db.upsert_player("acct", "alice", status="active")
+    db.upsert_player("acct", "alice")
     token = csrf_of(client, "/admin/events/acct?tab=members")
     r = client.post(
         "/admin/events/acct/members/bulk-action",
@@ -435,3 +438,20 @@ def test_bulk_delete_selected_removes_players_and_questions(world):
     assert db.get_membership("acct", "alice") is None
     assert db.count_questions("acct") == 0
     assert all(p["login"] != "alice" for p in db.list_players("acct"))
+
+
+def test_bulk_action_validation(world):
+    client, db, settings = world
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/bulk-action",
+        data={"action": "unknown", "logins": [], "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Неизвестное действие" in r.text
+    r = client.post(
+        "/admin/events/acct/members/bulk-action",
+        data={"action": "reset", "logins": [], "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Выберите участников" in r.text

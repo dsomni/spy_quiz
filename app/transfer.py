@@ -6,6 +6,7 @@
 
 import io
 import json
+import re
 import shutil
 import tempfile
 import time
@@ -47,7 +48,7 @@ def _row(row: dict, keys) -> dict:
     return {k: row[k] for k in keys if k in row}
 
 
-def export_event(settings, db, event_id: str, include_optional: bool = False) -> bytes:
+def export_event(settings, db, event_id: str) -> bytes:
     ev = db.get_event(event_id)
     if ev is None:
         raise TransferError("мероприятие не найдено")
@@ -135,13 +136,6 @@ def export_event(settings, db, event_id: str, include_optional: bool = False) ->
             for path in sorted(assets.rglob("*")):
                 if path.is_file():
                     zf.write(path, Path("assets") / path.relative_to(assets))
-        if include_optional:
-            for folder in ("source", "fallback"):
-                base = root / folder
-                if base.is_dir():
-                    for path in sorted(base.rglob("*")):
-                        if path.is_file():
-                            zf.write(path, Path(folder) / path.relative_to(base))
     return buf.getvalue()
 
 
@@ -177,6 +171,35 @@ def _check_hash(password_hash) -> str:
     if not password_hash.startswith("scrypt$"):
         raise TransferError("некорректный хэш пароля в users.json")
     return password_hash
+
+
+_UPLOAD_REL_RE = re.compile(
+    r"^uploads/([a-z0-9][a-z0-9_-]{0,63})/([a-z0-9_.\-]{2,32})/"
+    r"([a-f0-9]{32}\.(?:png|jpg|gif|webp))$"
+)
+
+
+def _rewrite_images(questions: list[dict], old_id: str, new_id: str, names: set[str]) -> None:
+    for row in questions:
+        for field in ("question_image", "answer_image"):
+            rel = row.get(field)
+            if not rel:
+                continue
+            match = _UPLOAD_REL_RE.match(rel) if isinstance(rel, str) else None
+            if not match:
+                raise TransferError(f"questions_db.json: недопустимый путь картинки {rel!r}")
+            event_part, author, name = match.groups()
+            if author != row["author"]:
+                raise TransferError(
+                    "questions_db.json: автор картинки не совпадает с автором вопроса"
+                )
+            if event_part not in (old_id, new_id):
+                raise TransferError("questions_db.json: картинка принадлежит другому мероприятию")
+            if f"uploads/{author}/{name}" not in names:
+                raise TransferError(
+                    f"questions_db.json: файл картинки отсутствует в архиве ({rel})"
+                )
+            row[field] = f"uploads/{new_id}/{author}/{name}"
 
 
 def _check_questions(rows) -> list[dict]:
@@ -267,20 +290,32 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
             if info.flag_bits & 0x1:
                 raise TransferError(f"зашифрованный файл в архиве: {info.filename}")
         manifest = _load_json(zf, "manifest.json")
-        if manifest.get("format") != FORMAT:
-            raise TransferError("manifest.format должен быть 1")
+        if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
+            raise TransferError("manifest.json должен быть объектом с format=1")
         event = _load_json(zf, "event.json")
         if not isinstance(event, dict):
             raise TransferError("event.json должен быть объектом")
-        for field in ("name", "seed", "min_round_size"):
-            if field not in event:
-                raise TransferError(f"event.json: нет поля {field}")
+        name = event.get("name")
+        if not isinstance(name, str) or not name.strip() or len(name) > 200:
+            raise TransferError("event.json: name должен быть непустой строкой до 200 символов")
+        seed = event.get("seed")
+        if not isinstance(seed, int) or isinstance(seed, bool):
+            raise TransferError("event.json: seed должен быть целым числом")
+        min_round_size = event.get("min_round_size")
+        if (
+            not isinstance(min_round_size, int)
+            or isinstance(min_round_size, bool)
+            or not 1 <= min_round_size <= 20
+        ):
+            raise TransferError("event.json: min_round_size должен быть целым от 1 до 20")
         if not event_id:
             event_id = str(event.get("id") or "").strip().lower()
         if not service.EVENT_ID_RE.match(event_id):
             raise TransferError("недопустимый id мероприятия")
         if db.get_event(event_id) is not None:
             raise TransferError("id мероприятия уже занят")
+        names = {info.filename for info in infos if not info.is_dir()}
+        old_id = str(event.get("id") or event_id).strip().lower()
         users = _load_json(zf, "users.json")
         memberships = _load_json(zf, "memberships.json")
         questions = _check_questions(_load_json(zf, "questions_db.json"))
@@ -303,7 +338,7 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
         for row in questions:
             if row["author"] not in member_logins:
                 raise TransferError(f"автор {row['author']} не состоит в мероприятии")
-        names = {info.filename for info in infos if not info.is_dir()}
+        _rewrite_images(questions, old_id, event_id, names)
         if "players.json" in names:
             teams, players = _read_players(_load_json(zf, "players.json"), member_logins)
         elif "game.json" in names:
@@ -324,7 +359,7 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                     src = stage / name
                     if src.is_file():
                         shutil.copy2(src, event_dir / name)
-                for folder in ("assets", "source", "fallback"):
+                for folder in ("assets",):
                     src = stage / folder
                     if src.is_dir():
                         shutil.copytree(src, event_dir / folder)
@@ -392,22 +427,15 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                         )
                     for p in players:
                         db.conn.execute(
-                            "INSERT INTO players(event_id,login,team,is_captain,status)"
-                            " VALUES(?,?,?,?,?)",
-                            (
-                                event_id,
-                                p["login"],
-                                p["team"],
-                                int(p["is_captain"]),
-                                "active",
-                            ),
+                            "INSERT INTO players(event_id,login,team,is_captain) VALUES(?,?,?,?)",
+                            (event_id, p["login"], p["team"], int(p["is_captain"])),
                         )
                     for login in member_logins:
                         if all(p["login"] != login for p in players):
                             db.conn.execute(
-                                "INSERT INTO players(event_id,login,team,is_captain,status)"
-                                " VALUES(?,?,?,?,?)",
-                                (event_id, login, None, 0, "active"),
+                                "INSERT INTO players(event_id,login,team,is_captain)"
+                                " VALUES(?,?,?,?)",
+                                (event_id, login, None, 0),
                             )
                     ev = db.get_event(event_id)
                     assert ev is not None

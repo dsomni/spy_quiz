@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # запуск 
 
 from app.config import Settings
 from app.db import Database
-from app.fallback import ensure_fallback
+from app.fallback import fallback_dir
 from app.mock import MOCK_AUTHORS, MOCK_PER_AUTHOR, MOCK_PLAYERS
 from app.service import setup_demo_event
 
@@ -28,7 +28,7 @@ def main(argv=None) -> int:
     settings = replace(base, data_dir=Path(args.data_dir), events_dir=Path(args.events_dir))
     db = Database(settings.data_dir / "game.db")
     ev = setup_demo_event(settings, db, args.id, args.players, args.authors, args.per_author)
-    kit = ensure_fallback(settings, ev, db)
+    kit = fallback_dir(settings.events_dir, ev["id"]) / f"{ev['id']}_game.html"
     print(
         f"Моковое мероприятие «{args.id}» создано: {settings.events_dir / args.id} "
         f"(игроков: {args.players}, вопросов: {args.authors * args.per_author})"

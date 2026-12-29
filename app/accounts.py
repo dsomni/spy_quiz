@@ -78,6 +78,18 @@ def verify_password(password: str, stored: str | None) -> bool:
     return secrets.compare_digest(actual, expected)
 
 
+def ensure_admin_user(db, username: str, password: str) -> None:
+    """Гарантирует users-запись админа с хэшем пароля из .env (без лишнего scrypt)."""
+    login = normalize_login(username)
+    if not login:
+        return
+    stored = db.get_user(login)
+    if stored is None:
+        db.create_user(login, hash_password(password))
+    elif not verify_password(password, stored["password_hash"]):
+        db.update_user_password(login, hash_password(password))
+
+
 class LoginThrottle:
     """Скользящее окно неудач входа по произвольному ключу (ip или (ip, login))."""
 

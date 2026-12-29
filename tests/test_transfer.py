@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import accounts as A
-from app import config, service, transfer
+from app import config, intake, service, transfer
 from app import game as G
 from app.config import Settings
 from app.main import app
@@ -42,13 +42,22 @@ def world(tmp_path, monkeypatch):
             for login in ("alice", "bob"):
                 db.create_user(login, A.hash_password("1234"))
                 db.add_membership("acct", login, 1, 5)
-            db.upsert_question("acct", "alice", 1, question_md="Вопрос", answer_md="Ответ")
+            import io
+
+            from PIL import Image
+
+            buf = io.BytesIO()
+            Image.new("RGB", (8, 8), (10, 200, 10)).save(buf, "PNG")
+            rel = intake.save_upload(settings, "acct", "alice", buf.getvalue(), ".png")
+            db.upsert_question(
+                "acct", "alice", 1, question_md="Вопрос", answer_md="Ответ", question_image=rel
+            )
             db.upsert_question("acct", "bob", 1, question_md="Вопрос Боба", answer_md="Ответ")
             assert service.build_questions_from_db(settings, db, "acct")["ok"]
             db.set_team("acct", 1, "Синие")
             db.set_team("acct", 2, "Красные")
-            db.upsert_player("acct", "alice", team=1, is_captain=True, status="active")
-            db.upsert_player("acct", "bob", team=2, is_captain=True, status="active")
+            db.upsert_player("acct", "alice", team=1, is_captain=True)
+            db.upsert_player("acct", "bob", team=2, is_captain=True)
         yield client, db, settings
 
 
@@ -160,3 +169,35 @@ def test_bad_path_rejected(world):
         zf.writestr("../evil.txt", "x")
     with pytest.raises(transfer.TransferError, match="недопустимое имя"):
         transfer.import_event(settings, db, buf.getvalue(), "x2")
+
+
+def test_import_rewrites_image_paths_and_rebuild(world):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+    report = transfer.import_event(settings, db, data, "imgimp")
+    assert report["ok"], report
+    image = db.list_questions("imgimp")[0]["question_image"]
+    assert image.startswith("uploads/imgimp/")
+    assert (settings.data_dir / image).is_file()
+    service.delete_event(db, settings.events_dir, "acct", settings.data_dir)
+    assert service.build_questions_from_db(settings, db, "imgimp")["ok"]
+    assert (settings.events_dir / "imgimp" / "assets" / "alice-1-q.png").is_file()
+
+
+def test_invalid_manifest_and_event_json(world):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+    bad_manifest = _rewrite_zip(data, {"manifest.json": json.dumps([]).encode()})
+    with pytest.raises(transfer.TransferError, match="manifest"):
+        transfer.import_event(settings, db, bad_manifest, "bad1")
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        event = json.loads(zf.read("event.json"))
+    event["seed"] = "not-int"
+    bad_seed = _rewrite_zip(data, {"event.json": json.dumps(event).encode()})
+    with pytest.raises(transfer.TransferError, match="seed"):
+        transfer.import_event(settings, db, bad_seed, "bad2")
+    event["seed"] = 1
+    event["min_round_size"] = 0
+    bad_min = _rewrite_zip(data, {"event.json": json.dumps(event).encode()})
+    with pytest.raises(transfer.TransferError, match="min_round_size"):
+        transfer.import_event(settings, db, bad_min, "bad3")

@@ -159,3 +159,20 @@ def test_svg_is_not_supported(tmp_path):
     clean.write_text('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>')
     with pytest.raises(PublishError, match="SVG"):
         _publish_copy(clean, tmp_path / "pub", "a" * 16)
+
+
+def test_palette_png_transparency_is_preserved(tmp_path):
+    import io
+
+    from PIL import Image
+
+    from app.service import clean_image_data
+
+    img = Image.new("P", (4, 4), 0)
+    buf = io.BytesIO()
+    img.save(buf, "PNG", transparency=0)
+    data, ext = clean_image_data(buf.getvalue(), ".png")
+    assert ext == ".png"
+    with Image.open(io.BytesIO(data)) as copy:
+        assert "transparency" in copy.info
+        assert not copy.getexif()

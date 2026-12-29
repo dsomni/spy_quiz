@@ -8,7 +8,6 @@ import secrets
 import shutil
 import time
 from contextlib import asynccontextmanager, suppress
-from datetime import datetime
 from html import escape
 from pathlib import Path
 from urllib.parse import quote
@@ -306,11 +305,7 @@ def create_app() -> FastAPI:
                     status_code=401,
                 )
             with G.LOCK:
-                password_hash = A.hash_password(admin_password)
-                if db().get_user(login_norm) is None:
-                    db().create_user(login_norm, password_hash)
-                else:
-                    db().update_user_password(login_norm, password_hash)
+                A.ensure_admin_user(db(), login_norm, admin_password)
             login_ok(key)
             request.session["user"] = login_norm
             return RedirectResponse(safe_user_next(next), status_code=303)
@@ -385,7 +380,7 @@ def create_app() -> FastAPI:
     def admin_view(request: Request, **kwargs) -> dict:
         v = dict(kwargs)
         v["csrf"] = csrf_token(request)
-        v["admin_username"] = settings().admin_username or ""
+        v["admin_username"] = (settings().admin_username or "").lower()
         v["flash"] = request.session.pop("_flash", [])
         return v
 
@@ -447,43 +442,34 @@ def create_app() -> FastAPI:
 
     def bump_game_version(event_id: str) -> None:
         """Повышает версию игры, чтобы опрос ведущего/ТВ получил новое лобби."""
-        row = db().load_game(event_id) or {}
-        db().save_game(
-            event_id,
-            phase=row.get("phase") or "SETUP",
-            round=row.get("round"),
-            pos=row.get("pos"),
-            step=row.get("step") or 0,
-            deadline_ts=row.get("deadline_ts"),
-            paused_left=row.get("paused_left"),
-            auto_step_ts=row.get("auto_step_ts"),
-            host_qr_visible=(
-                int(row["host_qr_visible"]) if row.get("host_qr_visible") is not None else 1
-            ),
-            version=int(row.get("version") or 0) + 1,
-        )
+        with G.LOCK:
+            row = db().load_game(event_id) or {}
+            db().save_game(
+                event_id,
+                phase=row.get("phase") or "SETUP",
+                round=row.get("round"),
+                pos=row.get("pos"),
+                step=row.get("step") or 0,
+                deadline_ts=row.get("deadline_ts"),
+                paused_left=row.get("paused_left"),
+                auto_step_ts=row.get("auto_step_ts"),
+                version=int(row.get("version") or 0) + 1,
+            )
 
     def activate_member(event_id: str, login: str) -> None:
         """Участник сразу становится активным игроком."""
-        row = next((p for p in db().list_players(event_id) if p["login"] == login), None)
-        changed = False
-        if row is None:
-            db().upsert_player(event_id, login, status="active")
-            changed = True
-        elif row["status"] != "active":
-            db().upsert_player(
-                event_id,
-                login,
-                team=row["team"],
-                is_captain=bool(row["is_captain"]),
-                status="active",
-            )
-            changed = True
-        if changed:
-            bump_game_version(event_id)
+        with G.LOCK:
+            row = next((p for p in db().list_players(event_id) if p["login"] == login), None)
+            if row is None:
+                db().upsert_player(event_id, login)
+                bump_game_version(event_id)
 
     def accounts_members(event_id: str) -> list[dict]:
         """Участники с числом вопросов и ролью ведущего — для таблицы админки."""
+        with G.LOCK:
+            return _accounts_members(event_id)
+
+    def _accounts_members(event_id: str) -> list[dict]:
         rows = []
         for m in db().list_memberships(event_id):
             count = db().count_questions(event_id, m["login"])
@@ -623,6 +609,10 @@ def create_app() -> FastAPI:
             return {}, str(e), [], []
         return fields, None, saved, to_delete
 
+    def _safe_count(event_id: str, login: str) -> int:
+        with G.LOCK:
+            return db().count_questions(event_id, login)
+
     def _question_error_page(
         request: Request,
         ev: dict,
@@ -640,7 +630,7 @@ def create_app() -> FastAPI:
                 q=q,
                 values=values,
                 error=error,
-                count=db().count_questions(ev["id"], request.session.get("user") or ""),
+                count=_safe_count(ev["id"], request.session.get("user") or ""),
                 min_questions=int(m["min_questions"]),
                 max_questions=int(m["max_questions"]),
                 q_image_url=I.upload_url(ev["id"], (q or {}).get("question_image")),
@@ -865,29 +855,6 @@ def create_app() -> FastAPI:
             fallback = (
                 settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file()
-            source_dir = settings().events_dir / event_id / "source"
-            sources = []
-            if source_dir.is_dir():
-                for path in sorted(source_dir.glob("*.pptx")):
-                    if path.name.startswith("~$"):
-                        continue
-                    login = path.stem.strip().lower()
-                    count = sum(1 for q in (data.questions if data else []) if q.author == login)
-                    sources.append(
-                        {
-                            "login": login,
-                            "name": path.name,
-                            "count": count,
-                            "size": path.stat().st_size,
-                            "mtime": path.stat().st_mtime,
-                            "date": datetime.fromtimestamp(path.stat().st_mtime).strftime(
-                                "%d.%m.%Y %H:%M"
-                            ),
-                            "warn": sum(
-                                1 for w in warnings if str(w.get("id", "")).startswith(login + "-")
-                            ),
-                        }
-                    )
             rules = service.rules_text(settings().events_dir, event_id)
             snapshot = (
                 settings().events_dir / event_id / "fallback" / f"{event_id}_state.json"
@@ -917,7 +884,6 @@ def create_app() -> FastAPI:
                 rounds_count=len(round_sizes),
                 round_sizes=round_sizes,
                 fallback=fallback,
-                sources=sources,
                 rules=rules,
                 rules_html=md_to_html(rules),
                 snapshot=snapshot,
@@ -1045,23 +1011,24 @@ def create_app() -> FastAPI:
         if not service.EVENT_ID_RE.match(event_id):
             flash(request, "Недопустимый id мероприятия", "bad")
             return RedirectResponse("/admin/new", status_code=303)
-        if db().get_event(event_id):
-            flash(request, "Мероприятие уже существует", "bad")
-            return RedirectResponse("/admin/new", status_code=303)
         if not 1 <= int(min_round_size) <= 20:
             flash(request, "Минимум вопросов в раунде должен быть от 1 до 20", "bad")
             return RedirectResponse("/admin/new", status_code=303)
-        try:
-            service.create_accounts_event(
-                db(),
-                settings().events_dir,
-                event_id,
-                name=name.strip() or None,
-                min_round_size=int(min_round_size),
-            )
-        except service.RuleError as e:
-            flash(request, str(e), "bad")
-            return RedirectResponse("/admin/new", status_code=303)
+        with G.LOCK:
+            if db().get_event(event_id):
+                flash(request, "Мероприятие уже существует", "bad")
+                return RedirectResponse("/admin/new", status_code=303)
+            try:
+                service.create_accounts_event(
+                    db(),
+                    settings().events_dir,
+                    event_id,
+                    name=name.strip() or None,
+                    min_round_size=int(min_round_size),
+                )
+            except service.RuleError as e:
+                flash(request, str(e), "bad")
+                return RedirectResponse("/admin/new", status_code=303)
         flash(request, "Мероприятие создано", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
 
@@ -1085,14 +1052,13 @@ def create_app() -> FastAPI:
         )
 
     def _add_members(
-        request: Request,
         ev: dict,
         logins: list[str],
         min_q: int,
         max_q: int,
         length: int,
         charset: str,
-        note: str,
+        allow_new: bool = True,
     ):
         rows: list[dict] = []
         seen: set[str] = set()
@@ -1136,17 +1102,22 @@ def create_app() -> FastAPI:
             user = db().get_user(login_norm)
             password = ""
             if user is None:
+                if not allow_new:
+                    continue
                 try:
                     password = A.generate_password(length, charset)
                 except ValueError as e:
-                    return None, str(e)
+                    return [], str(e)
                 db().create_user(login_norm, A.hash_password(password))
                 status = "created"
             else:
                 status = "existing"
             db().add_membership(ev["id"], login_norm, int(min_q), int(max_q))
+            row = db().load_game(ev["id"]) or {}
+            if (row.get("phase") or "SETUP") == "SETUP":
+                activate_member(ev["id"], login_norm)
             rows.append({"login": login_norm, "password": password, "status": status})
-        return _password_page(request, ev, rows, note), None
+        return rows, None
 
     @app.post("/admin/events/{event_id}/members/add")
     def admin_member_add(
@@ -1171,20 +1142,18 @@ def create_app() -> FastAPI:
             if error:
                 flash(request, error, "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            response, error = _add_members(
-                request,
+            rows, error = _add_members(
                 ev,
                 [login],
                 int(min_questions),
                 int(max_questions),
                 int(password_length),
                 password_charset,
-                "Пароль показывается один раз.",
             )
             if error:
                 flash(request, error, "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            return response
+            return _password_page(request, ev, rows, "Пароль показывается один раз.")
 
     @app.post("/admin/events/{event_id}/members/bulk")
     def admin_member_bulk(
@@ -1209,20 +1178,20 @@ def create_app() -> FastAPI:
             if error:
                 flash(request, error, "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            response, error = _add_members(
-                request,
+            rows, error = _add_members(
                 ev,
                 logins.splitlines(),
                 int(min_questions),
                 int(max_questions),
                 int(password_length),
                 password_charset,
-                "Новые пароли показываются один раз; существующие аккаунты не менялись.",
             )
             if error:
                 flash(request, error, "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            return response
+            return _password_page(
+                request, ev, rows, "Новые пароли показываются один раз; существующие не менялись."
+            )
 
     @app.post("/admin/events/{event_id}/members/add-existing")
     def admin_member_add_existing(
@@ -1245,14 +1214,19 @@ def create_app() -> FastAPI:
             if error:
                 flash(request, error, "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            added = 0
-            for raw in logins:
-                login_norm = A.normalize_login(raw)
-                if db().get_user(login_norm) is None:
-                    continue
-                db().add_membership(event_id, login_norm, int(min_questions), int(max_questions))
-                added += 1
-            flash(request, f"Добавлено зарегистрированных участников: {added}", "ok")
+            rows, error = _add_members(
+                {"id": event_id},
+                logins,
+                int(min_questions),
+                int(max_questions),
+                4,
+                "digits",
+                allow_new=False,
+            )
+            if error:
+                flash(request, error, "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
+            flash(request, f"Добавлено зарегистрированных участников: {len(rows)}", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
 
     @app.post("/admin/events/{event_id}/members/bulk-action")
@@ -1268,6 +1242,12 @@ def create_app() -> FastAPI:
         with G.LOCK:
             ev = event(event_id)
             row = db().load_game(event_id) or {}
+            if action not in ("reset", "delete"):
+                flash(request, "Неизвестное действие", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
+            if not logins:
+                flash(request, "Выберите участников", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
             if action == "reset":
                 rows = []
                 for raw in logins:
@@ -1428,7 +1408,6 @@ def create_app() -> FastAPI:
             if ev.get("host_login") == login_norm:
                 flash(request, "Сначала смените ведущего", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            count = db().count_questions(event_id, login_norm)
             db().delete_questions(event_id, login_norm)
             shutil.rmtree(
                 settings().data_dir / "uploads" / event_id / login_norm, ignore_errors=True
@@ -1455,11 +1434,7 @@ def create_app() -> FastAPI:
             if (row.get("phase") or "SETUP") != "SETUP":
                 flash(request, "Участников можно добавлять только до начала игры", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-            password_hash = A.hash_password(admin_password)
-            if db().get_user(admin_login) is None:
-                db().create_user(admin_login, password_hash)
-            else:
-                db().update_user_password(admin_login, password_hash)
+            A.ensure_admin_user(db(), admin_login, admin_password)
             if db().get_membership(event_id, admin_login) is None:
                 db().add_membership(event_id, admin_login, 0, 10)
             row = db().load_game(event_id) or {}
@@ -1649,12 +1624,10 @@ def create_app() -> FastAPI:
         return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
 
     @app.get("/admin/events/{event_id}/export.zip", dependencies=[Depends(require_admin)])
-    def admin_export_zip(event_id: str, include_optional: int = 0):
+    def admin_export_zip(event_id: str):
         with G.LOCK:
             try:
-                data = transfer.export_event(
-                    settings(), db(), event_id, include_optional=bool(include_optional)
-                )
+                data = transfer.export_event(settings(), db(), event_id)
             except transfer.TransferError as e:
                 raise HTTPException(404, str(e)) from e
         return Response(
@@ -2052,7 +2025,8 @@ def create_app() -> FastAPI:
         a_name = answer_image.filename or "" if answer_image else ""
         existing = None
         if idx.strip().isdigit():
-            existing = db().get_question(event_id, user, int(idx))
+            with G.LOCK:
+                existing = db().get_question(event_id, user, int(idx))
         try:
             q_image = _preview_data_uri(
                 q_data,
@@ -2289,6 +2263,10 @@ def create_app() -> FastAPI:
 
     # ---------- управление приёмом в админке (ТЗ 5.3, 9) ----------
     def _close_intake(event_id: str) -> tuple[bool, str]:
+        with G.LOCK:
+            return _close_intake_locked(event_id)
+
+    def _close_intake_locked(event_id: str) -> tuple[bool, str]:
         row = db().load_game(event_id) or {}
         if (row.get("phase") or "SETUP") != "SETUP":
             return False, "Сначала сбросьте игру"

@@ -1,5 +1,6 @@
 """Демо-мероприятие: вопросы в БД, сборка, аккаунты u1..u4/1234, команды и капитаны."""
 
+import json
 import re
 
 import pytest
@@ -41,6 +42,18 @@ def test_demo_accounts_and_passwords(world):
     assert ev["intake_open"] == 0 and ev["managed"] == 1
     assert db.count_questions("demo") == 8
     assert (settings.events_dir / "demo" / "questions.json").is_file()
+    images = [q for q in db.list_questions("demo") if q["question_image"] or q["answer_image"]]
+    assert len(images) == 2
+    for q in images:
+        for rel in (q["question_image"], q["answer_image"]):
+            if rel:
+                assert (settings.data_dir / rel).is_file()
+    assert (settings.events_dir / "demo" / "assets" / "u1-1-q.png").is_file()
+    assert (settings.events_dir / "demo" / "assets" / "u3-2-q.png").is_file()
+    assert (settings.events_dir / "demo" / "assets" / "u3-2-a.png").is_file()
+    data = json.loads((settings.events_dir / "demo" / "questions.json").read_text(encoding="utf-8"))
+    u41 = next(q for q in data["questions"] if q["id"] == "u4-1")
+    assert "<li>" in u41["accepted_html"]
     for i in range(1, 5):
         login = f"u{i}"
         assert A.verify_password("1234", db.get_user(login)["password_hash"])
@@ -79,3 +92,13 @@ def test_delete_demo_removes_demo_users(world):
     assert db.get_event("demo") is None
     assert all(db.get_user(f"u{i}") is None for i in range(1, 5))
     assert db.get_user("keeper") is not None
+
+
+def test_rounds_cache_returns_copies(world):
+    client, db, settings = world
+    service.setup_demo_event(settings, db, "demo", 4, 4, 2)
+    ev = db.get_event("demo")
+    first = service.event_data(settings.events_dir, ev)
+    second = service.event_data(settings.events_dir, ev)
+    assert first.questions[0] is not second.questions[0]
+    assert first.questions[0].id == second.questions[0].id
