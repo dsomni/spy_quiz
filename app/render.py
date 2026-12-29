@@ -219,6 +219,7 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
     return {
         "step": g.step,
         "total": g.recap_steps_total(),
+        "questions": len(g.data.questions),
         "entries": items,
         "summary": summary,
         "auto": g.auto_step_ts is not None,

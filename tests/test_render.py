@@ -570,3 +570,34 @@ def test_login_team_pairs_use_sub_class(world):
         host_command(db, g, "recap_next", {}, T0)
     tv = render(g, settings, "tv", "_app_tv.html")
     assert '<th>u1<span class="sub">Синие</span></th>' in tv
+
+
+def test_recap_intro_screen_at_step_zero(world):
+    """RECAP шаг 0: «А сейчас — разбор!» с числом вопросов — на ТВ и у игроков."""
+    db, events, settings = world
+    g = load(world)
+    host_command(db, g, "start_game", {}, T0)
+    _play_round(db, g)
+    host_command(db, g, "next_round", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, T0)
+        host_command(db, g, "next", {}, T0)
+    host_command(db, g, "to_review", {}, T0)
+    for _ in g.round_questions():
+        host_command(db, g, "mark", {"team": 1, "correct": "1"}, T0)
+        host_command(db, g, "mark", {"team": 2, "correct": "0"}, T0)
+        host_command(db, g, "review_next", {}, T0)
+    host_command(db, g, "next_round", {}, T0)
+    assert g.phase == "RECAP" and g.step == 0
+    for role, tpl, login in (
+        ("tv", "_app_tv.html", None),
+        ("player", "player.html", "u1"),
+        ("host", "_app_host.html", None),
+    ):
+        html = render(g, settings, role, tpl, login=login)
+        assert "А сейчас — разбор!" in html and f"Вопросов: {len(g.data.questions)}" in html, role
+        assert "recap-item" not in html
+    host_command(db, g, "recap_next", {}, T0)
+    html = render(g, settings, "tv", "_app_tv.html")
+    assert "А сейчас — разбор!" not in html and "recap-item" in html

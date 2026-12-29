@@ -121,7 +121,14 @@
         {% endif %}
       </div>
     </article>
-    {% else %}<p class="muted">Шаг 1 из {{ v.recap.total }}</p>{% endfor %}
+    {% else %}
+    {# шаг 0: разбор ещё не открыл ни одного вопроса — вступительный экран #}
+    <div class="recap-intro">
+      <h1 class="huge">А сейчас — разбор!</h1>
+      <p class="recap-intro-sub">Откроем вопросы по одному: ответы команд, кто был шпионом и кто кого обвинил.</p>
+      <p class="muted recap-intro-count">Вопросов: {{ v.recap.questions }}</p>
+    </div>
+    {% endfor %}
     {% endif %}
   </section>
 {% elif v.phase == 'TOTALS' %}

@@ -189,6 +189,13 @@ table.scores .total td, table.scores .total th { font-weight: 800; border-top: 3
 .winner { color: var(--accent); font-size: 1.6rem; margin-top: 0.6em; }
 .tv .winner { font-size: clamp(32px, 3.2vw, 60px); }
 
+.recap-intro { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 0.6em; flex: 1 1 auto; padding: 24px 16px; }
+.recap-intro-sub { font-size: 1.15rem; color: var(--muted); max-width: 60ch; margin: 0; }
+.recap-intro-count { font-weight: 700; margin: 0; }
+.tv .recap-intro { padding: 0; gap: 1.2cqh; }
+.tv .recap-intro .huge { margin: 0; }
+.tv .recap-intro-sub { font-size: 2.2cqw; }
+.tv .recap-intro-count { font-size: 1.8cqw; }
 .recap-item { border-top: 2px solid var(--line); padding: 12px 0; }
 /* результаты команд и очки за вопрос на телефоне: пара «логин / команда» и «команда / ответила» не слипаются */
 .result-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

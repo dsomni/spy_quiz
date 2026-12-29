@@ -130,7 +130,12 @@
         const shown = RECAP_SHOWN;
         const entries = rc.entries.slice(-shown);
         let html = '<section class="stage recap">';
-        if (!entries.length) html += '<p class="muted">Шаг 1 из ' + rc.total + '</p>';
+        if (!entries.length) {
+          // шаг 0: вступительный экран (тот же текст и классы, что в приложении)
+          html += '<div class="recap-intro"><h1 class="huge">А сейчас — разбор!</h1>' +
+            '<p class="recap-intro-sub">Откроем вопросы по одному: ответы команд, кто был шпионом и кто кого обвинил.</p>' +
+            '<p class="muted recap-intro-count">Вопросов: ' + Math.max(0, Math.round((rc.total - 1) / 2)) + '</p></div>';
+        }
         for (const it of entries) {
           html += '<div class="qhead recap-head"><span class="qnum">Разбор · №' + it.num + '</span><span class="muted">шаг ' + rc.step + ' из ' + rc.total + '</span></div>';
           html += '<article class="recap-grid recap-item"><div class="recap-question"><div class="qtext">' + it.html + '</div>' +

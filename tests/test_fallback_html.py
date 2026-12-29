@@ -1218,3 +1218,48 @@ def test_mini_review_fits(browser, kit):
         assert not errors, errors
     finally:
         context.close()
+
+
+def test_kit_recap_intro_screen_at_step_zero(browser, kit, mock):
+    """Разбор kit, шаг 0: «А сейчас — разбор!» с числом вопросов на ТВ, как в приложении."""
+    _, data, _, _, _ = mock
+    context = browser.new_context(viewport={"width": 1920, "height": 1080})
+    host, tv = context.new_page(), context.new_page()
+    errors = watch(host) + watch(tv)
+    try:
+        host.goto(kit.as_uri())
+        tv.goto(kit.as_uri() + "?tv")
+        host.wait_for_function("() => !!window.SpyQuiz")
+        cmd = lambda name, arg=None: host.evaluate(  # noqa: E731
+            "([n, a]) => SpyQuiz.cmd(n, a)", [name, arg or {}]
+        )
+        for c in ("start", "next", "next", "next", "next"):
+            cmd(c)
+        for rnd in (1, 2):
+            if rnd == 2:
+                cmd("next")
+                cmd("next")
+            for _ in range(4):
+                cmd("skip")
+            cmd("next")
+            for _ in range(4):
+                cmd("mark", {"team": "1"})
+                cmd("mark", {"team": "2"})
+                cmd("next")
+        cmd("next")  # SLIPS
+        cmd("next")  # RECAP, шаг 0
+        tv.wait_for_function(
+            "() => document.getElementById('tv').textContent.includes('А сейчас — разбор!')"
+        )
+        text = tv.inner_text("#tv")
+        assert f"Вопросов: {len(data.questions)}" in text
+        assert tv.evaluate("() => document.querySelectorAll('#tv .recap-item').length") == 0
+        assert tv.evaluate("() => document.querySelector('#tv .recap-intro') !== null")
+        # экран ведущего на этом шаге не пустой
+        assert "Шаг 1 из" in host.inner_text("#host") or "Разбор" in host.inner_text("#host")
+        cmd("next")  # шаг 1 — первый вопрос
+        tv.wait_for_function("() => document.querySelectorAll('#tv .recap-item').length === 1")
+        assert "А сейчас — разбор!" not in tv.inner_text("#tv")
+        assert not errors, errors
+    finally:
+        context.close()

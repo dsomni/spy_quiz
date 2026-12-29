@@ -296,6 +296,15 @@ def test_full_game_day(server, browser_type, tmp_path):
     # ---------- разбор и итоги ----------
     _click(page, "К разбору")
     _wait_phase(page, "RECAP")
+    # шаг 0 — вступительный экран «А сейчас — разбор!» на ТВ, у игрока и на пульте
+    tv.wait_for_selector(".stage.recap .recap-intro")
+    tv_text = tv.inner_text("#app")
+    assert "А сейчас — разбор!" in tv_text and "Вопросов: 4" in tv_text
+    p1.wait_for_selector(".recap-intro")
+    assert "А сейчас — разбор!" in p1.inner_text("#app")
+    assert "А сейчас — разбор!" in page.inner_text("#app")
+    _shot(tv, "24-tv-recap-intro")
+    _shot(p1, "24a-player-recap-intro")
     _click(page, "Дальше")
     p1.wait_for_selector(".recap-item")
     tv.wait_for_selector(".stage.recap .recap-item")

@@ -46,6 +46,10 @@ table.scores th, table.scores td { padding:.25em .8em; border-bottom:1px solid v
 table.scores th:first-child, table.scores td:first-child { text-align:left; }
 table.scores .total td, table.scores .total th { font-weight:800; border-top:3px solid var(--accent); }
 .winner { color:var(--accent); font-size:3.2cqw; }
+.recap-intro { display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:1.2cqh; flex:1 1 auto; padding:2cqh 2cqw; }
+.recap-intro .huge { margin:0; }
+.recap-intro-sub { font-size:2.2cqw; color:var(--muted); max-width:60ch; margin:0; }
+.recap-intro-count { font-size:1.8cqw; font-weight:700; margin:0; }
 .recap-item { border-top:2px solid var(--line); padding:1cqh 0; }
 .recap-item .answer { font-size:2.6cqw; }
 .result { display:flex; gap:1.5em; color:var(--muted); flex-wrap:wrap; font-size:1.8cqw; } .reveal { font-size:2.6cqw; margin:.4em 0; } .accusations { font-size:2.1cqw; }
