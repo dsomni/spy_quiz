@@ -1,13 +1,11 @@
 {% extends 'base.html' %}
 {% block title %}{{ v.title }} — {{ v.event.name }}{% endblock %}
 {% block body %}
-<header class="phead">
-  <span class="login">{{ v.user }}</span>
-  <span class="muted">{{ v.count }} из {{ v.min_questions }}–{{ v.max_questions }}</span>
-  <a class="btn btn-secondary" href="/e/{{ v.event.id }}/questions">Назад к вопросам</a>
-</header>
+{% from '_nav.html' import nav %}
+<header class="phead">{{ nav(v, back=('Назад к вопросам', '/e/' ~ v.event.id ~ '/questions')) }}</header>
 <main class="app question-page">
   <h1>{{ v.title }}</h1>
+  <p class="muted questions-progress">Вопросов: <b>{{ v.count }}</b> из {{ v.min_questions }}–{{ v.max_questions }}</p>
   {% if v.error %}<div class="error" role="alert">{{ v.error }}</div>{% endif %}
   <form method="post" action="{{ '/e/' ~ v.event.id ~ '/questions/' ~ v.q.idx if v.q else '/e/' ~ v.event.id ~ '/questions/new' }}" enctype="multipart/form-data" class="question-form" id="question-form" data-preview-url="/e/{{ v.event.id }}/questions/preview">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">

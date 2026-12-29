@@ -1,17 +1,11 @@
 {% extends 'base.html' %}
 {% block title %}Вопросы — {{ v.event.name }}{% endblock %}
 {% block body %}
-<header class="phead">
-  <span class="login">{{ v.user }}</span>
-  <span class="muted">{{ v.count }} из {{ v.min_questions }}–{{ v.max_questions }}</span>
-  <a class="btn btn-secondary" href="/">На главную</a>
-  <form method="post" action="/logout" class="inline-form">
-    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-    <button type="submit">Выйти</button>
-  </form>
-</header>
-<main class="app">
+{% from '_nav.html' import nav %}
+<header class="phead">{{ nav(v) }}</header>
+<main class="app questions-page">
   <h1>{{ v.event.name }}</h1>
+  <p class="muted questions-progress">Вопросов: <b>{{ v.count }}</b> из {{ v.min_questions }}–{{ v.max_questions }}</p>
   {% for f in v.flash %}<div class="flash flash-{{ f.kind }}">{{ f.text }}</div>{% endfor %}
   {% if not v.intake_open %}<div class="notice">Приём вопросов закрыт — список доступен только для чтения.</div>{% endif %}
   {% if v.intake_open and v.count < v.min_questions %}

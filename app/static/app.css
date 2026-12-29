@@ -192,11 +192,19 @@ button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
 .ok { color: var(--ok); font-weight: 700; }
 .notice { background: var(--panel); padding: 10px 14px; border-radius: 10px; margin: 0 0 12px; }
 
-/* телефон: шапка и форма ответа капитана */
-.player .app { padding: 16px 16px 120px; }
-.phead { display: flex; gap: 12px; align-items: center; padding: 10px 16px; background: var(--panel); position: sticky; top: 0; z-index: 5; min-height: 56px; }
-.phead .login { font-weight: 800; }
-.rules-btn { margin-left: auto; background: var(--panel-2); color: var(--text); min-height: 44px; padding: 6px 14px; }
+/* телефон: шапка (обновляется опросом — лежит внутри #app) и форма ответа капитана */
+.player .app { padding: 0 0 120px; }
+.player #app > .stage, .player #app > .error { margin-left: auto; margin-right: auto; padding-left: 16px; padding-right: 16px; }
+.phead { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); position: sticky; top: 0; z-index: 5; min-height: 56px; border-bottom: 1px solid var(--line); }
+.nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto; }
+.nav-user { font-weight: 800; padding: 0 4px; overflow-wrap: anywhere; }
+.player-status { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; flex-basis: 100%; color: var(--muted); font-size: .95rem; }
+.player-team { font-weight: 700; color: var(--text); }
+.player-wait { margin: 0; padding: 6px 12px; }
+.rules-btn { background: var(--panel-2); color: var(--text); min-height: 44px; padding: 6px 14px; }
+.hhead-app { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.hhead-app-title { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
+.hhead-app-title h1 { font-size: 1.25rem; margin: 0; overflow-wrap: anywhere; }
 .answer-form { position: fixed; left: 0; right: 0; bottom: var(--keyboard); background: var(--panel); padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); border-radius: 16px 16px 0 0; z-index: 6; box-shadow: 0 -8px 24px #0008; }
 .answer-form textarea { width: 100%; font-size: 1.1rem; background: #0e1420; }
 .answer-form .row { justify-content: flex-start; }
@@ -213,7 +221,8 @@ dialog article h2 { margin-top: 0.8em; }
 .join-form input { width: 100%; font-size: 1.1rem; }
 
 /* пульт ведущего */
-.host-app { padding: 16px; max-width: 1200px; margin: 0 auto; }
+.host-app { padding: 0 16px 16px; max-width: 1200px; margin: 0 auto; }
+.host-app > .error, .host-app > .warn { margin-top: 12px; }
 .host-stage h1 { font-size: 1.6rem; }
 .qr-row { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 12px; }
 .qr-mini { width: 180px; background: #fff; border-radius: 8px; }

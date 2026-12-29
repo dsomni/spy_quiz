@@ -2,14 +2,8 @@
 {% block title %}Мои мероприятия — ЧГК с кротами{% endblock %}
 {% block bodyclass %}home{% endblock %}
 {% block body %}
-<header class="phead">
-  <span class="login">{{ v.user }}</span>
-  {% if v.is_admin %}<a class="btn btn-secondary" href="/admin">В админку</a>{% endif %}
-  <form method="post" action="/logout" class="inline-form">
-    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-    <button type="submit">Выйти</button>
-  </form>
-</header>
+{% from '_nav.html' import nav %}
+<header class="phead">{{ nav(v) }}</header>
 <main class="app">
   <h1>Мои мероприятия</h1>
   {% for f in v.flash %}<div class="flash flash-{{ f.kind }}">{{ f.text }}</div>{% endfor %}

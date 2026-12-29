@@ -1,0 +1,43 @@
+{# Общая навигация пользовательских страниц: главная, имя, выход, админка, «Играть» ↔ «Пульт». #}
+{% macro nav(v, event_id=none, is_host=false, is_member=false, role='', back=none) -%}
+<nav class="nav" aria-label="Навигация">
+  <a class="btn btn-secondary nav-home" href="/">На главную</a>
+  {% if back %}<a class="btn btn-secondary nav-back" href="{{ back[1] }}">{{ back[0] }}</a>{% endif %}
+  {% if event_id and role == 'host' and is_member %}<a class="btn btn-secondary" href="/e/{{ event_id }}/play">Играть</a>{% endif %}
+  {% if event_id and role == 'player' and is_host %}<a class="btn btn-secondary" href="/e/{{ event_id }}/host">Пульт</a>{% endif %}
+  <span class="nav-user" title="Вы вошли как {{ v.user }}">{{ v.user }}</span>
+  {% if v.is_admin %}<a class="btn btn-secondary" href="/admin">В админку</a>{% endif %}
+  <form method="post" action="/logout" class="inline-form nav-logout">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <button type="submit" class="btn btn-secondary">Выйти</button>
+  </form>
+</nav>
+{%- endmacro %}
+
+{% macro host_header(v) -%}
+<header class="hhead-app">
+  <div class="hhead-app-title">
+    <h1>{{ v.event_name }}</h1>
+    <span class="badge badge-info" data-phase-label>{{ v.phase|phase_label }}</span>
+    {% if v.round %}<span class="muted">раунд {{ v.round }} из {{ v.rounds_total }}</span>{% endif %}
+  </div>
+  {% set info = v.nav if v.nav is defined else {} %}
+  {{ nav(v, event_id=v.event_id, is_host=true, is_member=info.get('is_member', false), role='host') }}
+</header>
+{%- endmacro %}
+
+{% macro player_header(v) -%}
+<header class="phead">
+  {% set info = v.nav if v.nav is defined else {} %}
+  {{ nav(v, event_id=v.event_id, is_host=info.get('is_host', false), is_member=true, role='player') }}
+  <div class="player-status" role="status" aria-live="polite">
+    {% if v.me.team %}
+      <span class="player-team">Вы в команде «{{ v.me.team_name }}»</span>
+      {% if v.me.is_captain %}<span class="badge badge-ok">вы капитан</span>{% endif %}
+    {% elif v.phase == 'SETUP' %}
+      <span class="notice player-wait">Ожидайте распределения по командам.</span>
+    {% endif %}
+  </div>
+  <button type="button" class="rules-btn" onclick="document.getElementById('rules').showModal()">Правила</button>
+</header>
+{%- endmacro %}

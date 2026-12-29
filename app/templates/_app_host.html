@@ -1,4 +1,6 @@
 <div id="app" class="app host-app" data-server-time="{{ v.server_time }}" data-version="{{ v.version }}" data-phase="{{ v.phase }}"
      hx-ext="morph" hx-get="{{ v.frag_url }}" hx-vals='{"v": "{{ v.version }}"}' hx-trigger="every 2s" hx-target="#app" hx-swap="morph:outerHTML">
+  {% from '_nav.html' import host_header %}
+  {{ host_header(v) }}
   {% include '_host_stage.html' %}
 </div>

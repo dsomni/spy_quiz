@@ -178,7 +178,9 @@ def create_app() -> FastAPI:
             )
         return g
 
-    def do_host_core(event_id: str, cmd: str, args: dict, v_param: int | None) -> Response:
+    def do_host_core(
+        event_id: str, cmd: str, args: dict, v_param: int | None, ctx: dict
+    ) -> Response:
         with G.LOCK:
             g = load_ticked(event_id)
             error = None
@@ -197,10 +199,11 @@ def create_app() -> FastAPI:
                 frag_url=f"/e/{event_id}/host/frag",
                 cmd_url=f"/e/{event_id}/host/cmd",
             )
+            v.update(ctx)
             return fragment(v, "_app_host.html", v_param if error is None else None)
 
     def do_player(
-        event_id: str, login: str, action: str, args: dict, v_param: int | None
+        event_id: str, login: str, action: str, args: dict, v_param: int | None, ctx: dict
     ) -> Response:
         with G.LOCK:
             event(event_id)
@@ -233,6 +236,7 @@ def create_app() -> FastAPI:
                 frag_url=f"/e/{event_id}/play/frag",
                 cmd_url=f"/e/{event_id}/play",
             )
+            v.update(ctx)
             return fragment(v, "_app_player.html", v_param if error is None else None)
 
     # ---------- главная и вход участника (ТЗ 4.3, 6) ----------
@@ -380,6 +384,22 @@ def create_app() -> FastAPI:
         if ev.get("host_login") and user and user == ev["host_login"]:
             return True
         return is_real_admin(request)
+
+    def nav_context(request: Request, event_id: str | None) -> dict:
+        """Данные шапки и навигации: кто вошёл, настоящий ли админ, ведущий/участник мероприятия."""
+        user = current_user(request)
+        host = member = False
+        if event_id:
+            with G.LOCK:
+                ev = db().get_event(event_id) or {}
+                member = bool(user) and db().get_membership(event_id, user) is not None
+            host = is_host(request, ev)
+        return {
+            "user": user,
+            "csrf": csrf_token(request),
+            "is_admin": is_real_admin(request),
+            "nav": {"is_host": host, "is_member": member},
+        }
 
     def csrf_token(request: Request) -> str:
         token = request.session.get("csrf_token")
@@ -1748,11 +1768,12 @@ def create_app() -> FastAPI:
                 g,
                 "host",
                 settings(),
+                login=current_user(request),
                 base=f"/e/{event_id}/host",
                 frag_url=f"/e/{event_id}/host/frag",
                 cmd_url=f"/e/{event_id}/host/cmd",
             )
-            view["csrf"] = csrf_token(request)
+            view.update(nav_context(request, event_id))
             return page("host.html", view)
 
     @app.get("/e/{event_id}/host/frag")
@@ -1771,11 +1792,12 @@ def create_app() -> FastAPI:
                 g,
                 "host",
                 settings(),
+                login=current_user(request),
                 base=f"/e/{event_id}/host",
                 frag_url=f"/e/{event_id}/host/frag",
                 cmd_url=f"/e/{event_id}/host/cmd",
             )
-            view["csrf"] = csrf_token(request)
+            view.update(nav_context(request, event_id))
             return fragment(view, "_app_host.html", v)
 
     @app.post("/e/{event_id}/host/cmd/{cmd}")
@@ -1784,7 +1806,8 @@ def create_app() -> FastAPI:
         form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
         check_session_csrf(request, str(form.get("_csrf", "")))
         try:
-            return await run_in_threadpool(do_host_core, event_id, cmd, form, v)
+            ctx = nav_context(request, event_id)
+            return await run_in_threadpool(do_host_core, event_id, cmd, form, v, ctx)
         except service.RuleError as e:
             if questions_missing(event_id):
                 raise HTTPException(409, "Вопросы ещё собираются") from e
@@ -1853,7 +1876,7 @@ def create_app() -> FastAPI:
                 frag_url=f"/e/{event_id}/play/frag",
                 cmd_url=f"/e/{event_id}/play",
             )
-            view["csrf"] = csrf_token(request)
+            view.update(nav_context(request, event_id))
             return page("player.html", view)
 
     @app.get("/e/{event_id}/play/frag")
@@ -1875,7 +1898,7 @@ def create_app() -> FastAPI:
                 frag_url=f"/e/{event_id}/play/frag",
                 cmd_url=f"/e/{event_id}/play",
             )
-            view["csrf"] = csrf_token(request)
+            view.update(nav_context(request, event_id))
             return fragment(view, "_app_player.html", v)
 
     @app.post("/e/{event_id}/play/answer")
@@ -1883,20 +1906,22 @@ def create_app() -> FastAPI:
         _, user = require_member(request, event_id)
         form = await request.form()
         check_session_csrf(request, str(form.get("_csrf", "")))
-        return await run_in_threadpool(do_player, event_id, user, "answer", dict(form), v)
+        ctx = nav_context(request, event_id)
+        return await run_in_threadpool(do_player, event_id, user, "answer", dict(form), v, ctx)
 
     @app.post("/e/{event_id}/play/accuse")
     async def play_accuse(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         form = await request.form()
         check_session_csrf(request, str(form.get("_csrf", "")))
-        return await run_in_threadpool(do_player, event_id, user, "accuse", dict(form), v)
+        ctx = nav_context(request, event_id)
+        return await run_in_threadpool(do_player, event_id, user, "accuse", dict(form), v, ctx)
 
     @app.post("/e/{event_id}/play/skip")
     def play_skip(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         check_session_csrf(request)
-        return do_player(event_id, user, "skip", {}, v)
+        return do_player(event_id, user, "skip", {}, v, nav_context(request, event_id))
 
     # ---------- форма вопросов участника (ТЗ 7) ----------
     @app.get("/e/{event_id}/questions", response_class=HTMLResponse)
