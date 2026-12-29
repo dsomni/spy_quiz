@@ -2,6 +2,15 @@
    Контракт для engine.js: window.ViewsHost.render(state, view, problems, warnings). */
 (function () {
   'use strict';
+  const SLIP_TITLE_CHARS = 24;
+  function ellipsize(text, n) {
+    const t = String(text || '').replace(/\s+/g, ' ').trim();
+    if (t.length <= n) return t;
+    let cut = t.slice(0, n);
+    const sp = cut.lastIndexOf(' ');
+    if (sp > n * 0.6) cut = cut.slice(0, sp);
+    return cut.replace(/[,;:.]+$/, '') + '…';
+  }
   const esc = window.CommonUI.esc;
   const textOf = window.CommonUI.textOf;
   const PHASE_LABEL = {
@@ -157,8 +166,8 @@
       const m = marks[t];
       return '<div class="mark-row"><b>' + esc(view.teams[t]) + '</b>' +
         '<div class="segmented">' +
-        btn(icon('check') + ' ✓ Верно', 'mark', ' data-team="' + t + '" data-correct="1"', 'mark-yes' + (m === true ? ' on' : '')) +
-        btn(icon('x') + ' ✗ Неверно', 'mark', ' data-team="' + t + '" data-correct="0"', 'mark-no' + (m === false ? ' on' : '')) +
+        btn(icon('check') + ' Верно', 'mark', ' data-team="' + t + '" data-correct="1"', 'mark-yes' + (m === true ? ' on' : '')) +
+        btn(icon('x') + ' Неверно', 'mark', ' data-team="' + t + '" data-correct="0"', 'mark-no' + (m === false ? ' on' : '')) +
         '</div><span class="mark-state">' + (m === undefined ? 'не отмечено' : m ? 'засчитано' : 'не засчитано') + '</span></div>';
     };
     return '<div class="marks-panel">' + row(1) + row(2) + '</div>' +
@@ -185,29 +194,40 @@
   function slips(state) {
     const rounds = PUB.rounds.length;
     const currentRound = state.round || rounds;
-    const teamPlayers = state.players.filter((p) => p.team === 1 || p.team === 2);
+    const teamPlayers = state.players
+      .filter((p) => p.team === 1 || p.team === 2)
+      .slice()
+      .sort((a, b) => (a.team - b.team) || (a.login < b.login ? -1 : 1));
     const total = rounds * teamPlayers.length;
     const filled = (r) => teamPlayers.filter((p) => {
       const s = state.slips[r + '|' + p.login] || {};
       return s.skip || (s.q && s.suspect);
     }).length;
-    let html = '<p class="muted">Строка = игрок в раунде. Пусто = пропуск. Невалидная строка подсвечена и не считается.</p><div class="slips">';
+    const filterOn = localStorage.getItem('spyquiz:slip-filter') === '1';
+    let html = '<p class="muted">Строка = игрок в раунде. Пусто = пропуск. Невалидная строка подсвечена и не считается.</p>';
+    if (teamPlayers.length > 10) {
+      html += '<label class="slip-filter"><input type="checkbox" id="slip-filter"' + (filterOn ? ' checked' : '') + '> Только незаполненные</label>';
+    }
+    html += '<div class="slips' + (filterOn ? ' filter-on' : '') + '">';
     for (let r = 1; r <= rounds; r++) {
-      html += '<details class="slip-round" data-round="' + r + '"' + ((r === currentRound || openRounds.has(r)) ? ' open' : '') + '><summary>Раунд ' + r + ' · заполнено ' + filled(r) + ' из ' + teamPlayers.length + '</summary><div class="table-scroll"><table class="slips-table"><colgroup><col class="col-login"><col class="col-team"><col class="col-q"><col class="col-suspect"><col class="col-skip"></colgroup><tr><th>Игрок</th><th>Команда</th><th>Вопрос №</th><th>Подозреваемый</th><th>Пропуск</th></tr>';
+      const titleChars = PUB.rounds[r - 1].length > 12 ? 16 : SLIP_TITLE_CHARS;
+      html += '<details class="slip-round" data-round="' + r + '"' + ((r === currentRound || openRounds.has(r)) ? ' open' : '') + '><summary>Раунд ' + r + ' · заполнено ' + filled(r) + ' из ' + teamPlayers.length + '</summary><div class="table-scroll"><table class="slips-table"><colgroup><col class="col-login"><col class="col-team"><col class="col-q"><col class="col-suspect"><col class="col-skip"></colgroup><thead><tr><th>Игрок</th><th>Команда</th><th>Вопрос №</th><th>Подозреваемый</th><th>Пропуск</th></tr></thead><tbody>';
       for (const p of teamPlayers) {
         const key = r + '|' + p.login, slip = state.slips[key] || {};
         const mates = teamPlayers.filter((x) => x.team === p.team && x.login !== p.login && authors.has(x.login));
         const qs = PUB.rounds[r - 1];
         const reason = slipReason(r, p, slip, mates, qs);
+        const isFilled = !!(slip.skip || (slip.q && slip.suspect));
         const opts = (list, cur, name, label) => '<select data-change="slip" data-round="' + r + '" data-login="' + esc(p.login) + '" data-field="' + name + '" aria-label="' + label + ' для ' + esc(p.login) + ', раунд ' + r + '"><option value="">—</option>' +
           list.map((o) => '<option value="' + esc(o.value) + '" title="' + esc(o.title || o.label) + '"' + (String(cur) === String(o.value) ? ' selected' : '') + '>' + esc(o.label) + '</option>').join('') + '</select>';
-        html += '<tr class="' + (reason ? 'invalid' : '') + '"><td>' + esc(p.login) + '</td><td>' + esc(state.teams[p.team]) + '</td>' +
-          '<td>' + opts(qs.map((q) => ({ value: q.num, label: '№' + q.num + '. ' + textOf(q.question_html).slice(0, 40), title: '№' + q.num + '. ' + textOf(q.question_html) })), slip.q, 'q', 'Вопрос') + '</td>' +
-          '<td>' + opts(mates.map((m) => ({ value: m.login, label: m.login })), slip.suspect, 'suspect', 'Подозреваемый') + '</td>' +
-          '<td><input type="checkbox" data-change="slip" data-round="' + r + '" data-login="' + esc(p.login) + '" data-field="skip"' + (slip.skip ? ' checked' : '') + ' aria-label="Пропуск ' + esc(p.login) + ', раунд ' + r + '"' + (mates.length ? '' : ' disabled') + '></td></tr>';
-        if (reason) html += '<tr class="invalid-reason"><td colspan="5">' + esc(reason) + '</td></tr>';
+        html += '<tr class="' + (reason ? 'invalid ' : '') + (isFilled ? 'filled' : 'empty') + '" data-filled="' + (isFilled ? '1' : '0') + '">' +
+          '<td data-label="Игрок">' + esc(p.login) + '</td><td data-label="Команда">' + esc(state.teams[p.team]) + '</td>' +
+          '<td data-label="Вопрос №">' + opts(qs.map((q) => ({ value: q.num, label: '№' + q.num + ' · ' + ellipsize(textOf(q.question_html), titleChars), title: '№' + q.num + '. ' + textOf(q.question_html) })), slip.q, 'q', 'Вопрос') + '</td>' +
+          '<td data-label="Подозреваемый">' + opts(mates.map((m) => ({ value: m.login, label: m.login })), slip.suspect, 'suspect', 'Подозреваемый') + '</td>' +
+          '<td data-label="Пропуск"><input type="checkbox" data-change="slip" data-round="' + r + '" data-login="' + esc(p.login) + '" data-field="skip"' + (slip.skip ? ' checked' : '') + ' aria-label="Пропуск ' + esc(p.login) + ', раунд ' + r + '"' + (mates.length ? '' : ' disabled') + '></td></tr>';
+        if (reason) html += '<tr class="invalid-reason" data-reason="1"><td colspan="5">' + esc(reason) + '</td></tr>';
       }
-      html += '</table></div></details>';
+      html += '</tbody></table></div></details>';
     }
     return html + '</div>';
   }
@@ -297,6 +317,12 @@
   }
 
   const host = document.getElementById('host');
+  host.addEventListener('change', (e) => {
+    if (e.target.id !== 'slip-filter') return;
+    localStorage.setItem('spyquiz:slip-filter', e.target.checked ? '1' : '0');
+    const slips = document.querySelector('.slips');
+    if (slips) slips.classList.toggle('filter-on', e.target.checked);
+  });
   let toastTimer = null;
   function toast(message, kind) {
     const el = document.getElementById('toast');
@@ -379,5 +405,5 @@
     if (d.open) openRounds.add(r); else openRounds.delete(r);
   }, true);
 
-  window.ViewsHost = { render };
+  window.ViewsHost = { render, ellipsize, SLIP_TITLE_CHARS };
 })();
