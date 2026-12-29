@@ -1946,7 +1946,14 @@ def create_app() -> FastAPI:
             m = db().get_membership(event_id, user)
             if m is None:
                 raise HTTPException(403, "вы не участник этого мероприятия")
-            rows = db().list_questions(event_id, user)
+            rows = [
+                {
+                    **r,
+                    "q_image_url": I.upload_url(event_id, r.get("question_image")),
+                    "a_image_url": I.upload_url(event_id, r.get("answer_image")),
+                }
+                for r in db().list_questions(event_id, user)
+            ]
             return page(
                 "questions.html",
                 user_view(

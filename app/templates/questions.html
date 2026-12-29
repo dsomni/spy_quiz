@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
+{% from '_nav.html' import nav %}
 {% block title %}Вопросы — {{ v.event.name }}{% endblock %}
 {% block body %}
-{% from '_nav.html' import nav %}
 <header class="phead">{{ nav(v) }}</header>
 <main class="app questions-page">
   <h1>{{ v.event.name }}</h1>
@@ -12,23 +12,30 @@
   <div class="notice">Добавьте ещё {{ v.min_questions - v.count }} — минимум для этого мероприятия {{ v.min_questions }}.</div>
   {% endif %}
   {% if v.questions %}
-  <table class="admin-table">
+  <div class="questions-toolbar">
+    {% if v.intake_open and v.count < v.max_questions %}
+    <a class="btn btn-primary" href="/e/{{ v.event.id }}/questions/new">+ Добавить вопрос</a>
+    {% elif v.intake_open %}<span class="notice">Достигнут максимум вопросов ({{ v.max_questions }}).</span>
+    {% endif %}
+  </div>
+  <table class="data-table responsive questions-table">
     <thead><tr><th>№</th><th>Вопрос</th><th>Ответ</th><th>Картинки</th><th>Действия</th></tr></thead>
     <tbody>
       {% for q in v.questions %}
       <tr>
-        <td>{{ q.idx }}</td>
-        <td class="question-cell">{{ q.question_md|truncate(140, true) }}</td>
-        <td class="question-cell">{{ q.answer_md|truncate(100, true) }}</td>
-        <td>{{ 'вопрос' if q.question_image }}{{ ', ответ' if q.answer_image }}</td>
-        <td>
+        <td data-label="№" class="num">{{ q.idx }}</td>
+        <td data-label="Вопрос" class="question-text">{{ q.question_md|truncate(140, true) }}</td>
+        <td data-label="Ответ" class="question-text">{{ q.answer_md|truncate(100, true) }}</td>
+        <td data-label="Картинки" class="thumbs">
+          {% if q.q_image_url %}<a class="thumb-link" href="{{ q.q_image_url }}" target="_blank" rel="noopener" title="Открыть картинку вопроса"><img class="thumb" src="{{ q.q_image_url }}" alt="Картинка вопроса"></a>{% endif %}
+          {% if q.a_image_url %}<a class="thumb-link" href="{{ q.a_image_url }}" target="_blank" rel="noopener" title="Открыть картинку ответа"><img class="thumb" src="{{ q.a_image_url }}" alt="Картинка ответа"></a>{% endif %}
+          {% if not q.q_image_url and not q.a_image_url %}<span class="muted-none">—</span>{% endif %}
+        </td>
+        <td data-label="Действия" class="actions-cell">
           {% if v.intake_open %}
-          <div class="admin-actions">
-            <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/questions/{{ q.idx }}">Изменить</a>
-            <form method="post" action="/e/{{ v.event.id }}/questions/{{ q.idx }}/delete" class="inline-form" onsubmit="return confirm('Удалить вопрос {{ q.idx }}?')">
-              <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-              <button class="btn btn-danger btn-sm" type="submit">Удалить</button>
-            </form>
+          <div class="actions">
+            <a class="btn btn-primary" href="/e/{{ v.event.id }}/questions/{{ q.idx }}">Изменить</a>
+            <button class="btn btn-danger" type="button" data-delete-question="{{ q.idx }}">Удалить</button>
           </div>
           {% else %}<span class="muted">только чтение</span>{% endif %}
         </td>
@@ -37,12 +44,19 @@
     </tbody>
   </table>
   {% else %}
-  <div class="empty-state"><b>Пока нет вопросов.</b>{% if v.intake_open %}<p>Добавьте первый вопрос.</p>{% endif %}</div>
+  <div class="empty-state"><b>Пока нет вопросов.</b>{% if v.intake_open %}<p><a class="btn btn-primary" href="/e/{{ v.event.id }}/questions/new">+ Добавить вопрос</a></p>{% endif %}</div>
   {% endif %}
-  {% if v.intake_open %}
-    {% if v.count < v.max_questions %}
-    <p><a class="btn btn-primary" href="/e/{{ v.event.id }}/questions/new">+ Добавить вопрос</a></p>
-    {% else %}<p class="notice">Достигнут максимум вопросов ({{ v.max_questions }}).</p>{% endif %}
-  {% endif %}
+  <dialog id="delete-dialog" class="confirm-dialog" aria-labelledby="delete-title">
+    <form method="post" id="delete-form" data-event="{{ v.event.id }}">
+      <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+      <h2 id="delete-title">Удалить вопрос?</h2>
+      <p id="delete-text"></p>
+      <div class="actions dialog-actions">
+        <button class="btn btn-secondary" type="button" data-close>Отмена</button>
+        <button class="btn btn-danger" type="submit">Удалить</button>
+      </div>
+    </form>
+  </dialog>
 </main>
 {% endblock %}
+{% block scripts %}<script src="/static/questions_list.js"></script>{% endblock %}

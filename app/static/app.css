@@ -28,7 +28,6 @@ a { color: var(--accent); }
 
 h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .center { text-align: center; }
-.muted { color: var(--muted); }
 .huge { font-size: clamp(40px, 7vw, 120px); font-weight: 800; margin: 0.2em 0; }
 .event { font-size: clamp(28px, 4.5vw, 92px); font-weight: 800; }
 
@@ -191,10 +190,8 @@ button.secondary { background: var(--panel-2); color: var(--text); }
 button.on { outline: 3px solid var(--text); }
 button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: center; }
-.error { background: var(--danger); color: #fff; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; font-weight: 600; }
 .error-text { color: var(--danger); font-weight: 600; }
 .ok { color: var(--ok); font-weight: 700; }
-.notice { background: var(--panel); padding: 10px 14px; border-radius: 10px; margin: 0 0 12px; }
 
 /* телефон: шапка (обновляется опросом — лежит внутри #app) и форма ответа капитана */
 .player .app { padding: 0 0 120px; }
@@ -247,11 +244,7 @@ dialog article h2 { margin-top: 0.8em; }
 .warn-inline { color: var(--accent); font-weight: 600; margin: 6px 0; }
 .big-num { font-size: 2.6rem; font-weight: 800; margin: 0 0 8px; }
 .host-footer { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.btn { background: var(--panel-2); color: var(--text); padding: 10px 14px; border-radius: 10px; text-decoration: none; min-height: 48px; display: inline-flex; align-items: center; font-weight: 600; }
 .warn { background: var(--panel); padding: 8px 14px; border-radius: 10px; margin-bottom: 12px; }
-.admin-table td { text-align: left; vertical-align: top; }
-.admin-table .row { justify-content: flex-start; }
-.admin-table input { width: 160px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .timer-fill { transition: width 0.25s linear; }
@@ -265,14 +258,8 @@ dialog article h2 { margin-top: 0.8em; }
 .event-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 16px; }
 .event-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 8px; }
 .event-card h2 { margin: 0; font-size: 1.2rem; }
-.badge { display: inline-flex; align-items: center; padding: .15em .6em; border-radius: 999px; font-size: .78rem; font-weight: 800; white-space: nowrap; }
-.badge-ok { background: #12361d; color: #9fe3ab; }
-.badge-info { background: #1d2a40; color: #b9c7e0; }
-.badge-warn { background: #3a2e12; color: #ffd479; }
+.event-card .row { justify-content: flex-start; }
 .warn-inline { color: var(--accent); font-weight: 700; }
-.flash { padding: 10px 14px; border-radius: 10px; font-weight: 600; margin: 8px 0; }
-.flash-ok { background: #12361d; color: #9fe3ab; }
-.flash-bad { background: #3b1518; color: #ffb3b6; }
 
 /* ---------- форма вопроса и превью ---------- */
 .question-page { max-width: 960px; }
@@ -285,7 +272,6 @@ dialog article h2 { margin-top: 0.8em; }
 .preview-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
 .tv-preview { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border-radius: 12px; }
 .tv-preview iframe { width: 1920px; height: 1080px; border: 0; transform-origin: top left; }
-.notice { background: var(--panel-2); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 8px; margin: 10px 0; }
 .preview-doc { margin: 0; }
 .mole-form select { max-width: 100%; width: 100%; min-width: 0; text-overflow: ellipsis; font-size: .95rem; }
 .mole-form select option { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -316,3 +302,23 @@ dialog article h2 { margin-top: 0.8em; }
 .roster td:first-child { font-weight: 700; }
 .roster select { min-width: 160px; }
 .roster button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ---------- /questions: таблица во всю ширину контейнера, на телефоне — карточки ---------- */
+.questions-page { max-width: 1000px; width: 100%; }
+.questions-toolbar { display: flex; justify-content: flex-start; margin: 12px 0; }
+.questions-toolbar .notice { margin: 0; }
+.questions-table { table-layout: fixed; }
+.questions-table th:nth-child(1) { width: 3.5em; }
+.questions-table th:nth-child(2) { width: 38%; }
+.questions-table th:nth-child(3) { width: 24%; }
+.questions-table th:nth-child(5) { width: 17em; }
+.questions-table .actions { flex-wrap: nowrap; }
+.questions-table .actions .btn { min-height: 44px; }
+.confirm-dialog { max-width: 440px; }
+.confirm-dialog h2 { margin-top: 0; }
+.dialog-actions { justify-content: flex-end; margin-top: 16px; }
+@media (max-width: 700px) {
+  .questions-table th:nth-child(n) { width: auto; }
+  .questions-table .actions .btn { flex: 1 1 auto; }
+  .questions-page .phead .nav-user { flex-basis: 100%; }
+}
