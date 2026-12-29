@@ -173,27 +173,27 @@ def test_admin_event_shows_round_metadata(world):
     client, db = world
     page = client.get("/admin/events/mock")
     assert page.status_code == 200
-    assert "Просмотр (спойлеры)" in page.text
+    assert "Вопросы" in page.text
     assert "Обзор" in page.text and "Участники" in page.text
 
 
 def test_admin_preview_is_hidden_until_unlocked(world, monkeypatch):
     client, db = world
-    page = client.get("/admin/events/mock/preview")
+    page = client.get("/admin/events/mock/questions-preview")
     assert "Какой город" not in page.text
     r = client.post(
         "/admin/events/mock/preview/unlock", data={"_csrf": csrf(client)}, follow_redirects=False
     )
     assert r.status_code == 303
-    assert "Какой город" in client.get("/admin/events/mock/preview").text
+    assert "Какой город" in client.get("/admin/events/mock/questions-preview").text
     real = time.time
     monkeypatch.setattr("app.main.time.time", lambda: real() + 601)
-    assert "Какой город" not in client.get("/admin/events/mock/preview").text
+    assert "Какой город" not in client.get("/admin/events/mock/questions-preview").text
     monkeypatch.undo()
     client.post(
         "/admin/events/mock/preview/hide", data={"_csrf": csrf(client)}, follow_redirects=False
     )
-    assert "Какой город" not in client.get("/admin/events/mock/preview").text
+    assert "Какой город" not in client.get("/admin/events/mock/questions-preview").text
 
 
 def test_admin_disabled_returns_503(tmp_path, monkeypatch):
@@ -301,23 +301,6 @@ def test_qr_is_standalone_svg_with_xmlns(world):
     assert r.status_code == 200
     assert r.headers["content-type"].startswith("image/svg+xml")
     assert 'xmlns="http://www.w3.org/2000/svg"' in r.text
-
-
-def test_admin_create_event_from_folder(world):
-    client, db = world
-    events = config.settings.events_dir
-    (events / "ny").mkdir()
-    (events / "ny" / "questions.json").write_text("{bad json")
-    r = client.post(
-        "/admin/create",
-        data={"id": "ny", "name": "Новый год", "_csrf": csrf(client)},
-        follow_redirects=False,
-    )
-    assert r.status_code == 303 and db.get_event("ny") is None
-    r = client.post(
-        "/admin/create", data={"id": "nope", "_csrf": csrf(client)}, follow_redirects=False
-    )
-    assert r.status_code == 303 and db.get_event("nope") is None
 
 
 def test_answer_grace_after_deadline_over_http(world):
@@ -476,3 +459,39 @@ def test_deleted_old_routes_are_gone(world):
     assert client.post("/e/mock/join", data={"login": "u1"}).status_code == 405
     assert client.get("/e/mock/qr/host.svg").status_code == 404
     assert client.post("/admin/events/mock/regen-slug", data={}).status_code == 404
+
+
+def test_phase_labels():
+    from app.render import phase_label
+
+    assert phase_label("SETUP") == "Подготовка"
+    assert phase_label("Q_DISCUSS") == "Обсуждение"
+    assert phase_label("TOTALS") == "Итоги"
+
+
+def test_admin_members_page_has_no_nested_forms(world):
+    from html.parser import HTMLParser
+
+    client, db = world
+    page = client.get("/admin/events/mock?tab=members")
+    assert page.status_code == 200
+
+    class Checker(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack = 0
+            self.nested = False
+
+        def handle_starttag(self, tag, attrs):
+            if tag == "form":
+                if self.stack:
+                    self.nested = True
+                self.stack += 1
+
+        def handle_endtag(self, tag):
+            if tag == "form" and self.stack:
+                self.stack -= 1
+
+    checker = Checker()
+    checker.feed(page.text)
+    assert not checker.nested

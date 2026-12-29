@@ -28,6 +28,35 @@ def format_ts(value) -> str:
 
 templates.env.filters["dt"] = format_ts
 
+PHASE_LABELS = {
+    "SETUP": "Подготовка",
+    "READY": "Готов к раунду",
+    "Q_DISCUSS": "Обсуждение",
+    "Q_ANSWER": "Ответ",
+    "Q_WAIT": "Ожидание",
+    "MOLE": "Выбор крота",
+    "REVIEW": "Проверка",
+    "SCORES": "Счёт",
+    "RECAP": "Разбор",
+    "TOTALS": "Итоги",
+}
+
+
+def phase_label(value: str) -> str:
+    return PHASE_LABELS.get(value, value)
+
+
+def status_class(status: str) -> str:
+    if status in ("Приём закрыт", "Завершено"):
+        return "ok"
+    if status == "Сбор вопросов":
+        return "warn"
+    return "info"
+
+
+templates.env.filters["phase_label"] = phase_label
+templates.env.filters["status_class"] = status_class
+
 
 def image_urls(g: Game) -> dict[str, str]:
     """Карта «файл из assets/ -> публичный адрес» (data/public/<id>/map.json).

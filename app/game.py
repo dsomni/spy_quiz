@@ -308,6 +308,8 @@ def _assign_team(db: Database, g: Game, args: dict, now: float) -> None:
     team = int(team) if team not in (None, "") else None
     if team is not None:
         _team_exists(g, team)
+    if team != p.team:
+        p.is_captain = False
     p.team = team
     if team is None:
         p.is_captain = False
@@ -476,8 +478,8 @@ def _recap_auto(db: Database, g: Game, args: dict, now: float) -> None:
 
 _HOST_PHASES: dict[str, set[str] | None] = {
     "set_team_name": {"SETUP"},
-    "assign_team": None,
-    "set_captain": None,
+    "assign_team": {"SETUP"},
+    "set_captain": {"SETUP"},
     "draw_teams": {"SETUP"},
     "start_game": {"SETUP"},
     "reset": None,

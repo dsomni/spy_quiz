@@ -379,3 +379,59 @@ def test_login_throttle_cleans_old_keys():
     throttle.failed("b")
     assert "a" not in throttle._failed
     assert "b" in throttle._failed
+
+
+def test_admin_login_as_player_and_add_me(world):
+    client, db, settings = world
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/add-me",
+        data={"_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Пароль — из .env" in r.text
+    assert db.get_membership("acct", "admin") is not None
+    assert A.verify_password("secret", db.get_user("admin")["password_hash"])
+    anon = TestClient(app)
+    login_user(anon, "admin", "secret")
+    page = anon.get("/")
+    assert "Мои мероприятия" in page.text
+
+
+def test_add_existing_users(world):
+    client, db, settings = world
+    db.create_user("carol", A.hash_password("1234"))
+    db.create_user("dave", A.hash_password("1234"))
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/add-existing",
+        data={
+            "logins": ["carol", "dave", "ghost"],
+            "min_questions": "1",
+            "max_questions": "3",
+            "_csrf": token,
+        },
+        follow_redirects=True,
+    )
+    assert "Добавлено зарегистрированных участников: 2" in r.text
+    assert db.get_membership("acct", "carol")["min_questions"] == 1
+    assert db.get_membership("acct", "dave") is not None
+    assert db.get_membership("acct", "ghost") is None
+
+
+def test_bulk_delete_selected_removes_players_and_questions(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    add_member(db, "bob")
+    db.upsert_question("acct", "alice", 1, question_md="В", answer_md="О")
+    db.upsert_player("acct", "alice", status="active")
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/bulk-action",
+        data={"action": "delete", "logins": ["alice", "bob"], "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Удалено участников: 2" in r.text
+    assert db.get_membership("acct", "alice") is None
+    assert db.count_questions("acct") == 0
+    assert all(p["login"] != "alice" for p in db.list_players("acct"))

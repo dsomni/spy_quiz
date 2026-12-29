@@ -3,7 +3,6 @@
 import io
 import json
 import re
-from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -264,19 +263,6 @@ def test_admin_close_open_rebuild_and_preview(world):
     assert r.status_code == 303 and db.get_event("acct")["intake_open"] == 1
 
 
-def test_deadline_autoclose(world):
-    client, db, settings = world
-    add_member(db, "alice")
-    db.upsert_question("acct", "alice", 1, question_md="Вопрос", answer_md="Ответ")
-    db.update_event("acct", intake_deadline_ts=1.0)
-    user = TestClient(app)
-    login_user(user, "alice")
-    page = user.get("/e/acct/questions")
-    assert page.status_code == 200
-    assert db.get_event("acct")["intake_open"] == 0
-    assert (settings.events_dir / "acct" / "questions.json").is_file()
-
-
 def test_preview_returns_both_views_without_db_changes(world):
     client, db, settings = world
     add_member(db, "alice")
@@ -318,32 +304,6 @@ def test_jpeg_suffix_is_accepted(world):
     row = db.get_question("acct", "alice", 1)
     assert row["question_image"].endswith(".jpg")
     assert (settings.data_dir / row["question_image"]).is_file()
-
-
-def test_deadline_timezone_offset(world):
-    client, db, settings = world
-    token = re.findall(
-        r'name="_csrf" value="([^"]+)"', client.get("/admin/events/acct?tab=questions").text
-    )[0]
-    r = client.post(
-        "/admin/events/acct/intake/deadline",
-        data={"intake_deadline": "2030-01-01T20:00", "tz_offset_min": "-180", "_csrf": token},
-        follow_redirects=False,
-    )
-    assert r.status_code == 303
-    expected = datetime(2030, 1, 1, 17, 0, tzinfo=UTC).timestamp()
-    assert abs(db.get_event("acct")["intake_deadline_ts"] - expected) < 1
-    token = re.findall(
-        r'name="_csrf" value="([^"]+)"', client.get("/admin/events/acct?tab=questions").text
-    )[0]
-    r = client.post(
-        "/admin/events/acct/intake/deadline",
-        data={"intake_deadline": "2030-01-01T20:00", "tz_offset_min": "", "_csrf": token},
-        follow_redirects=False,
-    )
-    assert r.status_code == 303
-    expected = datetime(2030, 1, 1, 20, 0, tzinfo=UTC).timestamp()
-    assert abs(db.get_event("acct")["intake_deadline_ts"] - expected) < 1
 
 
 def test_rebuild_rejected_outside_setup(world):
@@ -416,28 +376,6 @@ def test_read_limited_stops_at_limit():
         asyncio.run(read_limited(fake, I.MAX_IMAGE_BYTES + 1, "big"))
     assert exc.value.status_code == 413
     assert fake.pos <= I.MAX_IMAGE_BYTES + 1 + 64 * 1024
-
-
-def test_autoclose_is_throttled_and_not_on_home(world, monkeypatch):
-    client, db, settings = world
-    add_member(db, "alice")
-    db.update_event("acct", intake_deadline_ts=1.0)
-    calls = {"n": 0}
-    orig = service.build_questions_from_db
-
-    def counting(*args, **kwargs):
-        calls["n"] += 1
-        return orig(*args, **kwargs)
-
-    monkeypatch.setattr(service, "build_questions_from_db", counting)
-    for _ in range(3):
-        page = client.get("/admin/events/acct?tab=questions")
-        assert "Автозакрытие не удалось" in page.text
-    assert calls["n"] == 1
-    user = TestClient(app)
-    login_user(user, "alice")
-    assert user.get("/").status_code == 200
-    assert calls["n"] == 1
 
 
 def test_preview_remove_image_and_escape_error(world, monkeypatch):

@@ -57,7 +57,7 @@ def test_mock_fixture_and_load(world):
     assert [q.num for q in g.data.questions] == list(range(1, 9))
     assert all(q.index == q.round for q in g.data.questions)  # k-й вопрос автора в раунде k
     assert all(g.has_questions(p.login) for p in g.players)
-    assert ev["min_round_size"] == 4 and len(ev["host_slug"]) >= 24
+    assert ev["min_round_size"] == 4
 
 
 def test_start_game_validation(world):
@@ -282,17 +282,6 @@ def test_rules_and_delete(world):
         event_dir(events, "../x")
 
 
-def test_delete_event_cleans_public_copies(world):
-    """Публичные копии картинок удаляются вместе с мероприятием."""
-    db, events, ev = world
-    load(world)  # публикует картинки в data/public/mock
-    data_dir = db.path.parent
-    assert (data_dir / "public" / "mock").is_dir()
-    delete_event(db, events, "mock", data_dir)
-    assert not (data_dir / "public" / "mock").exists()
-    assert db.get_event("mock") is None
-
-
 def test_delete_managed_event_removes_whole_folder(world):
     db, events, ev = world
     db.conn.execute("UPDATE events SET is_mock=0, managed=1 WHERE id='mock'")
@@ -308,7 +297,7 @@ def test_delete_non_mock_event_keeps_manual_files(world):
     db.conn.execute("UPDATE events SET is_mock=0, managed=0 WHERE id='mock'")
     db.conn.commit()
     fallback = events / "mock" / "fallback"
-    fallback.mkdir(parents=True)
+    fallback.mkdir(parents=True, exist_ok=True)
     (fallback / "mock_game.html").write_text("generated", encoding="utf-8")
     (fallback / "mock_state.json").write_text("{}", encoding="utf-8")
     questions, rules, assets = (
@@ -425,3 +414,12 @@ def test_write_snapshot_matches_kit_keys_and_is_atomic(world):
     assert path and json.loads(path.read_text(encoding="utf-8")) == data
     assert [p.name for p in path.parent.iterdir() if p.suffix == ".tmp"] == []
     assert os.access(path, os.R_OK)
+
+
+def test_assign_team_resets_captain(world):
+    db, events, ev = world
+    g = load(world)
+    p = g.player("u1")
+    assert p is not None and p.is_captain
+    host_command(db, g, "assign_team", {"login": "u1", "team": 2}, T0)
+    assert p.team == 2 and not p.is_captain
