@@ -262,6 +262,11 @@ def create_app() -> FastAPI:
             v.update(ctx)
             return fragment(v, "_app_player.html", v_param if error is None else None)
 
+    @app.get("/healthz")
+    def healthz():
+        """Проверка живости для Docker HEALTHCHECK: без обращения к БД."""
+        return Response("ok", media_type="text/plain")
+
     # ---------- главная и вход участника (ТЗ 4.3, 6) ----------
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request, next: str = ""):

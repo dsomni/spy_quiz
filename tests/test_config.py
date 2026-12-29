@@ -74,3 +74,22 @@ def test_startup_warns_about_loopback(monkeypatch, caplog, tmp_path):
     with caplog.at_level(logging.WARNING, logger="spy_quiz"), TestClient(app):
         pass
     assert "ВНИМАНИЕ" in caplog.text and "PUBLIC_URL" in caplog.text
+
+
+def test_healthz_without_database(tmp_path, monkeypatch):
+    """/healthz отвечает 200 ok без БД — для Docker HEALTHCHECK."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    settings = Settings(
+        port=8000,
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://t",
+    )
+    monkeypatch.setattr(config, "settings", settings)
+    with TestClient(create_app()) as client:
+        r = client.get("/healthz")
+        assert r.status_code == 200 and r.text == "ok"
+        assert r.headers["content-type"].startswith("text/plain")
