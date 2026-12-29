@@ -77,3 +77,37 @@ def compute_scores(players, questions, marks, accusations, teams) -> Scores:
     for p in players:
         s.total[p.id] = s.team_total[p.team_id] + s.personal[p.id] + s.accusation[p.id]
     return s
+
+
+def question_points(players, questions, marks, accusations, question) -> dict[int, float]:
+    """Очки игроков за один вопрос (паритет с Scoring.questionPoints в fallback).
+
+    Командное очко получает каждый игрок команды с отметкой true, но только если отмечены обе
+    команды; личные очки автора — по author_points; обвинения — по листкам этого вопроса.
+    """
+    team_of = {p.id: p.team_id for p in players}
+    teams = sorted({p.team_id for p in players})
+    res: dict[int, float] = {p.id: 0 for p in players}
+    if all((question.id, t) in marks for t in teams):
+        for t in teams:
+            if not marks[(question.id, t)]:
+                continue
+            for p in players:
+                if p.team_id == t:
+                    res[p.id] += 1
+        if question.author_id is not None and question.author_id in team_of:
+            own = team_of[question.author_id]
+            enemy = next(t for t in teams if t != own)
+            res[question.author_id] += author_points(
+                marks[(question.id, own)], marks[(question.id, enemy)]
+            )
+    author_of = {q.id: q.author_id for q in questions}
+    for a in accusations:
+        if a.question_id != question.id or a.question_id not in author_of:
+            continue
+        if author_of[a.question_id] == a.suspect_id:
+            res[a.accuser_id] += CORRECT_ACCUSATION_ACCUSER
+            res[a.suspect_id] += CORRECT_ACCUSATION_AUTHOR
+        else:
+            res[a.accuser_id] += WRONG_ACCUSATION_ACCUSER
+    return res

@@ -28,7 +28,6 @@ a { color: var(--accent); }
 
 h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .center { text-align: center; }
-.muted { color: var(--muted); }
 .huge { font-size: clamp(40px, 7vw, 120px); font-weight: 800; margin: 0.2em 0; }
 .event { font-size: clamp(28px, 4.5vw, 92px); font-weight: 800; }
 
@@ -66,6 +65,26 @@ h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .qtext ul, .qtext ol { margin: 0 0 0.5em 1.1em; padding: 0; }
 .qimg { display: block; width: 100%; height: auto; max-height: 65dvh; object-fit: contain; margin: 0 auto; border-radius: 10px; }
 .tv .stage.question .qimg { flex: 1; min-height: 0; max-height: none; }
+/* телефон: картинка проверки/разбора — не больше трети экрана, целиком видна по тапу в <dialog> */
+.player .stage.review .qimg, .player .stage.recap .qimg { max-height: min(34dvh, 70vw); width: auto; max-width: 100%; object-fit: contain; cursor: zoom-in; }
+/* экран проверки на телефоне — не длиннее двух экранов: компактные отступы и шрифт */
+.player .stage.review { gap: 10px; }
+.player .stage.review .qtext { font-size: 1.05rem; line-height: 1.35; }
+.player .stage.review .answer-box { padding: 10px 12px; }
+.player .stage.review .answer { font-size: 1.15rem; }
+.player .stage.review .accepted, .player .stage.review .comment { margin-top: 0.3em; }
+.player .stage.review .teams-answers { gap: 8px; }
+.player .stage.review .team-answer { padding: 8px 44px 8px 12px; min-height: 44px; font-size: 1.05rem; }
+.player .stage.review .mark { top: 6px; right: 12px; font-size: 1.4rem; }
+.player .stage.question .qimg { cursor: zoom-in; }
+.img-dialog { background: #000; color: #fff; max-width: 100vw; width: 100vw; max-height: 100dvh; height: 100dvh; padding: 0; border: 0; border-radius: 0; margin: 0; }
+.img-dialog::backdrop { background: #000; }
+.img-dialog img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.img-dialog .img-close { position: absolute; top: max(8px, env(safe-area-inset-top, 0px)); right: 8px; background: #000a; color: #fff; border: 1px solid #444; border-radius: 999px; min-height: 44px; padding: 6px 16px; }
+/* пульт: картинки проверки — миниатюры, по тапу открываются крупно */
+.host-question .review-question { margin: 8px 0; }
+.host-question .review-question .qtext { font-size: 1.1rem; }
+.host-question .qimg { max-height: 180px; width: auto; max-width: 100%; cursor: zoom-in; }
 
 /* таймер: число ≥ 96 px на ТВ */
 .timer { margin: 0; text-align: right; }
@@ -107,18 +126,59 @@ h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .tv .mark { font-size: clamp(32px, 3vw, 56px); }
 .mark.yes { color: var(--ok); }
 .mark.no { color: var(--danger); }
-.tv .stage.review { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; gap: 1.5vh 2vw; }
-.tv .stage.review .qhead { grid-column: 1 / -1; }
-.tv .stage.review .qtext { grid-column: 1; font-size: clamp(32px, 3vw, 56px); align-self: center; }
-.tv .stage.review .answer-box { grid-column: 2; grid-row: 2; align-self: stretch; max-height: 100%; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
-.tv .stage.review .answer-box .qimg { flex: 1 1 auto; min-height: 0; max-height: 100%; }
-.tv .stage.review .teams-answers { grid-column: 1 / -1; }
+.tv .app { container-type: size; }
+.tv .stage.review { display: flex; flex-direction: column; gap: 1.2cqh; min-height: 0; }
+.tv .stage.review .qhead { flex: 0 0 auto; }
+.tv .stage.review .review-question,
+.tv .stage.review .answer-box { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.tv .stage.review .review-question .qtext { font-size: 3.2cqw; line-height: 1.25; }
+.tv .stage.review .answer-box .answer { font-size: 3.4cqw; font-weight: 800; }
+.tv .stage.review .accepted, .tv .stage.review .comment { font-size: 1.8cqw; }
+.tv .stage.review .review-question .qimg,
+.tv .stage.review .answer-box .qimg { flex: 1 1 0; min-height: 14cqh; max-height: 100%; object-fit: contain; }
+/* картинка не должна схлопываться в полоску: минимум 14 % высоты экрана, текст ужмёт fitStage */
+/* проверка с картинкой ответа — две колонки: вопрос + картинка слева, эталон + картинка ответа справа */
+.tv .stage.review:has(.answer-box .qimg) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 1.5cqw; }
+.tv .stage.review:has(.answer-box .qimg) .qhead { grid-column: 1 / -1; grid-row: 1; }
+.tv .stage.review:has(.answer-box .qimg) .review-question { grid-column: 1; grid-row: 2; display: flex; }
+.tv .stage.review:has(.answer-box .qimg) .answer-box { grid-column: 2; grid-row: 2; align-self: stretch; }
+.tv .stage.review:has(.answer-box .qimg) .teams-answers { grid-column: 1 / -1; grid-row: 3; }
+.tv .stage.review:has(.answer-box .qimg) .qimg { min-height: 0; }
+.tv .stage.review .teams-answers { flex: 0 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 1cqw; }
+.tv .stage.review .team-answer { font-size: 2.4cqw; }
+.tv .stage.recap { display: flex; flex-direction: column; gap: 1cqh; min-height: 0; overflow: hidden; }
+.tv .recap-head { flex: 0 0 auto; }
+.tv .recap-title { font-size: 4.2cqw; margin: .1em 0 .2em; }
+.tv .recap-grid { flex: 1 1 0; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 1.5cqw; }
+.tv .recap-question { min-height: 0; display: flex; flex-direction: column; }
+.tv .recap-question .qtext { font-size: 3cqw; line-height: 1.25; }
+.tv .recap-question .qimg { flex: 1 1 0; min-height: 0; max-height: 100%; object-fit: contain; }
+.tv .recap-side { min-height: 0; display: flex; flex-direction: column; gap: 1cqh; }
+.tv .recap-side .answer-box { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; align-self: stretch; }
+.tv .recap-side .answer { font-size: 3cqw; }
+/* текст эталона и заголовок не сжимаются flex'ом в ноль: при переполнении работает fitStage */
+.tv .recap-side .answer-box h2, .tv .recap-side .answer, .tv .recap-side .comment { flex: 0 0 auto; }
+.tv .recap-side .accepted, .tv .recap-side .comment { font-size: 1.8cqw; }
+.tv .recap-side .answer-box .qimg { flex: 1 1 0; min-height: 0; max-height: 100%; object-fit: contain; }
+.tv .result-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 1cqw; }
+.tv .team-result { background: var(--panel); border-radius: var(--radius); padding: 1cqh 1.2cqw; font-size: 3cqw; display: flex; flex-direction: column; }
+.tv .team-result span { font-size: .62em; }
+.tv .team-result.yes { border-left: 6px solid var(--ok); }
+.tv .team-result.no { border-left: 6px solid var(--danger); }
+.tv .team-result.none { border-left: 6px solid var(--muted); }
+.tv .reveal { font-size: 3.2cqw; margin: .2em 0; }
+.tv .accusations { font-size: 2.8cqw; margin: .2em 0; padding-left: 1.1em; }
+.tv .accusations .ok { color: var(--ok); }
+.tv .accusations .bad { color: var(--danger); }
+.tv .points-wrap { display: flex; gap: 1cqw; }
+.tv .points-wrap table { flex: 1 1 0; font-size: 2.8cqw; }
+.tv .stage.recap table.summary { font-size: 2.6cqw; }
 
 table.scores { border-collapse: collapse; margin: 8px auto; font-size: 1.2rem; }
 .tv table.scores { font-size: clamp(32px, 3.4vw, 64px); }
 .tv .stage.totals table.scores { font-size: min(2.7vw, calc(58vw / var(--cols, 5))); }
 .tv .stage.totals table.scores th, .tv .stage.totals table.scores td { padding: 0.15em 0.45em; }
-table.scores th small { display: block; font-size: 0.45em; font-weight: 400; color: var(--muted); margin-top: 0.15em; }
+.tv table.scores .sub { font-size: 0.45em; }
 table.scores td.win { color: var(--accent); }
 .player table.scores { font-size: 1rem; }
 table.scores { font-variant-numeric: tabular-nums; }
@@ -130,6 +190,15 @@ table.scores .total td, table.scores .total th { font-weight: 800; border-top: 3
 .tv .winner { font-size: clamp(32px, 3.2vw, 60px); }
 
 .recap-item { border-top: 2px solid var(--line); padding: 12px 0; }
+/* результаты команд и очки за вопрос на телефоне: пара «логин / команда» и «команда / ответила» не слипаются */
+.result-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.team-result { background: var(--panel); border-radius: 10px; padding: 10px 14px; display: flex; flex-direction: column; gap: 3px; }
+.team-result span { color: var(--muted); font-size: 0.85em; }
+.team-result.yes { border-left: 5px solid var(--ok); }
+.team-result.no { border-left: 5px solid var(--danger); }
+.team-result.none { border-left: 5px solid var(--muted); }
+.points-wrap table.scores { width: 100%; }
+.points-wrap td { white-space: normal; }
 .tv .recap-item { padding: 1.2vh 0; }
 .result { display: flex; gap: 1.5em; color: var(--muted); flex-wrap: wrap; }
 .tv .result { font-size: clamp(22px, 1.8vw, 34px); }
@@ -147,6 +216,10 @@ table.scores .total td, table.scores .total th { font-weight: 800; border-top: 3
 .mole-form .row button { flex: 1 1 auto; }
 select, textarea, input { font: inherit; background: #0e1420; color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-height: 48px; min-width: 0; max-width: 100%; }
 select { width: 100%; text-overflow: ellipsis; }
+/* тёмная тема: нативный список <select> рисует браузер — без color-scheme и явных цветов option
+   на некоторых платформах получаются светлые буквы на белом фоне («пустой» список) */
+select { color-scheme: dark; }
+select option { background: #0e1420; color: var(--text); }
 textarea { min-height: 72px; resize: vertical; }
 select { appearance: auto; }
 button { font: inherit; font-weight: 700; background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 10px 18px; min-height: 48px; cursor: pointer; }
@@ -156,16 +229,38 @@ button.secondary { background: var(--panel-2); color: var(--text); }
 button.on { outline: 3px solid var(--text); }
 button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: center; }
-.error { background: var(--danger); color: #fff; padding: 10px 14px; border-radius: 10px; margin-bottom: 12px; font-weight: 600; }
 .error-text { color: var(--danger); font-weight: 600; }
 .ok { color: var(--ok); font-weight: 700; }
-.notice { background: var(--panel); padding: 10px 14px; border-radius: 10px; margin: 0 0 12px; }
 
-/* телефон: шапка и форма ответа капитана */
-.player .app { padding: 16px 16px 120px; }
-.phead { display: flex; gap: 12px; align-items: center; padding: 10px 16px; background: var(--panel); position: sticky; top: 0; z-index: 5; min-height: 56px; }
-.phead .login { font-weight: 800; }
-.rules-btn { margin-left: auto; background: var(--panel-2); color: var(--text); min-height: 44px; padding: 6px 14px; }
+/* телефон: шапка (обновляется опросом — лежит внутри #app) и форма ответа капитана */
+.player .app { padding: 0 0 100px; } /* снизу место для формы ответа капитана */
+.player #app:has(.stage.review), .player #app:has(.stage.recap) { padding-bottom: 16px; }
+.player #app > .stage, .player #app > .error { margin-left: auto; margin-right: auto; padding-left: 16px; padding-right: 16px; }
+.phead { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); position: sticky; top: 0; z-index: 5; min-height: 56px; border-bottom: 1px solid var(--line); }
+.nav { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; flex: 1 1 100%; min-width: 0; }
+.nav-left, .nav-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.nav-right { margin-left: auto; justify-content: flex-end; }
+.nav-home { padding: 9px 11px; }
+.nav-home svg { display: block; }
+/* длинные страницы (форма и список вопросов): шапка не липнет и не съедает экран телефона */
+.form-page .phead { position: static; }
+.nav-user { font-weight: 800; padding: 0 4px; overflow-wrap: anywhere; }
+/* строка мероприятия игрока: слева команда и роль, справа «Правила» */
+.phead-event { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; flex: 1 1 100%; min-height: 40px; }
+.phead-status { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.player-team { font-weight: 700; overflow-wrap: anywhere; }
+.phead-status .badge { font-size: .85rem; }
+.rules-btn { margin-left: auto; }
+.player-wait { margin: 0; padding: 6px 12px; }
+.rules-btn { background: var(--panel-2); color: var(--text); min-height: 44px; padding: 6px 14px; }
+@media (max-width: 480px) {
+  .phead { padding: 6px 12px; gap: 6px 8px; }
+  .phead .btn, .phead .rules-btn { min-height: 40px; padding: 5px 11px; font-size: .95rem; }
+  .nav { gap: 6px; }
+}
+.hhead-app { display: flex; gap: 6px 16px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.hhead-app-title { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
+.hhead-app-title h1 { font-size: 1.25rem; margin: 0; overflow-wrap: anywhere; }
 .answer-form { position: fixed; left: 0; right: 0; bottom: var(--keyboard); background: var(--panel); padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); border-radius: 16px 16px 0 0; z-index: 6; box-shadow: 0 -8px 24px #0008; }
 .answer-form textarea { width: 100%; font-size: 1.1rem; background: #0e1420; }
 .answer-form .row { justify-content: flex-start; }
@@ -180,9 +275,11 @@ dialog article h2 { margin-top: 0.8em; }
 .join-form { display: grid; gap: 10px; width: min(100%, 360px); margin-top: 16px; text-align: left; }
 .join-form label { font-weight: 600; }
 .join-form input { width: 100%; font-size: 1.1rem; }
+.admin-entry { display: flex; gap: 10px 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; width: min(100%, 360px); margin: 16px 0 0; }
 
 /* пульт ведущего */
-.host-app { padding: 16px; max-width: 1200px; margin: 0 auto; }
+.host-app { padding: 0 16px 16px; max-width: 1200px; margin: 0 auto; }
+.host-app > .error, .host-app > .warn { margin-top: 12px; }
 .host-stage h1 { font-size: 1.6rem; }
 .qr-row { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; margin-bottom: 12px; }
 .qr-mini { width: 180px; background: #fff; border-radius: 8px; }
@@ -203,11 +300,7 @@ dialog article h2 { margin-top: 0.8em; }
 .warn-inline { color: var(--accent); font-weight: 600; margin: 6px 0; }
 .big-num { font-size: 2.6rem; font-weight: 800; margin: 0 0 8px; }
 .host-footer { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-.btn { background: var(--panel-2); color: var(--text); padding: 10px 14px; border-radius: 10px; text-decoration: none; min-height: 48px; display: inline-flex; align-items: center; font-weight: 600; }
 .warn { background: var(--panel); padding: 8px 14px; border-radius: 10px; margin-bottom: 12px; }
-.admin-table td { text-align: left; vertical-align: top; }
-.admin-table .row { justify-content: flex-start; }
-.admin-table input { width: 160px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .timer-fill { transition: width 0.25s linear; }
@@ -216,3 +309,85 @@ dialog article h2 { margin-top: 0.8em; }
   body { background: #fff; color: #000; }
   .phead, .host-footer, .answer-form, .rules-btn { display: none !important; }
 }
+
+/* ---------- аккаунты: главная участника ---------- */
+.event-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 16px; }
+.event-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.event-card h2 { margin: 0; font-size: 1.2rem; }
+.event-card .row { justify-content: flex-start; }
+.event-card .btn { min-height: 40px; padding: 6px 12px; font-size: .95rem; }
+.warn-inline { color: var(--accent); font-weight: 700; }
+
+/* ---------- форма вопроса и превью ---------- */
+.question-page { max-width: 960px; }
+.question-form { display: grid; gap: 14px; }
+.question-form textarea { width: 100%; resize: vertical; }
+.question-form .hint { font-size: .85rem; color: var(--muted); font-weight: 500; }
+.form-image { display: block; max-width: 100%; max-height: 220px; width: auto; border-radius: 10px; }
+.checkbox { display: flex; gap: 8px; align-items: center; font-weight: 600; }
+.preview-section { margin-top: 24px; }
+.preview-bar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.tv-preview { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; background: #000; border-radius: 12px; }
+.tv-preview iframe { width: 1920px; height: 1080px; border: 0; transform-origin: top left; }
+.preview-doc { margin: 0; }
+.mole-form select { max-width: 100%; width: 100%; min-width: 0; text-overflow: ellipsis; font-size: .95rem; }
+.mole-form select option { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mole-hint { margin: 0 0 10px; }
+.host-mole { background: var(--panel); border-radius: var(--radius); padding: 12px 16px; margin: 12px 0; }
+.host-mole h2 { font-size: 1.1rem; margin: 0 0 6px; }
+.host-mole .mole-form { margin: 0; }
+#mole-status { min-height: 1.4em; font-weight: 700; }
+#mole-status:empty { display: none; }
+.mole-ok { margin: 0; }
+.host-mole-hint { margin: 8px 0; }
+.tv .stage.review .review-question:has(.qimg) { display:grid; grid-template-rows:auto minmax(0,1fr); }
+/* тексты не обрезаются: при переполнении fitStage уменьшает шрифт (scrollHeight > clientHeight);
+   картинка занимает остаток места и может сжаться до нуля (grid на N детей этого не умеет) */
+.tv .stage.review .review-question .qtext { min-height: 0; }
+.tv .stage.review .answer-box > * { flex: 0 0 auto; }
+.tv .stage.review .answer-box .qimg { flex: 1 1 0; }
+.tv .stage.recap .recap-question, .tv .stage.recap .recap-side { overflow:hidden; }
+.tv .stage.recap .recap-question:has(.qimg) { display:grid; grid-template-rows:auto minmax(0,1fr); }
+.tv .stage.recap .recap-question .qtext { min-height:0; }
+/* в разборе картинка ответа занимает остаток высоты блока (минимум 12 % экрана), текст не сжимается */
+.tv .recap-side .answer-box .qimg { flex: 1 1 0; min-height: 16cqh; max-height: 100%; object-fit: contain; }
+
+/* лобби: капитаны на ТВ и у игроков, ошибки пульта */
+.lobby-teams .player.captain { color: var(--accent); font-weight: 700; }
+.lobby-teams .star { font-size: 1.05em; }
+.tv .lobby-teams .player.captain { font-weight: 800; }
+.host-error { position: sticky; top: 56px; z-index: 8; box-shadow: 0 8px 24px #0008; }
+.roster th { text-align: left; color: var(--muted); font-size: .85rem; font-weight: 600; padding: 6px; }
+.roster td:first-child { font-weight: 700; }
+.roster select { min-width: 160px; }
+.roster button:disabled { opacity: .5; cursor: not-allowed; }
+
+/* ---------- /questions: таблица во всю ширину контейнера, на телефоне — карточки ---------- */
+.questions-page { max-width: 1000px; width: 100%; }
+.questions-toolbar { display: flex; justify-content: flex-start; margin: 12px 0; }
+.questions-toolbar .notice { margin: 0; }
+.questions-table { table-layout: fixed; }
+.questions-table th:nth-child(1) { width: 3.5em; }
+.questions-table th:nth-child(2) { width: 38%; }
+.questions-table th:nth-child(3) { width: 24%; }
+.questions-table th:nth-child(5) { width: 17em; }
+.questions-table .actions { flex-wrap: nowrap; }
+.questions-table .actions .btn { min-height: 44px; }
+.confirm-dialog { max-width: 440px; }
+.confirm-dialog h2 { margin-top: 0; }
+.dialog-actions { justify-content: flex-end; margin-top: 16px; }
+@media (max-width: 700px) {
+  .questions-table th:nth-child(n) { width: auto; }
+  .questions-table .actions .btn { flex: 1 1 auto; }
+  .questions-page .phead .nav-user { flex-basis: 100%; }
+}
+
+/* страница ошибки */
+.error-page-main { max-width: 640px; }
+.error-code { margin: 16px 0 0; font-weight: 700; letter-spacing: .04em; }
+.error-message { font-size: 1.15rem; }
+.error-actions { margin-top: 20px; }
+/* баннер ошибок опроса/CSRF (создаётся app.js) */
+.app-banner { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); z-index: 1000; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; max-width: min(92vw, 640px); background: #3b1518; color: #ffb3b6; border: 1px solid var(--danger); border-radius: 12px; padding: 10px 14px; font-weight: 700; box-shadow: 0 12px 32px #000a; }
+.app-banner.warn { background: #3a2e12; color: #ffd479; border-color: var(--accent); }
+.app-banner .btn { min-height: 40px; padding: 6px 12px; }

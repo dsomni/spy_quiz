@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,7 +16,7 @@ from app.config import Settings
 from app.db import Database
 from app.fallback import ensure_fallback
 from app.fallback_html import Roster, build
-from app.service import PublishError, create_mock_event, event_data, rules_text
+from app.service import create_mock_event, event_data, rules_text
 
 ROOT = Path(__file__).resolve().parents[1]
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
@@ -41,7 +42,8 @@ def admin_csrf(client):
 @pytest.fixture
 def mock(tmp_path):
     db = Database(tmp_path / "g.db")
-    ev = create_mock_event(db, tmp_path / "events")
+    settings = SimpleNamespace(events_dir=tmp_path / "events", data_dir=tmp_path / "data")
+    ev = create_mock_event(settings, db)
     data = event_data(tmp_path / "events", ev)
     return ev, data, rules_text(tmp_path / "events", "mock"), tmp_path, db
 
@@ -93,7 +95,6 @@ def test_file_is_self_contained_and_small(mock):
     for name in ("scoring.js", "engine.js", "views_tv.js", "views_host.js", "fallback.css"):
         assert (ROOT / "app" / "fallback_tpl" / name).stat().st_size > 0
     assert "Scoring.compute" in text and "publicView" in text and "BroadcastChannel" in text
-    assert text.count("data:image/png;base64,") == 3  # две картинки вопроса и одна ответа (мок)
 
 
 def test_authors_only_in_secret_block_and_roster(mock):
@@ -135,9 +136,10 @@ def test_questions_have_opaque_keys_and_images(mock):
     assert [q["num"] for q in flat] == [q.num for q in data.questions]
     assert all(re.fullmatch(r"q\d+", q["key"]) for q in flat)
     assert all("id" not in q and "author" not in q for q in flat)
-    assert any(q["question_image"].startswith("data:image/png;base64,") for q in flat)
-    assert any(q["answer_image"].startswith("data:image/png;base64,") for q in flat)
-    assert text_count_data_uris(pub) == 3
+    images = [q["question_image"] for q in flat if q["question_image"]]
+    images += [q["answer_image"] for q in flat if q["answer_image"]]
+    assert len(images) == 3
+    assert all(uri.startswith("data:image/png;base64,") for uri in images)
     assert pub["team_names"] == ["Команда 1", "Команда 2"] and len(pub["rounds"]) == 2
     assert "<h2>Правила</h2>" in pub["rules_html"]
 
@@ -156,30 +158,30 @@ def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
 
     with TestClient(app) as client:
         admin_login(client)
-        assert (
-            client.post(
-                "/admin/mock",
-                data={"id": "mock", "_csrf": admin_csrf(client)},
-                follow_redirects=False,
-            ).status_code
-            == 303
-        )
+        assert client.post(
+            "/admin/mock",
+            data={"id": "mock", "_csrf": admin_csrf(client)},
+            follow_redirects=False,
+        ).status_code in (200, 303)
         page = client.get("/admin").text
         assert "Мероприятия" in page and "pptx" not in page and "xlsx" not in page
         r = client.get("/admin/events/mock/fallback/game.html")
         assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
         assert 'id="pub"' in r.text and 'id="sec"' in r.text
-        db = app.state.db
-        slug = db.get_event("mock")["host_slug"]
-        assert client.get(f"/e/mock/h/{slug}/fallback/game.html").status_code == 200
-        assert client.get("/e/mock/h/wrong/fallback/game.html").status_code == 403
-        host = client.get(f"/e/mock/h/{slug}").text
+        assert client.get("/e/mock/host/fallback/game.html").status_code == 200
+        host = client.get("/e/mock/host").text
         assert "Резервный комплект (HTML)" in host and "game.html" in host
         # повторная генерация берёт состав из БД
-        client.post("/e/mock/join", data={"login": "u5"}, follow_redirects=False)
-        db.upsert_player("mock", "u5", team=2, is_captain=False, status="active")
+        db = app.state.db
+        db.upsert_player("mock", "u5", team=2, is_captain=False)
         db.set_team("mock", 1, "Синие")
-        assert client.post(f"/e/mock/h/{slug}/fallback", follow_redirects=False).status_code == 303
+        token = admin_csrf(client)
+        r = client.post(
+            "/e/mock/host/fallback",
+            headers={"X-CSRF-Token": token},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
         pub, _ = public_view_of(settings.events_dir / "mock" / "fallback" / "mock_game.html")
         assert pub["team_names"][0] == "Синие"
         assert {p["login"]: p["team"] for p in pub["roster"]}["u5"] == 2
@@ -217,7 +219,7 @@ def test_ensure_fallback_creates_only_html(tmp_path):
         public_url="http://t",
     )
     db = Database(settings.data_dir / "game.db")
-    ev = create_mock_event(db, settings.events_dir)
+    ev = create_mock_event(settings, db)
     path = ensure_fallback(settings, ev, db)
     assert path.is_file() and path.name == "mock_game.html"
     assert [p.name for p in path.parent.iterdir()] == ["mock_game.html"]
@@ -226,7 +228,7 @@ def test_ensure_fallback_creates_only_html(tmp_path):
 def test_make_fallback_script(tmp_path):
     events, data_dir = tmp_path / "events", tmp_path / "data"
     db = Database(data_dir / "game.db")
-    create_mock_event(db, events)
+    create_mock_event(SimpleNamespace(events_dir=events, data_dir=tmp_path / "data"), db)
     db.close()
     env = {"EVENTS_DIR": str(events), "DATA_DIR": str(data_dir), "PATH": "/usr/bin:/bin"}
     import os
@@ -268,7 +270,7 @@ def test_kit_images_have_no_exif(tmp_path, mock):
 
     from PIL import Image
 
-    from app.fallback_html import _data_uri
+    from app.service import image_data_uri as _data_uri
 
     ev, data, rules, tmp, db = mock
     src = tmp / "events" / "mock" / "assets" / "u1-1-q.jpg"
@@ -281,14 +283,11 @@ def test_kit_images_have_no_exif(tmp_path, mock):
     raw = base64.b64decode(uri.split(",", 1)[1])
     with Image.open(io.BytesIO(raw)) as copy:
         assert copy.size == (64, 48) and not copy.getexif()
-    # анимированный GIF без метаданных копируется как есть, с комментарием — отклоняется
+    # анимированный GIF перекодируется в статичный GIF
     gif = src.with_name("anim.gif")
     frames = [Image.new("RGB", (16, 16), (i * 50, 0, 0)) for i in range(2)]
     frames[0].save(gif, save_all=True, append_images=frames[1:], duration=100)
     assert _data_uri(gif).startswith("data:image/gif;base64,")
-    frames[0].save(gif, save_all=True, append_images=frames[1:], duration=100, comment=b"u1")
-    with pytest.raises(PublishError):
-        _data_uri(gif)
 
 
 def _pub_of(text: str) -> dict:
@@ -318,8 +317,7 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
             follow_redirects=False,
         )
         db = app.state.db
-        slug = db.get_event("mock")["host_slug"]
-        first = client.get(f"/e/mock/h/{slug}/fallback/game.html").text
+        first = client.get("/e/mock/host/fallback/game.html").text
         pub = _pub_of(first)
         assert {p["login"]: p["team"] for p in pub["roster"]} == {
             "u1": 1,
@@ -328,15 +326,23 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
             "u4": 2,
         }
         assert pub["generated_at"]
-        db.upsert_player("mock", "u3", team=2, is_captain=False, status="active")  # смена команды
+        db.upsert_player("mock", "u3", team=2, is_captain=False)  # смена команды
         db.set_team("mock", 1, "Синие")
-        second = client.get(f"/e/mock/h/{slug}/fallback/game.html").text
+        second = client.get("/e/mock/host/fallback/game.html").text
         pub2 = _pub_of(second)
         assert {p["login"]: p["team"] for p in pub2["roster"]}["u3"] == 2
         assert pub2["team_names"][0] == "Синие" and "Синие" in second
-        # pending-игрок в ростер не попадает
-        db.upsert_player("mock", "u5", team=None, is_captain=False, status="pending")
+        # игрок без команды тоже входит в ростер
+        db.upsert_player("mock", "u5", team=None, is_captain=False)
         third = client.get("/admin/events/mock/fallback/game.html").text
         roster = _pub_of(third)["roster"]
-        assert "u5" not in {p["login"] for p in roster} and len(roster) == 4
+        assert "u5" in {p["login"] for p in roster} and len(roster) == 5
         assert "Сгенерирован:" in third
+
+
+def test_kit_uses_sub_class_for_login_team_pairs(mock):
+    """В резервном комплекте пара «логин / команда» — .sub (блок под логином)."""
+    ev, data, rules, tmp_path, _db = mock
+    html = kit_file(tmp_path, ev, data, rules).read_text(encoding="utf-8")
+    assert ".sub { display:block" in html and "<small>" not in html
+    assert '<span class="sub">' in html

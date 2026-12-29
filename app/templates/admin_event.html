@@ -3,81 +3,272 @@
 {% block content %}
 <nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <b>{{ v.event.name }}</b></nav>
 <div class="admin-page-head">
-  <div><h1>{{ v.event.name }}</h1><p class="muted"><code>{{ v.event.id }}</code> · <span class="badge badge-{{ 'ok' if v.status == 'Готово' else 'info' }}">{{ v.status }}</span></p></div>
+  <div><h1>{{ v.event.name }}</h1><p class="muted"><code>{{ v.event.id }}</code> · <span class="badge badge-{{ v.status|status_class }}">{{ v.status }}</span> · {{ v.next_step }}</p></div>
   <div class="admin-actions">
-    <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">Пульт</a>
+    <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/host">Пульт</a>
     <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/tv">ТВ</a>
-    <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/join">Вход</a>
-    <button class="btn btn-danger btn-sm" type="button" data-delete="{{ v.event.id }}" data-name="{{ v.event.name }}">Удалить</button>
+    <a class="btn btn-secondary btn-sm" href="/e/{{ v.event.id }}/join">Ссылка для игроков</a>
   </div>
 </div>
 <nav class="tabs">
-  {% for key, label in [('overview','Обзор'),('presentations','Презентации'),('preview','Просмотр (спойлеры)'),('settings','Настройки'),('fallback','Резервный комплект')] %}
-  <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
+  {% set tabs = [('overview','Обзор'),('members','Участники'),('questions','Вопросы'),('settings','Настройки'),('fallback','Резервный комплект')] %}
+  {% for key, label in tabs %}
+    <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
   {% endfor %}
 </nav>
 {% if v.tab == 'overview' %}
+<section class="panel intake-panel">
+  <h2>Приём вопросов: {{ 'открыт' if v.intake_open else 'закрыт' }}</h2>
+  <p>Вопросов: <b>{{ v.questions }}</b> · участников: <b>{{ v.members|length }}</b> · ниже минимума: <b>{{ v.below_min }}</b></p>
+  <div class="admin-actions">
+    {% if v.intake_open %}
+    <form method="post" action="/admin/events/{{ v.event.id }}/intake/close" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-primary">Остановить приём</button></form>
+    {% elif v.phase == 'SETUP' %}
+    <form method="post" action="/admin/events/{{ v.event.id }}/intake/open" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary">Возобновить приём</button></form>
+    {% endif %}
+  </div>
+</section>
 <section class="panel">
   <h2>Обзор</h2>
-  <p>Статус: <b>{{ v.phase }}</b> · авторов: {{ v.authors }} · вопросов: {{ v.questions }} · предупреждений: {{ v.warnings|length }}</p>
+  <p>Статус: <b>{{ v.status }}</b> · фаза: <b>{{ v.phase|phase_label }}</b> · вопросов: <b>{{ v.questions }}</b></p>
+  <p>Участников: <b>{{ v.members|length }}</b> · авторов: {{ v.authors }} · предупреждений: {{ v.warnings|length }}</p>
   <p>Раундов: {{ v.rounds_count }}{% if v.round_sizes %} (размеры: {{ v.round_sizes|join(', ') }}){% endif %}</p>
   <div class="link-grid">
-    <div><b>Пульт ведущего</b><br><a href="/e/{{ v.event.id }}/h/{{ v.event.host_slug }}">{{ v.event.host_slug }}</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/host.svg" alt="QR ведущего"></div>
-    <div><b>ТВ</b><br><a href="/e/{{ v.event.id }}/tv">открыть ТВ</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/join.svg" alt="QR игроков"></div>
+    <div><b>Ссылка для игроков</b><br><a href="/e/{{ v.event.id }}/join">открыть</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/join.svg" alt="QR игроков"></div>
   </div>
   <div class="admin-actions">
-    <form method="post" action="/admin/events/{{ v.event.id }}/reset" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary">Сбросить игру</button></form>
-    <form method="post" action="/admin/events/{{ v.event.id }}/regen-slug" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary">Перевыпустить ссылку ведущего</button></form>
     {% if v.phase == 'TOTALS' %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/totals.csv">Скачать итоги (CSV)</a>{% endif %}
     {% if v.snapshot %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/state.json">Скачать состояние (JSON)</a>{% endif %}
+    <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/export.zip">Скачать ZIP</a>
   </div>
+  <p class="muted warn-note">Внимание: ZIP-архив содержит хэши паролей участников. Не передавайте его третьим лицам.</p>
   {% if v.warnings %}<h3>Предупреждения импорта</h3><ul class="warn-list">{% for w in v.warnings %}<li><code>{{ w.id }}</code>: {{ w.problem }}</li>{% endfor %}</ul>{% endif %}
 </section>
-{% elif v.tab == 'presentations' %}
-<section class="panel">
-  <h2>Презентации авторов</h2>
-  <p class="muted">Файлы лежат в <code>events/{{ v.event.id }}/source/</code>. Имя файла — логин автора. Изменения возможны только в фазе SETUP.</p>
-  {% if v.sources %}
-  <div class="source-list">
-    {% for s in v.sources %}
-    <div class="source-row">
-      <div><b>{{ s.login }}</b> <span class="muted">{{ s.count }} вопросов · {{ (s.size / 1024)|round }} КБ · {{ s.date }}</span>
-        {% if s.warn %}<span class="badge badge-warn">{{ s.warn }} предупреждений</span>{% endif %}</div>
-      <div class="admin-actions">
-        <form method="post" action="/admin/events/{{ v.event.id }}/sources/{{ s.login }}/replace" enctype="multipart/form-data" class="inline-form" data-upload>
-          <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-          <input type="file" name="files" accept=".pptx" required>
-          <button class="btn btn-secondary btn-sm" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Заменить</button>
-          <progress class="upload-progress" value="0" max="100" hidden></progress>
-        </form>
-        <form method="post" action="/admin/events/{{ v.event.id }}/sources/{{ s.login }}/delete" class="inline-form">
-          <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-          <button class="btn btn-danger btn-sm" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Удалить</button>
-        </form>
-      </div>
-    </div>
-    {% endfor %}
+{% endif %}
+{% if v.tab == 'overview' %}
+<section class="panel danger-zone">
+  <h2>Опасные действия</h2>
+  <p class="muted">Сброс удаляет ответы, отметки, обвинения и возвращает игру в подготовку.</p>
+  <div class="admin-actions">
+    <button class="btn btn-danger" type="button" data-confirm="Сбросить игру? Ответы, отметки и обвинения будут удалены." data-action="/admin/events/{{ v.event.id }}/reset">Сбросить игру</button>
+    <button class="btn btn-danger" type="button" data-delete="{{ v.event.id }}" data-name="{{ v.event.name }}">Удалить мероприятие</button>
   </div>
-  {% else %}<div class="empty-state">Презентаций пока нет.</div>{% endif %}
-  <form method="post" action="/admin/events/{{ v.event.id }}/sources" enctype="multipart/form-data" class="upload-form" data-upload>
-    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-    <input type="file" name="files" accept=".pptx" multiple required>
-    <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Загрузить презентации</button>
-    <progress class="upload-progress" value="0" max="100" hidden></progress>
-    {% if v.phase != 'SETUP' %}<span class="muted">Сначала сбросьте игру.</span>{% endif %}
-  </form>
-  <p><a class="btn btn-secondary btn-sm" href="/admin/template.pptx">Скачать шаблон</a></p>
 </section>
-{% elif v.tab == 'preview' %}
+
+{% endif %}
+{% if v.tab == 'members' %}
 <section class="panel">
-  <h2>Просмотр вопросов</h2>
-  <p>Здесь видны тексты вопросов, ответы и картинки. По умолчанию они скрыты.</p>
-  <a class="btn btn-primary" href="/admin/events/{{ v.event.id }}/preview">Открыть окно просмотра</a>
+  <h2>Участники</h2>
+  <p class="muted">Логин — латиница, цифры, <code>. _ -</code>, длина 2–32. Пароль показывается один раз после создания или сброса; пароль админа — из <code>.env</code>.</p>
+  <form id="bulk-form" method="post" action="/admin/events/{{ v.event.id }}/members/bulk-action">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <input type="hidden" name="action" id="bulk-action" value="">
+  </form>
+  {% if v.members %}
+  <table class="data-table">
+    <thead><tr>
+      <th><input type="checkbox" id="select-all" aria-label="Выбрать всех"></th>
+      <th>Логин</th><th>Прогресс</th><th>Лимиты</th><th>Роль</th><th>Действия</th>
+    </tr></thead>
+    <tbody>
+      {% for m in v.members %}
+      <tr>
+        <td><input type="checkbox" name="logins" value="{{ m.login }}" form="bulk-form" aria-label="Выбрать {{ m.login }}"></td>
+        <td>{{ m.login }}</td>
+        <td>
+          <div class="progress"><span style="width:{{ (100 * m.count / m.max) if m.max else 0 }}%"></span></div>
+          <small>{{ m.count }} из {{ m.min }}–{{ m.max }}{% if m.below_min %} <span class="badge badge-warn">ниже минимума</span>{% endif %}</small>
+        </td>
+        <td>
+          <form method="post" action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/limits" class="inline-form">
+            <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+            <input name="min_questions" type="number" min="0" max="1000" value="{{ m.min }}" class="num" aria-label="Минимум для {{ m.login }}">
+            <input name="max_questions" type="number" min="1" max="1000" value="{{ m.max }}" class="num" aria-label="Максимум для {{ m.login }}">
+            <button class="btn btn-secondary btn-sm" type="submit">Сохранить</button>
+          </form>
+        </td>
+        <td>
+          {% if m.is_host %}<span class="badge badge-info">ведущий</span>{% endif %}
+          {% if m.login == v.admin_username %}<span class="badge badge-info">админ</span>{% endif %}
+        </td>
+        <td>
+          <div class="admin-actions">
+            <form method="post" action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/reset" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary btn-sm" type="submit">Сбросить пароль</button></form>
+            {% if v.phase == 'SETUP' and not m.is_host %}
+            <button class="btn btn-danger btn-sm" type="button" data-confirm="Удалить участника {{ m.login }}? Вопросов будет удалено: {{ m.count }}" data-action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/delete">Удалить</button>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="admin-actions">
+    <button class="btn btn-secondary" type="button" form="bulk-form" onclick="bulkAction('reset')">Сбросить пароль выбранным</button>
+    <button class="btn btn-danger" type="button" onclick="openDeleteSelected()">Удалить выбранных</button>
+  </div>
+  {% else %}<div class="empty-state">Участников пока нет.</div>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Добавить участников</h2>
+  {% if v.phase != 'SETUP' %}
+  <p class="notice">Добавление участников доступно только до начала игры.</p>
+  {% else %}
+  <div class="add-tabs">
+    <button class="btn btn-secondary active" type="button" data-add-tab="new">Новые</button>
+    <button class="btn btn-secondary" type="button" data-add-tab="existing">Из зарегистрированных</button>
+  </div>
+  <div class="add-panel" data-add-panel="new">
+    <form method="post" action="/admin/events/{{ v.event.id }}/members/bulk" class="settings-form">
+      <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+      <label>Логины списком, по одному в строке<textarea name="logins" rows="5" placeholder="anna&#10;boris"></textarea></label>
+      <div class="wizard-grid">
+        <label>Минимум вопросов<input name="min_questions" type="number" min="0" max="1000" value="0"></label>
+        <label>Максимум вопросов<input name="max_questions" type="number" min="1" max="1000" value="10"></label>
+        <label>Длина пароля<input name="password_length" type="number" min="4" max="16" value="4"></label>
+        <label>Набор символов<select name="password_charset"><option value="digits">цифры</option><option value="alnum">буквы и цифры</option></select></label>
+      </div>
+      <button class="btn btn-primary" type="submit">Добавить</button>
+    </form>
+  </div>
+  <div class="add-panel" data-add-panel="existing" hidden>
+    <form method="post" action="/admin/events/{{ v.event.id }}/members/add-existing" class="settings-form">
+      <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+      <input type="search" id="existing-search" placeholder="Поиск по логину" aria-label="Поиск пользователей">
+      <div class="admin-actions">
+        <button class="btn btn-secondary btn-sm" type="button" id="existing-select-visible">Выбрать всех видимых</button>
+        <button class="btn btn-secondary btn-sm" type="button" id="existing-clear">Снять выбор</button>
+        <span class="muted" id="existing-count">Выбрано: 0</span>
+      </div>
+      <div class="existing-list" id="existing-list">
+        {% for u in v.all_users %}
+          {% if u.login not in v.member_logins %}
+          <label class="checkbox"><input type="checkbox" name="logins" value="{{ u.login }}"> {{ u.login }}</label>
+          {% endif %}
+        {% endfor %}
+      </div>
+      <div class="wizard-grid">
+        <label>Минимум вопросов<input name="min_questions" type="number" min="0" max="1000" value="0"></label>
+        <label>Максимум вопросов<input name="max_questions" type="number" min="1" max="1000" value="10"></label>
+      </div>
+      <button class="btn btn-primary" type="submit">Добавить выбранных</button>
+    </form>
+  </div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>Ведущий</h2>
+  <p class="muted">Ведущий видит ответы обеих команд и сам их отмечает.</p>
+  <form method="post" action="/admin/events/{{ v.event.id }}/host" class="inline-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <select name="host_login" aria-label="Ведущий">
+      <option value="">админ (по умолчанию)</option>
+      {% for m in v.members %}<option value="{{ m.login }}" {{ 'selected' if m.login == v.host_login }}>{{ m.login }}</option>{% endfor %}
+    </select>
+    <button class="btn btn-secondary" type="submit">Сохранить</button>
+  </form>
+  <div class="admin-actions">
+    <form method="post" action="/admin/events/{{ v.event.id }}/members/add-me" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Добавить меня участником</button></form>
+    <form method="post" action="/admin/events/{{ v.event.id }}/members/login-as-me" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Войти как участник</button></form>
+  </div>
+</section>
+
+<dialog id="delete-selected-dialog" class="admin-dialog">
+  <h2>Удалить выбранных участников?</h2>
+  <p>Вопросы и загрузки выбранных участников будут удалены. Действие необратимо.</p>
+  <div class="dialog-actions">
+    <button class="btn btn-secondary" type="button" data-close>Отмена</button>
+    <button class="btn btn-danger" type="button" onclick="confirmDeleteSelected()">Удалить</button>
+  </div>
+</dialog>
+<script>
+function bulkAction(action) {
+  document.getElementById('bulk-action').value = action;
+  document.getElementById('bulk-form').submit();
+}
+function openDeleteSelected() {
+  const selected = document.querySelectorAll('input[name="logins"]:checked').length;
+  if (!selected) { alert('Выберите участников'); return; }
+  document.getElementById('delete-selected-dialog').showModal();
+}
+function confirmDeleteSelected() {
+  document.getElementById('delete-selected-dialog').close();
+  bulkAction('delete');
+}
+document.getElementById('select-all')?.addEventListener('change', function () {
+  document.querySelectorAll('input[name="logins"]').forEach((el) => { el.checked = this.checked; });
+});
+document.querySelectorAll('[data-add-tab]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('[data-add-panel]').forEach((p) => { p.hidden = p.dataset.addPanel !== btn.dataset.addTab; });
+    document.querySelectorAll('[data-add-tab]').forEach((b) => { b.classList.toggle('active', b === btn); });
+  });
+});
+const existingSearch = document.getElementById('existing-search');
+const existingList = document.getElementById('existing-list');
+const existingCount = document.getElementById('existing-count');
+function visibleExisting() {
+  return Array.from(existingList.querySelectorAll('label')).filter((el) => !el.hidden);
+}
+function updateExistingCount() {
+  const n = existingList.querySelectorAll('input[name="logins"]:checked').length;
+  existingCount.textContent = 'Выбрано: ' + n;
+}
+existingSearch?.addEventListener('input', () => {
+  const q = existingSearch.value.toLowerCase();
+  existingList.querySelectorAll('label').forEach((el) => {
+    el.hidden = q && !el.textContent.toLowerCase().includes(q);
+  });
+});
+document.getElementById('existing-select-visible')?.addEventListener('click', () => {
+  visibleExisting().forEach((el) => { el.querySelector('input').checked = true; });
+  updateExistingCount();
+});
+document.getElementById('existing-clear')?.addEventListener('click', () => {
+  existingList.querySelectorAll('input').forEach((el) => { el.checked = false; });
+  updateExistingCount();
+});
+existingList?.addEventListener('change', updateExistingCount);
+</script>
+{% elif v.tab == 'questions' %}
+<section class="panel">
+  <h2>Приём вопросов</h2>
+  <p>Приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b> · вопросов: <b>{{ v.questions }}</b> · участников: <b>{{ v.members|length }}</b></p>
+  <div class="admin-actions">
+    {% if v.intake_open %}
+    <form method="post" action="/admin/events/{{ v.event.id }}/intake/close" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-primary" type="submit">Остановить приём</button></form>
+    {% elif v.phase == 'SETUP' %}
+    <form method="post" action="/admin/events/{{ v.event.id }}/intake/open" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Возобновить приём</button></form>
+    <form method="post" action="/admin/events/{{ v.event.id }}/intake/rebuild" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Собрать заново</button></form>
+    {% else %}
+    <p class="notice">Игра уже идёт: пересборка и возобновление приёма недоступны до сброса.</p>
+    <button class="btn btn-danger" type="button" data-confirm="Сбросить игру? Ответы, отметки и обвинения будут удалены." data-action="/admin/events/{{ v.event.id }}/reset">Сбросить игру</button>
+    {% endif %}
+  </div>
+  {% if v.round_sizes %}<p>Раунды: {{ v.rounds_count }} (размеры: {{ v.round_sizes|join(', ') }})</p>{% endif %}
+  <h3>Прогресс участников</h3>
+  {% if v.members %}
+  <table class="data-table">
+    <thead><tr><th>Участник</th><th>Вопросов</th><th>Лимит</th><th>Статус</th></tr></thead>
+    <tbody>
+      {% for m in v.members %}
+      <tr><td>{{ m.login }}</td><td>{{ m.count }}</td><td>{{ m.min }}–{{ m.max }}</td>
+        <td>{% if m.below_min %}<span class="badge badge-warn">меньше минимума</span>{% else %}<span class="badge badge-ok">норма</span>{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<div class="empty-state">Участников пока нет.</div>{% endif %}
+  <div class="spoiler-warning">
+    <p><b>Внимание:</b> на экране просмотра видны вопросы и ответы всех участников. Если вы играете, это раскроет их.</p>
+    <a class="btn btn-primary" href="/admin/events/{{ v.event.id }}/questions-preview">Просмотр вопросов</a>
+  </div>
 </section>
 {% elif v.tab == 'settings' %}
 <section class="panel">
   <h2>Настройки</h2>
-  <p class="muted">Изменение настроек и правил доступно только в фазе SETUP.</p>
+  <p class="muted">Изменение настроек и правил доступно только в фазе подготовки.</p>
   <form method="post" action="/admin/events/{{ v.event.id }}/settings" class="settings-form">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <label>Название<input name="name" value="{{ v.event.name }}"></label>
@@ -108,10 +299,17 @@
   </div>
 </section>
 {% endif %}
+<script>
+document.querySelectorAll('time[data-ts]').forEach(function (el) {
+  const d = new Date(parseFloat(el.dataset.ts) * 1000);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'локальное время';
+  el.textContent = d.toLocaleString('ru-RU') + ' (' + zone + ')';
+});
+</script>
 <dialog id="delete-dialog" class="admin-dialog">
   <form method="post" action="/admin/events/__ID__/delete" id="delete-form">
     <h2>Удалить мероприятие?</h2>
-    <p>Записанные вручную файлы останутся на диске. Для подтверждения введите id: <b id="delete-id-label"></b></p>
+    <p>Папка мероприятия, загрузки и публичные картинки будут удалены. Для подтверждения введите id: <b id="delete-id-label"></b></p>
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <input name="confirm_id" id="delete-confirm" autocomplete="off" placeholder="id мероприятия">
     <div class="dialog-actions">

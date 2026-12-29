@@ -1,0 +1,4 @@
+{# Статус выбора крота: «Принято» / «Пропуск принят» / ошибка. Для игрока — внутри v.mole, для ведущего — v.done #}
+{% set done = v.mole.done if v.mole is defined else v.done %}
+{% if v.error %}<span class="error-text" role="alert">{{ v.error }}</span>
+{% elif done %}<p class="ok mole-ok">{% if done == 'skipped' %}Пропуск принят{% else %}Принято{% endif %}</p>{% endif %}

@@ -61,18 +61,6 @@ def admin_post(server, path: str, data: dict | None = None):
         return client.post(path, data=payload)
 
 
-def current_slug(server) -> str:
-    """Актуальный slug ведущего (меняется командой «Перевыпустить QR ведущего»)."""
-    import httpx
-
-    with httpx.Client(base_url=server["base"], follow_redirects=False) as client:
-        _login(client)
-        html = client.get("/admin/events/mock").text
-    m = re.search(r'href="/e/mock/h/([A-Za-z0-9_-]+)"', html)
-    assert m is not None, "на странице админки нет ссылки ведущего"
-    return m.group(1)
-
-
 def _browsers_ready() -> bool:
     try:
         from playwright.sync_api import sync_playwright
@@ -139,10 +127,8 @@ def server(tmp_path_factory):
             r = client.post("/admin/mock", data={"id": "mock", "_csrf": _csrf(client)})
             assert r.status_code in (200, 303), r.status_code
             page = client.get("/admin/events/mock").text
-        m = re.search(r'href="/e/mock/h/([A-Za-z0-9_-]+)"', page)
-        assert m is not None, page[:200]
-        slug = m.group(1)
-        yield {"base": base, "slug": slug}
+        assert "/e/mock/host" in page, page[:200]
+        yield {"base": base}
     finally:
         proc.terminate()
         try:

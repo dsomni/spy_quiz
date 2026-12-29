@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Админка — ЧГК с кротами{% endblock %}</title>
 <link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/ui.css">
 <link rel="stylesheet" href="/static/admin.css">
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/admin.js" defer></script>
@@ -13,6 +14,10 @@
 <a class="skip-link" href="#admin-main">К содержанию</a>
 <header class="admin-topbar">
   <a class="admin-brand" href="/admin">ЧГК с кротами <span>админка</span></a>
+  <nav class="admin-nav">
+    <a href="/admin">Мероприятия</a>
+    <a href="/">Играть как участник</a>
+  </nav>
   <div class="admin-topbar-right">
     <span class="admin-user">{{ v.admin_username }}</span>
     <form method="post" action="/admin/logout">
@@ -29,5 +34,17 @@
 <main class="admin-main" id="admin-main">
 {% block content %}{% endblock %}
 </main>
+<dialog id="confirm-dialog" class="admin-dialog">
+  <form method="post" id="confirm-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <input type="hidden" name="id" id="confirm-id" value="">
+    <p id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button class="btn btn-secondary" type="button" data-close>Отмена</button>
+      <button class="btn btn-danger" type="submit">Подтвердить</button>
+    </div>
+  </form>
+</dialog>
+{% block scripts %}{% endblock %}
 </body>
 </html>

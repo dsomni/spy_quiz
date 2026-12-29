@@ -23,24 +23,29 @@ def load_env(path: Path | None = None) -> bool:
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
+# Ограничение попыток входа (ТЗ 4.5): скользящее окно и порог блокировки.
+LOGIN_WINDOW_SEC = 60
+LOGIN_MAX_FAILS = 10
+# Лимиты загрузок (ТЗ 11): архив целиком и распакованный.
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+MAX_IMPORT_BYTES = 500 * 1024 * 1024
+MAX_UNPACKED_BYTES = 200 * 1024 * 1024
+
 
 def _host_of(url: str) -> str:
     return url.split("//", 1)[-1].split("/", 1)[0].rsplit(":", 1)[0].strip("[]")
 
 
-def warn_if_loopback(url: str, out=None) -> bool:
+def warn_if_loopback(url: str) -> bool:
     """Предупреждение, если QR ведёт только на этот компьютер. Возвращает True, если выведено."""
     host = _host_of(url)
     if not (host in ("localhost", "::1") or host.startswith("127.")):
         return False
-    message = (
-        f"ВНИМАНИЕ: адрес для QR {url} доступен только на этом компьютере — телефоны "
-        "не откроют ссылку. Задайте PUBLIC_URL=http://<адрес-сервера>:<порт>."
+    log.warning(
+        "ВНИМАНИЕ: адрес для QR %s доступен только на этом компьютере — телефоны "
+        "не откроют ссылку. Задайте PUBLIC_URL=http://<адрес-сервера>:<порт>.",
+        url,
     )
-    if out is None:
-        log.warning(message)
-    else:
-        print(message, file=out, flush=True)
     return True
 
 

@@ -75,5 +75,41 @@
     return { teamByRound, teamTotal, personal, accusation, total, winners };
   }
 
-  window.Scoring = { CORRECT_ACCUSER, CORRECT_AUTHOR, WRONG_ACCUSER, authorPoints, compute, slipIsValid };
+  /* Очки игроков за один вопрос: командные (+1 каждому игроку команды с true, если отмечены обе),
+     личные автора (authorPoints), обвинения по валидным листкам с slip.q == q.num. */
+  function questionPoints(pub, secret, state, q) {
+    const players = state.players.filter((p) => p.team === 1 || p.team === 2);
+    const teamOf = new Map(players.map((p) => [p.login, p.team]));
+    const res = {};
+    for (const p of players) res[p.login] = 0;
+    const m1 = state.marks[q.key + '|1'], m2 = state.marks[q.key + '|2'];
+    if (m1 !== undefined && m2 !== undefined) {
+      for (const t of [1, 2]) {
+        if (!state.marks[q.key + '|' + t]) continue;
+        for (const p of players) if (p.team === t) res[p.login] += 1;
+      }
+      const author = secret.authors[q.key];
+      if (author !== undefined && teamOf.has(author)) {
+        const own = teamOf.get(author), enemy = own === 1 ? 2 : 1;
+        res[author] += authorPoints(!!state.marks[q.key + '|' + own], !!state.marks[q.key + '|' + enemy]);
+      }
+    }
+    for (const key of Object.keys(state.slips || {})) {
+      const sep = key.indexOf('|');
+      const roundNo = Number(key.slice(0, sep)), login = key.slice(sep + 1);
+      const slip = state.slips[key];
+      if (!slipIsValid(pub, secret, state, roundNo, login, slip, teamOf)) continue;
+      if (slip.q !== q.num) continue;
+      const author = secret.authors['q' + slip.q];
+      if (author === slip.suspect) {
+        res[login] += CORRECT_ACCUSER;
+        res[slip.suspect] += CORRECT_AUTHOR;
+      } else {
+        res[login] += WRONG_ACCUSER;
+      }
+    }
+    return res;
+  }
+
+  window.Scoring = { CORRECT_ACCUSER, CORRECT_AUTHOR, WRONG_ACCUSER, authorPoints, compute, questionPoints, slipIsValid };
 })();

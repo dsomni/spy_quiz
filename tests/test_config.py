@@ -59,7 +59,9 @@ def test_dotenv_file_is_loaded_and_real_env_wins(tmp_path, monkeypatch):
     assert config.load_env(tmp_path / "missing.env") is False
 
 
-def test_startup_warns_about_loopback(monkeypatch, capsys, tmp_path):
+def test_startup_warns_about_loopback(monkeypatch, caplog, tmp_path):
+    import logging
+
     from fastapi.testclient import TestClient
 
     from app.main import app
@@ -69,6 +71,25 @@ def test_startup_warns_about_loopback(monkeypatch, capsys, tmp_path):
         "settings",
         config.Settings(8000, tmp_path, tmp_path, "http://localhost:8000"),
     )
-    with TestClient(app):
-        out = capsys.readouterr().out
-    assert "ВНИМАНИЕ" in out and "PUBLIC_URL" in out
+    with caplog.at_level(logging.WARNING, logger="spy_quiz"), TestClient(app):
+        pass
+    assert "ВНИМАНИЕ" in caplog.text and "PUBLIC_URL" in caplog.text
+
+
+def test_healthz_without_database(tmp_path, monkeypatch):
+    """/healthz отвечает 200 ok без БД — для Docker HEALTHCHECK."""
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+
+    settings = Settings(
+        port=8000,
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://t",
+    )
+    monkeypatch.setattr(config, "settings", settings)
+    with TestClient(create_app()) as client:
+        r = client.get("/healthz")
+        assert r.status_code == 200 and r.text == "ok"
+        assert r.headers["content-type"].startswith("text/plain")

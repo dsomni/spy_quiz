@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block title %}{{ v.title }} — {{ v.event.name }}{% endblock %}
+{% block bodyclass %}form-page{% endblock %}
+{% block body %}
+{% from '_nav.html' import nav %}
+<header class="phead">{{ nav(v, back=('Назад к вопросам', '/e/' ~ v.event.id ~ '/questions')) }}</header>
+<main class="app question-page">
+  <h1>{{ v.title }}</h1>
+  <p class="muted questions-progress">Вопросов: <b>{{ v.count }}</b> из {{ v.min_questions }}–{{ v.max_questions }}</p>
+  {% if v.error %}<div class="error" role="alert">{{ v.error }}</div>{% endif %}
+  <form method="post" action="{{ '/e/' ~ v.event.id ~ '/questions/' ~ v.q.idx if v.q else '/e/' ~ v.event.id ~ '/questions/new' }}" enctype="multipart/form-data" class="question-form" id="question-form" data-preview-url="/e/{{ v.event.id }}/questions/preview">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <input type="hidden" name="idx" value="{{ v.q.idx if v.q else '' }}">
+    <label>Текст вопроса *<textarea name="question_md" maxlength="4000" rows="6" required>{{ v.form.question_md }}</textarea>
+      <span class="hint">Markdown: <code># Заголовок</code>, <code>## Подзаголовок</code>, <code>**жирный**</code>, <code>- пункт</code>, <code>1. пункт</code></span>
+    </label>
+    <label>Картинка к вопросу (PNG/JPEG/GIF/WebP, до 5 МБ)<input type="file" name="question_image" accept=".png,.jpg,.jpeg,.gif,.webp"></label>
+    {% if v.q_image_url %}
+    <img class="qimg form-image" src="{{ v.q_image_url }}" alt="Картинка вопроса">
+    <label class="checkbox"><input type="checkbox" name="remove_question_image" value="1"> удалить картинку вопроса</label>
+    {% endif %}
+    <label>Ответ *<textarea name="answer_md" maxlength="1000" rows="4" required>{{ v.form.answer_md }}</textarea></label>
+    <label>Зачётные ответы (по одному в строке)<textarea name="accepted_md" maxlength="1000" rows="4">{{ v.form.accepted_md }}</textarea></label>
+    <label>Комментарий<textarea name="comment_md" maxlength="4000" rows="4">{{ v.form.comment_md }}</textarea></label>
+    <label>Картинка к ответу (до 5 МБ)<input type="file" name="answer_image" accept=".png,.jpg,.jpeg,.gif,.webp"></label>
+    {% if v.a_image_url %}
+    <img class="qimg form-image" src="{{ v.a_image_url }}" alt="Картинка ответа">
+    <label class="checkbox"><input type="checkbox" name="remove_answer_image" value="1"> удалить картинку ответа</label>
+    {% endif %}
+    <label>Время на обсуждение, сек (15–300; пусто = 60)<input name="time_sec" type="number" min="15" max="300" value="{{ v.form.time_sec }}"></label>
+    <div class="row">
+      <button type="submit" class="primary">Сохранить</button>
+      <button type="button" class="secondary" id="preview-btn">Превью</button>
+    </div>
+  </form>
+  <section class="preview-section" id="preview-section" hidden>
+    <h2>Превью «как на ТВ»</h2>
+    <div class="preview-bar">
+      <button type="button" class="btn btn-secondary" data-preview-view="question">Вопрос</button>
+      <button type="button" class="btn btn-secondary" data-preview-view="review">Разбор</button>
+      <span class="muted" id="preview-status"></span>
+    </div>
+    <div class="tv-preview" id="tv-preview"><iframe id="preview-frame" title="Превью вопроса"></iframe></div>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}<script src="/static/questions.js"></script>{% endblock %}

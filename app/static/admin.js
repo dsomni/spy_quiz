@@ -18,13 +18,19 @@
     if (input) input.focus();
   }
 
-  const previewBtn = document.querySelector('[data-open-preview]');
-  if (previewBtn) {
-    previewBtn.addEventListener('click', () => {
-      const d = document.getElementById('preview-dialog');
-      if (d) d.showModal();
-    });
-  }
+  const confirmDialog = document.getElementById('confirm-dialog');
+  const confirmForm = document.getElementById('confirm-form');
+  const confirmText = document.getElementById('confirm-text');
+  const confirmId = document.getElementById('confirm-id');
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-confirm]');
+    if (!b) return;
+    e.preventDefault();
+    if (confirmForm) confirmForm.action = b.dataset.action;
+    if (confirmText) confirmText.textContent = b.dataset.confirm;
+    if (confirmId) confirmId.value = b.dataset.id || '';
+    confirmDialog?.showModal();
+  });
 
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-delete]');
@@ -37,40 +43,6 @@
       const d = e.target.closest('dialog');
       if (d) d.close();
     }
-  });
-
-  // Загрузка файлов: XHR даёт прогресс, а ответ 303 подставляется в текущий
-  // документ, чтобы flash-сообщение из сессии не терялось при отдельном переходе.
-  document.addEventListener('submit', (e) => {
-    const form = e.target.closest('form[data-upload]');
-    if (!form) return;
-    e.preventDefault();
-    const progress = form.querySelector('.upload-progress');
-    const xhr = new XMLHttpRequest();
-    xhr.open(form.method || 'post', form.action);
-    xhr.upload.onprogress = (ev) => {
-      if (progress && ev.lengthComputable) {
-        progress.hidden = false;
-        progress.value = Math.round((ev.loaded / ev.total) * 100);
-      }
-    };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 400) {
-        const html = xhr.responseText;
-        history.replaceState(null, '', xhr.responseURL || window.location.href);
-        document.open();
-        document.write(html);
-        document.close();
-      } else {
-        if (progress) progress.hidden = true;
-        window.location.reload();
-      }
-    };
-    xhr.onerror = () => {
-      if (progress) progress.hidden = true;
-      window.location.reload();
-    };
-    xhr.send(new FormData(form));
   });
 
   const deleteForm = document.getElementById('delete-form');

@@ -8,6 +8,7 @@
 import base64
 import json
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -26,7 +27,9 @@ LOGIN_RE = {u: re.compile(rf"(?<![A-Za-z0-9_]){u}(?![A-Za-z0-9_])") for u in AUT
 @pytest.fixture
 def mock(tmp_path):
     db = Database(tmp_path / "g.db")
-    ev = create_mock_event(db, tmp_path / "events")
+    events = tmp_path / "events"
+    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
+    ev = create_mock_event(settings, db)
     data = event_data(tmp_path / "events", ev)
     return ev, data, rules_text(tmp_path / "events", "mock"), tmp_path
 

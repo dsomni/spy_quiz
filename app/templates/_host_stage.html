@@ -1,4 +1,4 @@
-{% if v.error %}<div class="error">{{ v.error }}</div>{% endif %}
+{% if v.error %}<div class="error host-error" role="alert">{{ v.error }}</div>{% endif %}
 {% if v.host.warnings %}<details class="warn"><summary>Предупреждения импорта</summary><ul>{% for w in v.host.warnings %}<li>{{ w.id }}: {{ w.problem }}</li>{% endfor %}</ul></details>{% endif %}
 <section class="host-stage">
 {% macro cmd(label, name, delta=none, on=none, confirm=none) -%}
@@ -10,22 +10,11 @@
 {% if v.phase == 'SETUP' %}
   <h1>Лобби</h1>
   {% if v.host.missing_authors %}
-  <p class="warn-inline" role="status">Авторы не в игре: {% for a in v.host.missing_authors %}<b>{{ a }}</b>{{ ", " if not loop.last }}{% endfor %} — их вопросы играют, но личные очки и обвинения по ним невозможны. Добавьте игрока и распределите его по команде.</p>
+  <p class="warn-inline" role="status">Авторы без команды: {% for a in v.host.missing_authors %}<b>{{ a }}</b>{{ ", " if not loop.last }}{% endfor %} — их вопросы играют, но личные очки и обвинения по ним невозможны. Распределите их по командам.</p>
   {% endif %}
   <div class="qr-row">
-    {% if v.qr_host_src %}<div><img class="qr-mini qr" id="qr-host" src="{{ v.qr_host_src }}" alt="QR ведущего"><div class="muted url">{{ v.host_url }}</div></div>{% endif %}
     <div><img class="qr-mini qr" id="qr-join" src="{{ v.qr_join_src }}" alt="QR игроков"><div class="muted url">{{ v.join_url }}</div></div>
   </div>
-  <div class="row">
-    {% if v.host.qr_visible %}{{ cmd('Скрыть QR ведущего на ТВ', 'hide_qr') }}{% endif %}
-    {{ cmd('Перевыпустить QR ведущего', 'regen_slug') }}
-  </div>
-  {% if v.host.pending %}
-  <h2>Новые игроки</h2>
-  {% for login in v.host.pending %}<div class="row"><span>{{ login }}</span>
-    <form class="cmd" hx-post="{{ v.cmd_url }}/approve_player" hx-target="#app" hx-swap="morph:outerHTML"><input type="hidden" name="login" value="{{ login }}"><button>Принять</button></form>
-    <form class="cmd" hx-post="{{ v.cmd_url }}/reject_player" hx-target="#app" hx-swap="morph:outerHTML"><input type="hidden" name="login" value="{{ login }}"><button class="danger">Отклонить</button></form></div>{% endfor %}
-  {% endif %}
   <h2>Команды</h2>
   <form class="cmd teams-form" hx-post="{{ v.cmd_url }}/set_team_name" hx-target="#app" hx-swap="morph:outerHTML">
     <input name="name" data-keep aria-label="Название команды 1" value="{{ v.teams[0].name if v.teams else '' }}" placeholder="Команда 1"><input type="hidden" name="team" value="1"><button>Сохранить</button>
@@ -34,15 +23,17 @@
     <input name="name" data-keep aria-label="Название команды 2" value="{{ v.teams[1].name if v.teams|length > 1 else '' }}" placeholder="Команда 2"><input type="hidden" name="team" value="2"><button>Сохранить</button>
   </form>
   <table class="roster">
+    <thead><tr><th>Логин</th><th>Команда</th><th>Капитан</th></tr></thead>
+    <tbody>
     {% for p in v.players %}
     <tr><td>{{ p.login }}{% if not p.team %} <span class="tag">без команды</span>{% endif %}</td>
-      <td><form class="cmd" hx-post="{{ v.cmd_url }}/assign_team" hx-target="#app" hx-swap="morph:outerHTML"><input type="hidden" name="login" value="{{ p.login }}">
-        <select name="team"><option value="">—</option><option value="1" {{ 'selected' if p.team == 1 }}>Команда 1</option><option value="2" {{ 'selected' if p.team == 2 }}>Команда 2</option></select><button>В команду</button></form></td>
-      <td><form class="cmd" hx-post="{{ v.cmd_url }}/set_captain" hx-target="#app" hx-swap="morph:outerHTML"><input type="hidden" name="login" value="{{ p.login }}"><input type="hidden" name="captain" value="{{ '0' if p.is_captain else '1' }}"><button>{{ 'Капитан ✓' if p.is_captain else 'Капитан' }}</button></form></td></tr>
+      <td><form class="cmd"><input type="hidden" name="login" value="{{ p.login }}">
+        <select name="team" aria-label="Команда игрока {{ p.login }}" hx-post="{{ v.cmd_url }}/assign_team" hx-trigger="change" hx-target="#app" hx-swap="morph:outerHTML"><option value="">—</option><option value="1" {{ 'selected' if p.team == 1 }}>{{ v.teams[0].name if v.teams else 'Команда 1' }}</option><option value="2" {{ 'selected' if p.team == 2 }}>{{ v.teams[1].name if v.teams|length > 1 else 'Команда 2' }}</option></select></form></td>
+      <td><form class="cmd" hx-post="{{ v.cmd_url }}/set_captain" hx-target="#app" hx-swap="morph:outerHTML"><input type="hidden" name="login" value="{{ p.login }}"><input type="hidden" name="captain" value="{{ '0' if p.is_captain else '1' }}"><button class="{{ 'on' if p.is_captain }}" {{ 'disabled' if not p.team }}>{{ 'Капитан ✓' if p.is_captain else 'Сделать капитаном' }}</button></form></td></tr>
     {% endfor %}
+    </tbody>
   </table>
   <div class="row">{{ cmd('Разбросать случайно', 'draw_teams') }}</div>
-  <form class="cmd" hx-post="{{ v.cmd_url }}/add_player" hx-target="#app" hx-swap="morph:outerHTML"><input name="login" data-keep aria-label="Логин нового игрока" placeholder="логин нового игрока"><button>Добавить игрока</button></form>
   {{ cmd('Начать игру', 'start_game') }}
 {% elif v.phase == 'READY' %}
   <h1>Раунд {{ v.round }} из {{ v.rounds_total }}</h1>
@@ -61,11 +52,25 @@
   {{ cmd('К следующему вопросу' if v.pos < v.pos_total else 'К выбору крота', 'next') }}
 {% elif v.phase == 'MOLE' %}
   <h1>Выбор крота</h1><p class="big-num">Готово {{ v.mole.ready }}/{{ v.mole.total }}</p>
+  {% if v.me and v.me.team %}
+  <section class="host-mole" id="host-mole" aria-label="Ваш выбор крота">
+    <h2>Ваш выбор крота</h2>
+    {% if v.mole.token_left is not none %}<p class="muted">Жетон раунда: {{ v.mole.token_left }}/1</p>{% endif %}
+    <div id="mole-status" role="status" aria-live="polite">{% include '_mole_status.html' %}</div>
+    {% if not v.mole.done %}{% with status_mode=true, action_base='/e/' ~ v.event_id ~ '/play', target='#mole-status', swap='innerHTML' %}{% include '_mole_form.html' %}{% endwith %}{% endif %}
+  </section>
+  {% else %}
+  <p class="muted host-mole-hint">Вы не играете</p>
+  {% endif %}
   {{ cmd('К проверке', 'to_review') }}
 {% elif v.phase == 'REVIEW' %}
   {% set r = v.review %}
-  <div class="qhead"><span class="qnum">№{{ r.num }}</span><span class="muted">{{ r.title }}</span></div>
-  <div class="answer-box"><b>Эталон:</b> {{ r.answer_html|safe }} {% if r.comment_html|striptags|trim %}<div class="comment">{{ r.comment_html|safe }}</div>{% endif %}</div>
+  <div class="host-question">
+    <div class="qhead"><span class="qnum">№{{ r.num }}</span><span class="muted">{{ r.title }}</span></div>
+    <div class="review-question"><div class="qtext">{{ r.html|safe }}</div>{% if r.image %}<img class="qimg" src="{{ r.image }}" alt="Картинка вопроса">{% endif %}</div>
+    <div class="answer-box"><b>Эталон:</b> {{ r.answer_html|safe }} {% if r.comment_html|striptags|trim %}<div class="comment">{{ r.comment_html|safe }}</div>{% endif %}
+      {% if r.answer_image %}<img class="qimg" src="{{ r.answer_image }}" alt="Картинка ответа">{% endif %}</div>
+  </div>
   {% set incomplete = r.teams|selectattr('correct', 'none')|list %}
   {% if incomplete %}
   <p class="warn-inline" role="status">Очки по вопросу не засчитываются, пока не отмечены обе команды{% if incomplete|length == 1 %}: не отмечена команда {{ incomplete[0].name }}{% endif %}.</p>
@@ -85,16 +90,16 @@
   <div class="row">{{ cmd('Дальше', 'recap_next') }}{{ cmd('Авто: выкл' if v.recap.auto else 'Авто (шаг каждые 5 с)', 'recap_auto', on=('0' if v.recap.auto else '1')) }}</div>
 {% elif v.phase == 'TOTALS' %}
   <div class="host-question">{% include '_stage.html' %}</div>
-  <div class="row"><a class="btn" href="{{ v.cmd_url }}/../totals.csv" download>Скачать итоги (CSV)</a></div>
+  <div class="row"><a class="btn" href="{{ v.base }}/totals.csv" download>Скачать итоги (CSV)</a></div>
 {% endif %}
 </section>
 <div class="host-footer">
   {% if v.host.fallback_ready %}
-  <a class="btn" href="{{ v.host_base }}/fallback/game.html" download>Резервный комплект (HTML)</a>
+  <a class="btn" href="{{ v.base }}/fallback/game.html" download>Резервный комплект (HTML)</a>
   {% if v.host.state_ready %}
-  <a class="btn" href="{{ v.host_base }}/fallback/state.json" download>Файл состояния (JSON)</a>
+  <a class="btn" href="{{ v.base }}/fallback/state.json" download>Файл состояния (JSON)</a>
   {% endif %}
   {% endif %}
-  <form class="cmd" hx-post="{{ v.host_base }}/fallback" hx-confirm="Пересоздать резервный HTML-файл? Скачанную ранее копию придётся заменить." hx-target="#app" hx-swap="morph:outerHTML"><button class="btn">{{ 'Пересоздать комплект' if v.host.fallback_ready else 'Создать резервный комплект' }}</button></form>
+  <form class="cmd" hx-post="{{ v.base }}/fallback" hx-confirm="Пересоздать резервный HTML-файл? Скачанную ранее копию придётся заменить." hx-target="#app" hx-swap="morph:outerHTML"><button class="btn">{{ 'Пересоздать комплект' if v.host.fallback_ready else 'Создать резервный комплект' }}</button></form>
   {% if v.phase != 'SETUP' %}<form class="cmd" hx-post="{{ v.cmd_url }}/reset" hx-confirm="Сбросить игру? Ответы, отметки и обвинения будут удалены." hx-target="#app" hx-swap="morph:outerHTML"><button class="danger">Сбросить игру</button></form>{% endif %}
 </div>

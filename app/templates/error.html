@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% from '_nav.html' import nav %}
+{% block title %}{{ v.title }} — ЧГК с кротами{% endblock %}
+{% block bodyclass %}error-page{% endblock %}
+{% block body %}
+<header class="phead">{{ nav(v) }}</header>
+<main class="app error-page-main">
+  <p class="muted error-code">Ошибка {{ v.status_code }}</p>
+  <h1>{{ v.title }}</h1>
+  <p class="error-message">{{ v.message|safe }}</p>
+  <div class="actions error-actions">
+    <a class="btn btn-secondary" href="/">На главную</a>
+    {% if not v.user %}<a class="btn btn-primary" href="/?next={{ v.next }}">Войти</a>{% endif %}
+  </div>
+</main>
+{% endblock %}

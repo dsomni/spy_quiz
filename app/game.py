@@ -12,9 +12,16 @@ from pathlib import Path
 
 from . import scoring
 from .db import Database
-from .loader import LOGIN_RE, Question
+from .loader import Question
 from .sanitize import text_of
-from .service import EventData, RuleError, event_data, publish_images, rules_text
+from .service import (
+    DEFAULT_TEAM_NAMES,
+    EventData,
+    RuleError,
+    event_data,
+    publish_images,
+    rules_text,
+)
 
 LOCK = threading.RLock()
 ANSWER_WINDOW = 10.0
@@ -30,7 +37,6 @@ class Player:
     login: str
     team: int | None = None
     is_captain: bool = False
-    status: str = "active"  # active | pending
 
 
 @dataclass
@@ -53,7 +59,6 @@ class Game:
     deadline_ts: float | None = None
     paused_left: float | None = None
     auto_step_ts: float | None = None
-    host_qr_visible: bool = True
     version: int = 0
     teams: dict[int, str] = field(default_factory=dict)
     players: list[Player] = field(default_factory=list)
@@ -79,9 +84,14 @@ class Game:
         )
         g.data.warnings.extend(image_warnings)
         g.teams = db.list_teams(event_id)
+        # команды 1 и 2 существуют всегда: до «Сохранить» названия их нельзя выбрать,
+        # а отметки «Верно/Неверно» не должны падать с «нет такой команды»
+        for idx, default_name in enumerate(DEFAULT_TEAM_NAMES, start=1):
+            if idx not in g.teams:
+                g.teams[idx] = default_name
+                db.set_team(event_id, idx, default_name)
         g.players = [
-            Player(p["login"], p["team"], bool(p["is_captain"]), p["status"])
-            for p in db.list_players(event_id)
+            Player(p["login"], p["team"], bool(p["is_captain"])) for p in db.list_players(event_id)
         ]
         g.answers = db.list_answers(event_id)
         g.marks = db.list_marks(event_id)
@@ -99,7 +109,6 @@ class Game:
             g.deadline_ts = row["deadline_ts"]
             g.paused_left = row["paused_left"]
             g.auto_step_ts = row["auto_step_ts"]
-            g.host_qr_visible = bool(row["host_qr_visible"])
             g.version = row["version"] or 0
         return g
 
@@ -120,7 +129,6 @@ class Game:
             deadline_ts=self.deadline_ts,
             paused_left=self.paused_left,
             auto_step_ts=self.auto_step_ts,
-            host_qr_visible=int(self.host_qr_visible),
             version=self.version,
         )
 
@@ -129,7 +137,6 @@ class Game:
         self.phase, self.round, self.pos, self.step = "SETUP", None, None, 0
         self.deadline_ts = self.paused_left = self.auto_step_ts = None
         self.answers, self.marks, self.accusations, self.skips = {}, {}, [], set()
-        self.host_qr_visible = True
         db.clear_game(self.event["id"])
 
     # ---------- справочные ----------
@@ -137,13 +144,13 @@ class Game:
         return next((p for p in self.players if p.login == login), None)
 
     def has_questions(self, login: str) -> bool:
-        return login in self.data.authors
+        """Автор ли игрок: логины сравниваются без регистра и пробелов (questions.json могли
+        собрать вручную)."""
+        key = login.strip().lower()
+        return any(a.strip().lower() == key for a in self.data.authors)
 
     def active_players(self) -> list[Player]:
-        return [p for p in self.players if p.status == "active"]
-
-    def pending_players(self) -> list[Player]:
-        return [p for p in self.players if p.status == "pending"]
+        return list(self.players)
 
     def team_players(self, idx: int) -> list[Player]:
         return [p for p in self.active_players() if p.team == idx]
@@ -258,20 +265,6 @@ class Game:
         self.auto_step_ts = None
         return False
 
-    # ---------- игроки ----------
-    def join(self, db: Database, login: str) -> Player:
-        login = (login or "").strip().lower()
-        if not LOGIN_RE.match(login) or len(login) > 40:
-            raise RuleError("логин: латинские буквы, цифры, точка, дефис, подчёркивание")
-        p = self.player(login)
-        if p is not None:
-            return p
-        p = Player(login, status="active" if self.has_questions(login) else "pending")
-        self.players.append(p)
-        db.upsert_player(self.event["id"], login, status=p.status)
-        self.save(db)
-        return p
-
 
 # ---------- команды ----------
 def _team_exists(g: Game, idx: int) -> None:
@@ -306,8 +299,8 @@ def _login(args: dict, key: str = "login") -> str:
 
 def _require_active(g: Game, login: str) -> Player:
     p = g.player(login)
-    if p is None or p.status != "active":
-        raise RuleError("игрок не найден или не подтверждён")
+    if p is None:
+        raise RuleError("игрок не найден")
     return p
 
 
@@ -329,10 +322,12 @@ def _assign_team(db: Database, g: Game, args: dict, now: float) -> None:
     team = int(team) if team not in (None, "") else None
     if team is not None:
         _team_exists(g, team)
+    if team != p.team:
+        p.is_captain = False
     p.team = team
     if team is None:
         p.is_captain = False
-    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain, p.status)
+    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain)
 
 
 def _set_captain(db: Database, g: Game, args: dict, now: float) -> None:
@@ -345,9 +340,9 @@ def _set_captain(db: Database, g: Game, args: dict, now: float) -> None:
         for other in g.players:
             if other.team == p.team and other.is_captain and other.login != p.login:
                 other.is_captain = False  # капитан в команде один
-                db.upsert_player(g.event["id"], other.login, other.team, False, other.status)
+                db.upsert_player(g.event["id"], other.login, other.team, False)
         p.is_captain = True
-    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain, p.status)
+    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain)
 
 
 def _draw_teams(db: Database, g: Game, args: dict, now: float) -> None:
@@ -357,33 +352,13 @@ def _draw_teams(db: Database, g: Game, args: dict, now: float) -> None:
     random.SystemRandom().shuffle(players)
     for idx in (1, 2):
         if idx not in g.teams:
-            g.teams[idx] = f"Команда {idx}"
+            g.teams[idx] = DEFAULT_TEAM_NAMES[idx - 1]
             db.set_team(g.event["id"], idx, g.teams[idx])
     half = (len(players) + 1) // 2
     for i, p in enumerate(players):
         p.team = 1 if i < half else 2
         p.is_captain = False
-        db.upsert_player(g.event["id"], p.login, p.team, False, p.status)
-
-
-def _approve_player(db: Database, g: Game, args: dict, now: float) -> None:
-    p = g.player(_login(args))
-    if p is None or p.status != "pending":
-        raise RuleError("игрок не ожидает подтверждения")
-    p.status = "active"
-    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain, "active")
-
-
-def _reject_player(db: Database, g: Game, args: dict, now: float) -> None:
-    p = g.player(_login(args))
-    if p is None or p.status != "pending":
-        raise RuleError("игрок не ожидает подтверждения")
-    g.players.remove(p)
-    db.delete_player(g.event["id"], p.login)
-
-
-def _add_player(db: Database, g: Game, args: dict, now: float) -> None:
-    g.join(db, _login(args))
+        db.upsert_player(g.event["id"], p.login, p.team, False)
 
 
 def _start_game(db: Database, g: Game, args: dict, now: float) -> None:
@@ -398,20 +373,8 @@ def _start_game(db: Database, g: Game, args: dict, now: float) -> None:
         raise RuleError("есть игроки без команды")
     if g.rounds_total() < 1:
         raise RuleError("вопросы не загружены")
-    if g.pending_players():
-        raise RuleError("есть неподтверждённые игроки")
     g.phase, g.round, g.pos, g.step = "READY", 1, None, 0
     g.deadline_ts = g.paused_left = g.auto_step_ts = None
-
-
-def _hide_qr(db: Database, g: Game, args: dict, now: float) -> None:
-    g.host_qr_visible = False
-
-
-def _regen_slug(db: Database, g: Game, args: dict, now: float) -> None:
-    from .service import regen_host_slug
-
-    g.event["host_slug"] = regen_host_slug(db, g.event["id"])
 
 
 def _reset(db: Database, g: Game, args: dict, now: float) -> None:
@@ -426,8 +389,6 @@ def _start_round(db: Database, g: Game, args: dict, now: float) -> None:
     g.phase = "Q_DISCUSS"
     g.paused_left = None
     g.deadline_ts = now + g.round_questions()[0].time_sec
-    if g.round == 1:
-        g.host_qr_visible = False  # QR ведущего скрывается при старте первого раунда
 
 
 def _pause(db: Database, g: Game, args: dict, now: float) -> None:
@@ -531,15 +492,10 @@ def _recap_auto(db: Database, g: Game, args: dict, now: float) -> None:
 
 _HOST_PHASES: dict[str, set[str] | None] = {
     "set_team_name": {"SETUP"},
-    "assign_team": None,
-    "set_captain": None,
+    "assign_team": {"SETUP"},
+    "set_captain": {"SETUP"},
     "draw_teams": {"SETUP"},
-    "approve_player": None,
-    "reject_player": None,
-    "add_player": None,
     "start_game": {"SETUP"},
-    "hide_qr": None,
-    "regen_slug": None,
     "reset": None,
     "start_round": {"READY"},
     "pause": {"Q_DISCUSS"},
@@ -561,12 +517,7 @@ _HOST: dict[str, Callable[[Database, Game, dict, float], None]] = {
     "assign_team": _assign_team,
     "set_captain": _set_captain,
     "draw_teams": _draw_teams,
-    "approve_player": _approve_player,
-    "reject_player": _reject_player,
-    "add_player": _add_player,
     "start_game": _start_game,
-    "hide_qr": _hide_qr,
-    "regen_slug": _regen_slug,
     "reset": _reset,
     "start_round": _start_round,
     "pause": _pause,
@@ -590,7 +541,7 @@ def submit_answer(db: Database, g: Game, login: str, text: str, now: float | Non
     """Ответ капитана: в Q_DISCUSS и Q_ANSWER, не позже deadline_ts + 2 с. Версию не меняет."""
     now = g.clock() if now is None else now
     p = g.player(login)
-    if p is None or p.status != "active" or not p.is_captain or p.team is None:
+    if p is None or not p.is_captain or p.team is None:
         raise RuleError("ответ сдаёт капитан команды")
     if g.phase not in ("Q_DISCUSS", "Q_ANSWER"):
         raise RuleError("сейчас нельзя сдать ответ")
@@ -610,7 +561,7 @@ def submit_answer(db: Database, g: Game, login: str, text: str, now: float | Non
 
 def accuse(db: Database, g: Game, login: str, question_num: int, suspect: str) -> None:
     p = g.player(login)
-    if p is None or p.status != "active" or p.team is None:
+    if p is None or p.team is None:
         raise RuleError("вы не в игре")
     if g.phase != "MOLE":
         raise RuleError("выбор крота закрыт")
@@ -619,7 +570,7 @@ def accuse(db: Database, g: Game, login: str, question_num: int, suspect: str) -
     if g.skipped_this_round(login):
         raise RuleError("вы уже пропустили")
     s = g.player((suspect or "").strip().lower())
-    if s is None or s.status != "active":
+    if s is None:
         raise RuleError("подозреваемый не найден")
     if s.login == login:
         raise RuleError("нельзя обвинить себя")
@@ -640,7 +591,7 @@ def accuse(db: Database, g: Game, login: str, question_num: int, suspect: str) -
 
 def skip(db: Database, g: Game, login: str) -> None:
     p = g.player(login)
-    if p is None or p.status != "active" or p.team is None:
+    if p is None or p.team is None:
         raise RuleError("вы не в игре")
     if g.phase != "MOLE":
         raise RuleError("выбор крота закрыт")

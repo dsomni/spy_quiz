@@ -332,12 +332,11 @@
         if (level < 1) return;
         const author = SEC.authors[q.key];
         const authorTeam = s.players.find((p) => p.login === author)?.team;
-        const other = authorTeam === 1 ? 2 : 1;
         const item = {
           num: q.num, title: textOf(q.question_html).slice(0, 70), level,
+          html: q.question_html, image: q.question_image, answerImage: q.answer_image,
           answerHtml: q.answer_html, commentHtml: q.comment_html,
-          authorTeamCorrect: !!(authorTeam && s.marks[q.key + '|' + authorTeam]),
-          otherTeamCorrect: !!(authorTeam && s.marks[q.key + '|' + other]),
+          teamResults: [1, 2].map((t) => ({ team: t, name: s.teams[t], correct: s.marks[q.key + '|' + t] === undefined ? null : !!s.marks[q.key + '|' + t] })),
         };
         if (level >= 2) {
           const inTeams = authorTeam === 1 || authorTeam === 2;
@@ -345,6 +344,10 @@
           const both = inTeams && s.marks[q.key + '|' + authorTeam] !== undefined && s.marks[q.key + '|' + other] !== undefined;
           item.author = inTeams ? { login: author, teamName: s.teams[authorTeam] } : null;
           item.authorPoints = both ? Scoring.authorPoints(!!s.marks[q.key + '|' + authorTeam], !!s.marks[q.key + '|' + other]) : 0;
+          item.points = Object.entries(Scoring.questionPoints(PUB, SEC, s, q))
+            .filter(([, points]) => points !== 0)
+            .map(([login, points]) => ({ login, points, team: s.players.find((p) => p.login === login)?.team || null, teamName: s.teams[s.players.find((p) => p.login === login)?.team] || '' }))
+            .sort((a, b) => b.points - a.points || (a.login < b.login ? -1 : 1));
           item.accusations = [];
           for (const key of Object.keys(s.slips)) {
             const sep = key.indexOf('|');
@@ -488,6 +491,9 @@
       notice = null;
       document.getElementById('host').innerHTML = host;
       document.body.className = 'mode-host phase-' + state.phase.toLowerCase();
+      CommonUI.fitQuestionText('.mini-inner');
+      CommonUI.fitStage('.mini-inner', '.stage.review');
+      CommonUI.fitStage('.mini-inner', '.stage.recap');
     }
     document.title = PUB.event.name + ' — ' + (TV ? 'ТВ' : 'пульт');
     renderTimers();

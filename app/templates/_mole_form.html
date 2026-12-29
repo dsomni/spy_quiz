@@ -1,0 +1,17 @@
+{# Форма крота: игроку — morph всего #app, ведущему-игроку — статус-фрагмент в контейнер блока. #}
+{% set status_mode = status_mode|default(false) %}
+{% set action_base = action_base|default(v.cmd_url) %}
+{% set target = target|default('#app') %}
+{% set swap = swap|default('morph:outerHTML') %}
+{% if v.mole.no_suspects %}
+<p class="notice mole-hint" role="status">В вашей команде нет авторов вопросов, кроме вас — можно только пропустить.</p>
+{% endif %}
+<form class="mole-form" data-keep-state hx-post="{{ action_base }}/accuse" hx-target="{{ target }}" hx-swap="{{ swap }}">
+  {% if status_mode %}<input type="hidden" name="status" value="1">{% endif %}
+  <label>Вопрос раунда <select name="question" required>{% for q in v.mole.questions %}<option value="{{ q.num }}" title="{{ q.title_full }}">№{{ q.num }} · {{ q.title }}</option>{% endfor %}</select></label>
+  <label>Кто автор? <select name="suspect" required {% if v.mole.no_suspects %}disabled{% endif %}>{% for s in v.mole.suspects %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></label>
+  <div class="row">
+    <button type="submit" class="primary" {% if v.mole.no_suspects %}disabled{% endif %}>Обвинить</button>
+    <button type="submit" class="secondary" formaction="{{ action_base }}/skip" formnovalidate>Пропустить, никого не обвиняю</button>
+  </div>
+</form>

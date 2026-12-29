@@ -61,7 +61,7 @@
     return '<div class="teams-grid">' + [1, 2].map((t) => {
       const members = v.players.filter((p) => p.team === t);
       return '<div class="team-card"><h2>' + esc(v.teams[t] || 'Команда ' + t) + '</h2>' +
-        (members.length ? '<ul>' + members.map((p) => '<li>' + esc(p.login) + (p.captain ? ' <span class="tag">капитан</span>' : '') + '</li>').join('') + '</ul>' : '<p class="muted">нет игроков</p>') + '</div>';
+        (members.length ? '<ul>' + members.map((p) => '<li>' + esc(p.login) + (p.captain ? ' <span class="tag">★ капитан</span>' : '') + '</li>').join('') + '</ul>' : '<p class="muted">нет игроков</p>') + '</div>';
     }).join('') + '</div>';
   }
   function scoresTable(v) {
@@ -108,7 +108,8 @@
         const r = v.review || {};
         const marks = r.marks || {};
         return '<section class="stage review">' + qhead(v, 'Ответ на №' + r.num) +
-          '<div class="qtext">' + (r.html || '') + '</div>' +
+          '<div class="review-question"><div class="qtext">' + (r.html || '') + '</div>' +
+          (r.image ? '<img class="qimg" src="' + r.image + '" alt="">' : '') + '</div>' +
           '<div class="answer-box"><h2>Эталон</h2><div class="answer">' + (r.answerHtml || '') + '</div>' +
           (String(r.acceptedHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="accepted">Допустимо: ' + r.acceptedHtml + '</div>' : '') +
           (r.answerImage ? '<img class="qimg" src="' + r.answerImage + '" alt="">' : '') +
@@ -122,26 +123,41 @@
       case 'RECAP': {
         const rc = v.recap;
         if (rc.summary) {
-          // последний шаг — сводка обвинений отдельным экраном, без вопроса
           return '<section class="stage recap"><h1 class="huge recap-title">Сводка обвинений</h1>' +
             '<table class="scores summary"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>' +
             rc.summary.map((r) => '<tr><td>' + esc(r.login) + '</td><td>' + r.correct + '</td><td>' + r.wrong + '</td><td>' + r.points + '</td></tr>').join('') + '</table></section>';
         }
-        const shown = RECAP_SHOWN; // один вопрос — один экран
+        const shown = RECAP_SHOWN;
         const entries = rc.entries.slice(-shown);
-        let html = '<section class="stage recap"><h1 class="huge recap-title">Разбор вопросов</h1>';
+        let html = '<section class="stage recap">';
         if (!entries.length) html += '<p class="muted">Шаг 1 из ' + rc.total + '</p>';
-        if (rc.entries.length > shown) html += '<p class="muted">…ранее ' + (rc.entries.length - shown) + ' шаг(ов)</p>';
         for (const it of entries) {
-          html += '<article class="recap-item"><div class="qhead"><span class="qnum">№' + it.num + '</span><span class="muted">' + esc(it.title) + '</span></div>' +
-            '<div class="answer-box"><h2>Эталон</h2><div class="answer">' + it.answerHtml + '</div>' +
-            (String(it.commentHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="comment">' + it.commentHtml + '</div>' : '') + '</div>' +
-            '<div class="result"><span>Команда автора: ' + (it.authorTeamCorrect ? 'ответила' : 'не ответила') + '</span><span>Другая команда: ' + (it.otherTeamCorrect ? 'ответила' : 'не ответила') + '</span></div>';
-          if (it.level >= 2 && it.author) {
-            html += '<div class="reveal"><b>Шпион — ' + esc(it.author.login) + '</b> (' + esc(it.author.teamName) + '), личные очки за вопрос: ' + it.authorPoints + '</div>';
-            html += it.accusations.length ? '<ul class="accusations">' + it.accusations.map((a) => '<li>' + esc(a.accuser) + ' → ' + esc(a.suspect) + ': ' + (a.correct ? 'верно' : 'неверно') + ', обвинителю ' + a.accuserPoints + ', автору ' + a.authorPoints + '</li>').join('') + '</ul>' : '<p class="muted">Обвинений не было</p>';
+          html += '<div class="qhead recap-head"><span class="qnum">Разбор · №' + it.num + '</span><span class="muted">шаг ' + rc.step + ' из ' + rc.total + '</span></div>';
+          html += '<article class="recap-grid recap-item"><div class="recap-question"><div class="qtext">' + it.html + '</div>' +
+            (it.image ? '<img class="qimg" src="' + it.image + '" alt="">' : '') + '</div>';
+          html += '<div class="recap-side"><div class="answer-box"><h2>Эталон</h2><div class="answer">' + it.answerHtml + '</div>' +
+            (String(it.commentHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="comment">' + it.commentHtml + '</div>' : '') +
+            (it.answerImage ? '<img class="qimg" src="' + it.answerImage + '" alt="">' : '') + '</div>';
+          html += '<div class="result-teams">' + it.teamResults.map((r) =>
+            '<div class="team-result ' + (r.correct === true ? 'yes' : r.correct === false ? 'no' : 'none') + '"><b>' + esc(r.name) + '</b><span>' +
+            (r.correct === true ? 'ответила' : r.correct === false ? 'не ответила' : 'не отмечено') + '</span></div>').join('') + '</div>';
+          if (it.level >= 2) {
+            if (it.author) html += '<div class="reveal">Шпион — <b>' + esc(it.author.login) + '</b> (' + esc(it.author.teamName) + ') · личные очки: ' + it.authorPoints + '</div>';
+            html += it.accusations.length
+              ? '<ul class="accusations">' + it.accusations.map((a) =>
+                  '<li class="' + (a.correct ? 'ok' : 'bad') + '">' + esc(a.accuser) + ' → ' + esc(a.suspect) + ' — ' +
+                  (a.correct ? 'верно' : 'неверно') + ' · обвинителю ' + (a.accuserPoints > 0 ? '+' : '') + a.accuserPoints +
+                  ' · автору ' + (a.authorPoints > 0 ? '+' : '') + a.authorPoints + '</li>').join('') + '</ul>'
+              : '<p class="muted">Обвинений не было</p>';
+            if (it.points && it.points.length) {
+              const rows = it.points;
+              const half = Math.ceil(rows.length / 2);
+              const table = (list) => '<table class="scores points"><tr><th>Игрок</th><th>Очки</th></tr>' +
+                list.map((r) => '<tr><td>' + esc(r.login) + '<span class="sub">' + esc(r.teamName || '') + '</span></td><td class="' + (r.points > 0 ? 'plus' : 'minus') + '">' + (r.points > 0 ? '+' : '') + r.points + '</td></tr>').join('') + '</table>';
+              html += '<div class="points-wrap">' + (rows.length > 8 ? table(rows.slice(0, half)) + table(rows.slice(half)) : table(rows)) + '</div>';
+            }
           }
-          html += '</article>';
+          html += '</div></article>';
         }
         return html + '</section>';
       }
@@ -151,7 +167,7 @@
         const t = v.totals;
         const winners = new Set(t.winners);
         const cell = (r, key) => '<td' + (winners.has(r.login) ? ' class="win"' : '') + '>' + r[key] + '</td>';
-        const header = '<tr><th>Игрок</th>' + t.rows.map((r) => '<th>' + esc(r.login) + '<small>' + esc(r.teamName) + '</small></th>').join('') + '</tr>';
+        const header = '<tr><th>Игрок</th>' + t.rows.map((r) => '<th>' + esc(r.login) + '<span class="sub">' + esc(r.teamName) + '</span></th>').join('') + '</tr>';
         return '<section class="stage center totals"><h1 class="huge">Итоги</h1>' +
           '<table class="scores totals" style="--cols:' + (t.rows.length + 1) + '">' + header +
           '<tr><th>Командные</th>' + t.rows.map((r) => cell(r, 'teamPoints')).join('') + '</tr>' +

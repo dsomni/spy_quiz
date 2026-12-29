@@ -15,8 +15,7 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from .sanitize import sanitize_html
-from .service import EventData, clean_image_bytes
+from .service import EventData, html_with_images, image_data_uri
 from .textutil import md_to_html
 
 TPL_DIR = Path(__file__).with_name("fallback_tpl")
@@ -42,16 +41,12 @@ class Roster:
         teams = db.list_teams(event_id) if db is not None else {}
         return cls(players, teams, list(data.authors))
 
-    @staticmethod
-    def _is_active(p: dict) -> bool:
-        return p.get("status", "active") == "active"
-
     def names(self) -> list[str]:
         return [self.teams.get(1) or "Команда 1", self.teams.get(2) or "Команда 2"]
 
     def rows(self) -> list[dict]:
-        """Активные игроки (pending не попадают: их ещё не подтвердил ведущий)."""
-        players = [p for p in self.players if self._is_active(p)]
+        """Все игроки."""
+        players = list(self.players)
         if not players:
             return [{"login": a, "team": None, "captain": False} for a in self.authors]
         return [
@@ -64,43 +59,17 @@ class Roster:
         ]
 
 
-_MIME = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".gif": "image/gif",
-    ".webp": "image/webp",
-    ".svg": "image/svg+xml",
-}
-
-
-def _data_uri(path: Path) -> str:
-    """Картинка как data: URI — с той же очисткой метаданных, что у публичных копий (без EXIF)."""
-    data, ext = clean_image_bytes(path)
-    return f"data:{_MIME.get(ext, 'application/octet-stream')};base64," + base64.b64encode(
-        data
-    ).decode("ascii")
-
-
-def _html_with_images(html: str, urls: dict[str, str]) -> str:
-    def repl(m: re.Match) -> str:
-        url = urls.get(m.group(1))
-        return f'src="{url}"' if url else ""
-
-    return _IMG_SRC.sub(repl, sanitize_html(html))
-
-
 def _question(q, urls: dict[str, str]) -> dict:
     return {
         "key": f"q{q.num}",
         "num": q.num,
         "round": q.round,
         "time_sec": q.time_sec,
-        "question_html": _html_with_images(q.question_html, urls),
+        "question_html": html_with_images(q.question_html, urls),
         "question_image": urls.get(q.question_image or "", ""),
-        "answer_html": _html_with_images(q.answer_html, urls),
-        "accepted_html": _html_with_images(q.accepted_html, urls),
-        "comment_html": _html_with_images(q.comment_html, urls),
+        "answer_html": html_with_images(q.answer_html, urls),
+        "accepted_html": html_with_images(q.accepted_html, urls),
+        "comment_html": html_with_images(q.comment_html, urls),
         "answer_image": urls.get(q.answer_image or "", ""),
     }
 
@@ -111,7 +80,7 @@ def public_data(event: dict, data: EventData, rules: str, events_dir: Path, rost
     for q in data.questions:
         for rel in (q.question_image, q.answer_image):
             if rel and (image_dir / rel).is_file():
-                urls[rel] = _data_uri(image_dir / rel)
+                urls[rel] = image_data_uri(image_dir / rel)
     rounds = []
     for rnd in data.rounds:
         rounds.append([_question(q, urls) for q in rnd])

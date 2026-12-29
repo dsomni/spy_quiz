@@ -19,53 +19,51 @@
     }
   }
 
-  function fitReviewText(rootSelector) {
+  function fitStage(rootSelector, stageSelector) {
     const root = document.querySelector(rootSelector || 'body');
     if (!root) return;
-    const stage = root.querySelector('.stage.review');
+    const stage = root.querySelector(stageSelector);
     if (!stage) return;
-    const qtext = stage.querySelector('.qtext');
-    const box = stage.querySelector('.answer-box');
-    if (!qtext || !box) return;
-    const els = Array.from(box.querySelectorAll('h2, .answer, .accepted, .comment'));
-    qtext.style.fontSize = '';
+    const selectors = [
+      '.qtext', '.answer', '.accepted', '.comment', '.team-answer', '.team-result',
+      '.reveal', '.accusations', 'table.scores', '.recap-head', '.recap-title', '.muted'
+    ].join(',');
+    const els = Array.from(stage.querySelectorAll(selectors));
     els.forEach((el) => { el.style.fontSize = ''; });
-    const qtextBase = parseFloat(getComputedStyle(qtext).fontSize);
     const bases = els.map((el) => parseFloat(getComputedStyle(el).fontSize));
-    let scale = 1;
-    for (let i = 0; i < 20; i++) {
-      qtext.style.fontSize = qtextBase * scale + 'px';
-      els.forEach((el, j) => { el.style.fontSize = bases[j] * scale + 'px'; });
-      if (qtext.scrollHeight <= box.clientHeight + 1 && box.scrollHeight <= box.clientHeight + 1) break;
-      if (scale <= 0.4) break;
-      scale *= 0.92;
+    const boxes = Array.from(stage.querySelectorAll(
+      '.review-question, .answer-box, .recap-question, .recap-side, .recap-grid, .result-teams, .points-wrap'
+    ));
+    const imgs = Array.from(stage.querySelectorAll('img'));
+    function overflow() {
+      if (stage.scrollHeight > stage.clientHeight + 1 || stage.scrollWidth > stage.clientWidth + 1) return true;
+      for (const el of boxes) {
+        if (el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1) return true;
+      }
+      return false;
     }
+    let scale = 1;
+    // предельно длинный текст (до 4000 символов в вопросе) ужимается сильнее обычного
+    for (let i = 0; i < 32 && overflow() && scale > 0.12; i++) {
+      scale *= 0.92;
+      els.forEach((el, j) => { el.style.fontSize = bases[j] * scale + 'px'; });
+    }
+    if (overflow()) {
+      let max = 100;
+      for (let i = 0; i < 8 && overflow() && max >= 20; i++) {
+        max -= 10;
+        imgs.forEach((img) => { img.style.maxHeight = max + '%'; });
+      }
+    }
+    imgs.forEach((img) => {
+      if (img.dataset.fitBound) return;
+      img.dataset.fitBound = '1';
+      img.addEventListener('load', () => fitStage(rootSelector, stageSelector), { once: true });
+    });
   }
 
-  function fitRecapText(rootSelector) {
-    const root = document.querySelector(rootSelector || 'body');
-    if (!root) return;
-    const item = root.querySelector('.stage.recap .recap-item');
-    if (!item) return;
-    const stage = item.closest('.stage');
-    const title = stage && stage.querySelector('h1');
-    if (!stage || !title) return;
-    const cs = getComputedStyle(stage);
-    const ts = getComputedStyle(title);
-    const titleOuter = title.offsetHeight + (parseFloat(ts.marginTop) || 0) + (parseFloat(ts.marginBottom) || 0);
-    const avail = stage.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom)
-      - titleOuter - (parseFloat(cs.rowGap) || 0);
-    const els = Array.from(item.querySelectorAll('.qhead, .answer-box h2, .answer, .comment, .result, .reveal, .accusations, .muted'));
-    els.forEach((el) => { el.style.fontSize = ''; });
-    const bases = els.map((el) => parseFloat(getComputedStyle(el).fontSize));
-    let scale = 1;
-    for (let i = 0; i < 20; i++) {
-      els.forEach((el, j) => { el.style.fontSize = bases[j] * scale + 'px'; });
-      if (item.scrollHeight <= avail + 1) break;
-      if (scale <= 0.35) break;
-      scale *= 0.92;
-    }
-  }
+  function fitReviewText(rootSelector) { fitStage(rootSelector, '.stage.review'); }
+  function fitRecapText(rootSelector) { fitStage(rootSelector, '.stage.recap'); }
 
   async function requestWakeLock() {
     try {
@@ -79,5 +77,5 @@
     if (document.visibilityState === 'visible') requestWakeLock();
   });
 
-  window.CommonUI = { esc, textOf, fitQuestionText, fitReviewText, fitRecapText, requestWakeLock };
+  window.CommonUI = { esc, textOf, fitQuestionText, fitStage, fitReviewText, fitRecapText, requestWakeLock };
 })();

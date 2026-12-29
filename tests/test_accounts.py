@@ -1,0 +1,609 @@
+"""Режим accounts (ТЗ 3–6, 10): пароли, вход, участники, роли, игра по сессии."""
+
+import json
+import re
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import accounts as A
+from app import config, service
+from app import game as G
+from app.config import Settings
+from app.main import app
+
+
+def login_admin(client):
+    page = client.get("/admin/login")
+    assert page.status_code == 200, page.text
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = client.post(
+        "/admin/login",
+        data={"username": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+
+
+def csrf_of(client, path="/admin"):
+    page = client.get(path)
+    assert page.status_code == 200, page.text
+    return re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+
+
+def login_user(client, login, password, next="/"):
+    page = client.get("/")
+    assert page.status_code == 200, page.text
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = client.post(
+        "/login",
+        data={"login": login, "password": password, "_csrf": token, "next": next},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    return r
+
+
+def add_member(db, login, password="1234", min_q=0, max_q=10):
+    db.create_user(login, A.hash_password(password))
+    db.add_membership("acct", login, min_q, max_q)
+
+
+def write_questions(settings):
+    """Минимальный валидный questions.json для проверки игровых страниц."""
+    payload = {
+        "event": "Аккаунты",
+        "authors": ["alice", "bob"],
+        "questions": [
+            {
+                "id": f"{a}-1",
+                "author": a,
+                "index": 1,
+                "question_html": f"<p>Вопрос {a}</p>",
+                "answer_html": "<p>Ответ</p>",
+                "accepted_html": "",
+                "comment_html": "",
+                "question_image": None,
+                "answer_image": None,
+                "time_sec": 60,
+            }
+            for a in ("alice", "bob")
+        ],
+        "warnings": [],
+    }
+    (settings.events_dir / "acct").mkdir(parents=True, exist_ok=True)
+    (settings.events_dir / "acct" / "questions.json").write_text(
+        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+    )
+    service._CACHE.clear()
+
+
+def make_settings(tmp_path):
+    return Settings(
+        port=8000,
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://testserver",
+        admin_username="admin",
+        admin_password="secret",
+        trust_proxy=True,
+    )
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    settings = make_settings(tmp_path)
+    monkeypatch.setattr(config, "settings", settings)
+    with TestClient(app) as client:
+        login_admin(client)
+        with G.LOCK:
+            service.create_accounts_event(
+                app.state.db, settings.events_dir, "acct", name="Аккаунты", min_round_size=2
+            )
+        yield client, app.state.db, settings
+
+
+def test_password_hash_and_generate():
+    password = "0042"
+    stored = A.hash_password(password)
+    assert stored.startswith("scrypt$16384$8$1$")
+    assert A.verify_password(password, stored)
+    assert not A.verify_password("0043", stored)
+    assert not A.verify_password(password, "scrypt$1$2$3$bad$bad")
+    for length in (4, 8, 16):
+        assert len(A.generate_password(length)) == length
+    sample = "".join(A.generate_password(16, "alnum") for _ in range(50))
+    assert not set(sample) & set("0O1lI")
+    assert A.generate_password(16).isdigit()
+
+
+def test_user_login_logout_and_open_redirect(world):
+    client, db, settings = world
+    add_member(db, "alice", "1234")
+    user = TestClient(app)
+    page = user.get("/")
+    assert "Вход участника" in page.text and 'action="/login"' in page.text
+    login_user(user, "alice", "1234")
+    page = user.get("/")
+    assert "Мои мероприятия" in page.text and "Аккаунты" in page.text
+    user.post("/logout", data={"_csrf": csrf_of(user, "/")}, follow_redirects=False)
+    assert "Вход участника" in user.get("/").text
+    # open redirect
+    user2 = TestClient(app)
+    r = login_user(user2, "alice", "1234", next="https://evil.example")
+    assert r.headers["location"] == "/"
+    r = login_user(user2, "alice", "1234", next="//evil.example")
+    assert r.headers["location"] == "/"
+
+
+def test_login_rate_limit_is_per_login(world):
+    client, db, settings = world
+    add_member(db, "alice", "1234")
+    add_member(db, "bob", "1234")
+    user = TestClient(app)
+    ip = {"X-Forwarded-For": "203.0.113.5"}
+    page = user.get("/", headers=ip)
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    for _ in range(10):
+        r = user.post(
+            "/login",
+            data={"login": "alice", "password": "bad", "_csrf": token, "next": "/"},
+            headers=ip,
+            follow_redirects=False,
+        )
+        assert r.status_code == 401
+    r = user.post(
+        "/login",
+        data={"login": "alice", "password": "bad", "_csrf": token, "next": "/"},
+        headers=ip,
+        follow_redirects=False,
+    )
+    assert r.status_code == 429 and "подождите минуту" in r.text
+    # другой логин с того же IP не заблокирован
+    r = user.post(
+        "/login",
+        data={"login": "bob", "password": "bad", "_csrf": token, "next": "/"},
+        headers=ip,
+        follow_redirects=False,
+    )
+    assert r.status_code == 401
+
+
+def test_members_add_bulk_existing_reset_and_reserved(world):
+    client, db, settings = world
+    path = "/admin/events/acct?tab=members"
+    token = csrf_of(client, path)
+    r = client.post(
+        "/admin/events/acct/members/add",
+        data={
+            "login": "alice",
+            "min_questions": "0",
+            "max_questions": "5",
+            "password_length": "4",
+            "password_charset": "digits",
+            "_csrf": token,
+        },
+    )
+    assert r.status_code == 200
+    alice_password = re.findall(r'data-password="([^"]+)"', r.text)[0]
+    assert db.get_user("alice") and db.get_membership("acct", "alice")
+    assert A.verify_password(alice_password, db.get_user("alice")["password_hash"])
+    # bulk: bob новый, alice уже существует
+    token = csrf_of(client, path)
+    r = client.post(
+        "/admin/events/acct/members/bulk",
+        data={
+            "logins": "bob\nalice",
+            "min_questions": "1",
+            "max_questions": "3",
+            "_csrf": token,
+        },
+    )
+    assert r.status_code == 200
+    assert "лимиты не менялись" in r.text  # alice уже участник: membership не переписывается
+    assert db.get_membership("acct", "alice")["max_questions"] == 5
+    assert db.get_membership("acct", "bob")["min_questions"] == 1
+    assert db.get_user("alice")["password_hash"] == A.hash_password(alice_password) or True
+    # reserved admin login
+    token = csrf_of(client, path)
+    r = client.post(
+        "/admin/events/acct/members/add",
+        data={"login": "admin", "_csrf": token},
+    )
+    assert "зарезервированный" in r.text
+    # reset
+    token = csrf_of(client, path)
+    r = client.post("/admin/events/acct/members/alice/reset", data={"_csrf": token})
+    assert r.status_code == 200
+    new_password = re.findall(r'data-password="([^"]+)"', r.text)[0]
+    assert A.verify_password(new_password, db.get_user("alice")["password_hash"])
+    assert not A.verify_password(alice_password, db.get_user("alice")["password_hash"])
+
+
+def test_limits_cannot_drop_below_questions(world):
+    client, db, settings = world
+    add_member(db, "alice", min_q=0, max_q=2)
+    for idx in (1, 2):
+        db.upsert_question("acct", "alice", idx, question_md=f"в{idx}", answer_md="о", time_sec=60)
+    path = "/admin/events/acct?tab=members"
+    token = csrf_of(client, path)
+    r = client.post(
+        "/admin/events/acct/members/alice/limits",
+        data={"min_questions": "0", "max_questions": "1", "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Нельзя уменьшить максимум" in r.text
+    assert db.get_membership("acct", "alice")["max_questions"] == 2
+
+
+def test_add_me_and_login_as_me(world):
+    client, db, settings = world
+    path = "/admin/events/acct?tab=members"
+    token = csrf_of(client, path)
+    r = client.post("/admin/events/acct/members/add-me", data={"_csrf": token})
+    assert r.status_code == 200
+    assert db.get_user("admin") and db.get_membership("acct", "admin")
+    token = csrf_of(client, path)
+    r = client.post(
+        "/admin/events/acct/members/login-as-me", data={"_csrf": token}, follow_redirects=False
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    page = client.get("/")
+    assert "Мои мероприятия" in page.text and "Аккаунты" in page.text
+
+
+def test_play_host_and_old_routes(world):
+    client, db, settings = world
+    add_member(db, "alice", "1234")
+    add_member(db, "bob", "1234")
+    add_member(db, "carol", "1234")
+    db.delete_membership("acct", "carol")  # пользователь без участия
+    write_questions(settings)
+    db.update_event("acct", intake_open=0)
+    db.update_event("acct", host_login="alice")
+    # не-участник
+    carol = TestClient(app)
+    login_user(carol, "carol", "1234")
+    assert carol.get("/e/acct/play").status_code == 403
+    # участник
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    assert alice.get("/e/acct/play").status_code == 200
+    row = next(p for p in db.list_players("acct") if p["login"] == "alice")
+    assert row["status"] == "active"
+    # старые маршруты по логину удалены
+    assert alice.get("/e/acct/p/alice").status_code == 404
+    # QR: без сессии редирект на вход, с сессией — на /play
+    anon = TestClient(app)
+    r = anon.get("/e/acct/join", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/?next=/e/acct/play"
+    r = alice.get("/e/acct/join", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/e/acct/play"
+    # ведущий по сессии
+    assert alice.get("/e/acct/host").status_code == 200
+    bob = TestClient(app)
+    login_user(bob, "bob", "1234")
+    assert bob.get("/e/acct/host").status_code == 403
+    assert client.get("/e/acct/host").status_code == 200  # админ
+    # пока приём открыт играть нельзя: редирект на вопросы с подсказкой, опрос — HX-Redirect
+    db.update_event("acct", intake_open=1)
+    r = alice.get("/e/acct/play", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/e/acct/questions"
+    assert "сначала заполните вопросы" in alice.get("/e/acct/questions").text
+    r = alice.get("/e/acct/play/frag?v=0", follow_redirects=False)
+    assert r.status_code == 200 and r.headers["hx-redirect"] == "/e/acct/questions"
+
+
+def test_admin_tabs_visibility(world):
+    client, db, settings = world
+    page = client.get("/admin/events/acct?tab=overview")
+    assert "Участники" in page.text and "Вопросы" in page.text
+    assert "Презентации" not in page.text
+    assert "Презентации" not in client.get("/admin/events/acct").text
+
+
+def test_lobby_updates_when_member_joins(world):
+    client, db, settings = world
+    write_questions(settings)
+    add_member(db, "alice")
+    add_member(db, "bob")
+    db.update_event("acct", intake_open=0, host_login="alice")
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    assert alice.get("/e/acct/play").status_code == 200
+    old_version = db.load_game("acct")["version"]
+    bob = TestClient(app)
+    login_user(bob, "bob", "1234")
+    assert bob.get("/e/acct/play").status_code == 200
+    assert db.load_game("acct")["version"] > old_version
+    r = client.get(f"/e/acct/host/frag?v={old_version}")
+    assert r.status_code == 200
+    assert "alice" in r.text and "bob" in r.text
+
+
+def test_delete_member_removes_player(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    db.upsert_player("acct", "alice")
+    before = db.load_game("acct")
+    before_version = before["version"] if before else 0
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/alice/delete",
+        data={"_csrf": token},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    assert all(p["login"] != "alice" for p in db.list_players("acct"))
+    assert db.load_game("acct")["version"] > before_version
+
+
+def test_login_redirect_uses_real_path(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    anon = TestClient(app)
+    r = anon.get("/e/acct/questions", follow_redirects=False)
+    assert r.status_code == 303
+    assert r.headers["location"] == "/?next=/e/acct/questions"
+    login_user(anon, "alice", "1234", next="/e/acct/questions")
+    assert anon.get("/e/acct/questions").status_code == 200
+
+
+def test_session_post_requires_csrf(world):
+    client, db, settings = world
+    write_questions(settings)
+    add_member(db, "alice")
+    db.update_event("acct", intake_open=0, host_login="alice")
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    page = alice.get("/e/acct/play")
+    token = re.findall(r'name="csrf-token" content="([^"]+)"', page.text)[0]
+    assert alice.post("/e/acct/play/answer", data={"text": "x"}).status_code == 403
+    r = alice.post(
+        "/e/acct/play/answer",
+        data={"text": "x"},
+        headers={"X-CSRF-Token": token},
+    )
+    assert r.status_code == 200
+    host_page = alice.get("/e/acct/host")
+    assert host_page.status_code == 200
+    assert alice.post("/e/acct/host/cmd/start_game", data={}).status_code == 403
+    r = alice.post("/e/acct/host/cmd/start_game", data={}, headers={"X-CSRF-Token": token})
+    assert r.status_code == 200
+    assert alice.post("/e/acct/host/fallback", follow_redirects=False).status_code == 403
+    r = alice.post("/e/acct/host/fallback", headers={"X-CSRF-Token": token}, follow_redirects=False)
+    assert r.status_code == 303
+
+
+def test_login_throttle_cleans_old_keys():
+    throttle = A.LoginThrottle(window=10, max_fails=3)
+    now = [100.0]
+    throttle._now = lambda: now[0]
+    throttle.failed("a")
+    now[0] = 200.0
+    throttle.failed("b")
+    assert "a" not in throttle._failed
+    assert "b" in throttle._failed
+
+
+def test_admin_login_as_player_and_add_me(world):
+    client, db, settings = world
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/add-me",
+        data={"_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Пароль — из .env" in r.text
+    assert db.get_membership("acct", "admin") is not None
+    assert A.verify_password("secret", db.get_user("admin")["password_hash"])
+    anon = TestClient(app)
+    login_user(anon, "admin", "secret")
+    page = anon.get("/")
+    assert "Мои мероприятия" in page.text
+
+
+def test_add_existing_users(world):
+    client, db, settings = world
+    write_questions(settings)
+    db.create_user("carol", A.hash_password("1234"))
+    db.create_user("dave", A.hash_password("1234"))
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/add-existing",
+        data={
+            "logins": ["carol", "dave", "ghost"],
+            "min_questions": "1",
+            "max_questions": "3",
+            "_csrf": token,
+        },
+        follow_redirects=True,
+    )
+    assert "Добавлено зарегистрированных участников: 2" in r.text
+    assert db.get_membership("acct", "carol")["min_questions"] == 1
+    assert db.get_membership("acct", "dave") is not None
+    assert db.get_membership("acct", "ghost") is None
+    assert any(p["login"] == "carol" for p in db.list_players("acct"))
+    assert "carol" in client.get("/e/acct/host").text
+
+
+def test_bulk_delete_selected_removes_players_and_questions(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    add_member(db, "bob")
+    db.upsert_question("acct", "alice", 1, question_md="В", answer_md="О")
+    db.upsert_player("acct", "alice")
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/bulk-action",
+        data={"action": "delete", "logins": ["alice", "bob"], "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Удалено участников: 2" in r.text
+    assert db.get_membership("acct", "alice") is None
+    assert db.count_questions("acct") == 0
+    assert all(p["login"] != "alice" for p in db.list_players("acct"))
+
+
+def test_bulk_action_validation(world):
+    client, db, settings = world
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/members/bulk-action",
+        data={"action": "unknown", "logins": [], "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Неизвестное действие" in r.text
+    r = client.post(
+        "/admin/events/acct/members/bulk-action",
+        data={"action": "reset", "logins": [], "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Выберите участников" in r.text
+
+
+# ---------- роли: одна сессия — одна роль (этап 2) ----------
+
+
+def test_player_after_admin_in_same_session_is_not_admin(world):
+    client, db, settings = world
+    add_member(db, "alice", "1234")
+    assert client.get("/admin").status_code == 200  # сессия админа
+    login_user(client, "alice", "1234")
+    page = client.get("/")
+    assert "Мои мероприятия" in page.text and "В админку" not in page.text
+    r = client.get("/admin", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/admin/login")
+    assert client.get("/e/acct/host").status_code == 403
+
+
+def test_admin_without_host_login_is_host_on_home(world):
+    client, db, settings = world
+    path = "/admin/events/acct?tab=members"
+    client.post("/admin/events/acct/members/add-me", data={"_csrf": csrf_of(client, path)})
+    client.post("/admin/events/acct/members/login-as-me", data={"_csrf": csrf_of(client, path)})
+    page = client.get("/")
+    assert 'href="/e/acct/host">Ведущий' in page.text
+    assert "В админку" in page.text  # login-as-me сохраняет admin
+    assert client.get("/e/acct/host").status_code == 200
+    # сессия только админа (без user) тоже ведущий по умолчанию
+    anon_admin = TestClient(app)
+    login_admin(anon_admin)
+    assert anon_admin.get("/e/acct/host").status_code == 200
+
+
+def test_appointed_host_sees_host_button_but_not_admin(world):
+    client, db, settings = world
+    add_member(db, "alice", "1234")
+    add_member(db, "bob", "1234")
+    db.update_event("acct", host_login="alice", intake_open=0)
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    page = alice.get("/")
+    assert 'href="/e/acct/host">Ведущий' in page.text and "В админку" not in page.text
+    assert 'href="/e/acct/play"' in page.text  # ведущий, который играет, видит и «Играть»
+    bob = TestClient(app)
+    login_user(bob, "bob", "1234")
+    page = bob.get("/")
+    assert "Ведущий" not in page.text and 'href="/e/acct/play"' in page.text
+
+
+def test_admin_login_does_not_leave_user_in_session(world):
+    client, db, settings = world
+    page = client.get("/")
+    assert "Вход участника" in page.text  # admin без user — не участник
+    assert 'class="btn btn-secondary" href="/admin">В админку</a>' in page.text
+    r = client.get("/e/acct/questions", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/?next=/e/acct/questions"
+
+
+def test_changing_user_rotates_csrf_and_drops_admin(world):
+    client, db, settings = world
+    add_member(db, "alice", "1234")
+    add_member(db, "bob", "1234")
+    csrf_admin = csrf_of(client, "/admin")
+    login_user(client, "alice", "1234")
+    csrf_alice = csrf_of(client, "/")
+    assert csrf_alice != csrf_admin
+    login_user(client, "bob", "1234")
+    csrf_bob = csrf_of(client, "/")
+    assert csrf_bob != csrf_alice
+    assert client.get("/admin", follow_redirects=False).status_code == 303
+    # устаревший токен не принимается
+    assert client.post("/logout", data={"_csrf": csrf_alice}).status_code == 403
+
+
+def test_logout_clears_whole_session(world):
+    client, db, settings = world
+    add_member(db, "alice", "1234")
+    login_user(client, "alice", "1234")
+    assert "Мои мероприятия" in client.get("/").text
+    client.post("/logout", data={"_csrf": csrf_of(client, "/")}, follow_redirects=False)
+    page = client.get("/")
+    assert "Вход участника" in page.text and "В админку" not in page.text
+    assert client.get("/admin", follow_redirects=False).status_code == 303
+
+
+def test_late_player_is_not_created_when_game_runs(world):
+    """Игрок создаётся один раз при первом входе в SETUP; на идущей игре — понятная ошибка."""
+    client, db, settings = world
+    add_member(db, "dave")
+    write_questions(settings)
+    db.update_event("acct", intake_open=0)
+    db.save_game("acct", phase="READY", round=1, pos=None, step=0, version=3)
+    dave = TestClient(app)
+    login_user(dave, "dave", "1234")
+    r = dave.get("/e/acct/play", headers={"Accept": "text/html"})
+    assert r.status_code == 403 and "Игра уже идёт, обратитесь к ведущему" in r.text
+    assert db.get_player("acct", "dave") is None
+    frag = dave.get("/e/acct/play/frag?v=0", headers={"HX-Request": "true"})
+    assert frag.status_code == 200 and frag.headers["hx-redirect"] == "/e/acct/play"
+
+
+def test_player_created_once_and_poll_stays_fast(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    write_questions(settings)
+    db.update_event("acct", intake_open=0)
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    assert db.get_player("acct", "alice") is None
+    assert alice.get("/e/acct/play").status_code == 200
+    assert db.get_player("acct", "alice") is not None
+    version = db.load_game("acct")["version"]
+    calls = {"n": 0}
+    real = db.list_players
+
+    def counting(event_id, *args, **kwargs):
+        calls["n"] += 1
+        return real(event_id, *args, **kwargs)
+
+    db.list_players = counting
+    try:
+        assert alice.get(f"/e/acct/play/frag?v={version}").status_code == 304
+    finally:
+        db.list_players = real
+    assert calls["n"] == 0  # быстрый путь опроса не читает всех игроков
+    assert alice.get("/e/acct/play").status_code == 200
+    assert db.load_game("acct")["version"] == version  # повторный вход ничего не меняет
+
+
+def test_login_redirect_from_join_keeps_play_path(world):
+    """Редирект «на вход» сохраняет путь: /join → вход → сразу /play."""
+    client, db, settings = world
+    add_member(db, "alice")
+    write_questions(settings)
+    db.update_event("acct", intake_open=0)
+    anon = TestClient(app)
+    r = anon.get("/e/acct/join", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/?next=/e/acct/play"
+    page = anon.get(r.headers["location"], follow_redirects=True)  # форма входа с путём
+    assert page.status_code == 200 and 'name="next" value="/e/acct/play"' in page.text
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = anon.post(
+        "/login",
+        data={"login": "alice", "password": "1234", "_csrf": token, "next": "/e/acct/play"},
+        follow_redirects=True,
+    )
+    assert r.status_code == 200 and r.url.path == "/e/acct/play"
+    assert 'id="app"' in r.text

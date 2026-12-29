@@ -1,4 +1,4 @@
-"""Скрипты запуска: dev.sh не должен подменять автоопределение адреса для QR."""
+"""Скрипты запуска: dev.sh не должен подменять адрес для QR (по умолчанию localhost:$PORT)."""
 
 import subprocess
 from pathlib import Path
@@ -25,7 +25,7 @@ def _run_prefix(script: str, marker: str, env: dict[str, str], tmp_path: Path) -
 
 
 def test_dev_sh_does_not_force_public_url_to_localhost(tmp_path):
-    """Без PUBLIC_URL в окружении dev.sh не экспортирует его: адрес для QR определит приложение."""
+    """Без PUBLIC_URL в окружении dev.sh не экспортирует его: приложение возьмёт localhost:$PORT."""
     exported = _run_prefix("scripts/dev.sh", "command -v uv", {"PATH": "/usr/bin:/bin"}, tmp_path)
     assert exported["PORT"] == "8000"
     assert "PUBLIC_URL" not in exported, exported
@@ -47,3 +47,12 @@ def test_docker_scripts_warn_about_localhost():
     assert "ВНИМАНИЕ" in text and "PUBLIC_URL=http://" in text  # подсказка задать адрес хоста
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "PUBLIC_URL" in compose  # переменная передаётся в контейнер
+
+
+def test_build_files_pin_uv_and_default_public_url():
+    """Dockerfile: uv закреплён и HEALTHCHECK; compose: PUBLIC_URL с PORT по умолчанию."""
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "ghcr.io/astral-sh/uv:" in dockerfile and ":latest" not in dockerfile
+    assert "HEALTHCHECK" in dockerfile and "/healthz" in dockerfile
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "PUBLIC_URL:-http://localhost:${PORT:-8000}" in compose

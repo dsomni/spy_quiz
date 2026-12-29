@@ -9,7 +9,8 @@ from fastapi.templating import Jinja2Templates
 
 from . import scoring
 from .game import ANSWER_WINDOW, Game
-from .sanitize import sanitize_html
+from .sanitize import text_of
+from .service import html_with_images
 from .textutil import md_to_html
 
 templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates")))
@@ -18,27 +19,43 @@ templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates"))
 templates.env.filters["md"] = md_to_html
 
 
+MOLE_OPTION_TITLE = 30  # символов текста вопроса в подписи <option> формы крота
+PHASE_LABELS = {
+    "SETUP": "Подготовка",
+    "READY": "Готов к раунду",
+    "Q_DISCUSS": "Обсуждение",
+    "Q_ANSWER": "Ответ",
+    "Q_WAIT": "Ожидание",
+    "MOLE": "Выбор крота",
+    "REVIEW": "Проверка",
+    "SCORES": "Счёт",
+    "RECAP": "Разбор",
+    "TOTALS": "Итоги",
+}
+
+
+def phase_label(value: str) -> str:
+    return PHASE_LABELS.get(value, value)
+
+
+def status_class(status: str) -> str:
+    if status in ("Приём закрыт", "Завершено"):
+        return "ok"
+    if status == "Сбор вопросов":
+        return "warn"
+    return "info"
+
+
+templates.env.filters["phase_label"] = phase_label
+templates.env.filters["status_class"] = status_class
+
+
 def image_urls(g: Game) -> dict[str, str]:
     """Карта «файл из assets/ -> публичный адрес» (data/public/<id>/map.json).
 
     Исходные имена файлов содержат логин автора; наружу уходят только адреса со случайным токеном.
     """
-    return dict(getattr(g, "public_images", None) or {})
-
-
-def html_with_images(g: Game, html: str, urls: dict[str, str]) -> str:
-    import re
-
-    def repl(m: re.Match) -> str:
-        url = urls.get(m.group(1))
-        return f'src="{url}"' if url else ""  # отклонённая картинка не показывается вовсе
-
-    return re.sub(r'src="(assets/[^"]+)"', repl, sanitize_html(html))
-
-
-def slug_tag(slug: str) -> str:
-    """Кэш-бастер для QR ведущего: меняется при перевыпуске ссылки, сам slug не раскрывает."""
-    return hashlib.sha256(slug.encode()).hexdigest()[:8]
+    return dict(g.public_images or {})
 
 
 def _timer_view(v: dict, now: float) -> None:
@@ -51,15 +68,31 @@ def _timer_view(v: dict, now: float) -> None:
     v["timer_pct"] = round(min(1.0, left / total) * 100)
 
 
+def cut_title(text: str, limit: int) -> str:
+    """Обрезает текст до limit символов; многоточие — только при обрезке."""
+    return text if len(text) <= limit else text[:limit].rstrip() + "…"
+
+
 def _question_view(g: Game, q, urls: dict[str, str]) -> dict:
     return {
         "num": q.num,
         "round": q.round,
         "pos": q.pos,
         "title": g.question_title(q),
-        "html": html_with_images(g, q.question_html, urls),
+        "html": html_with_images(q.question_html, urls),
         "image": urls.get(q.question_image or ""),
         "time_sec": q.time_sec,
+    }
+
+
+def _answer_view(g: Game, q, urls: dict[str, str]) -> dict:
+    """Вопрос + эталон, зачётные, комментарий и картинка ответа."""
+    return {
+        **_question_view(g, q, urls),
+        "answer_html": html_with_images(q.answer_html, urls),
+        "accepted_html": html_with_images(q.accepted_html, urls),
+        "comment_html": html_with_images(q.comment_html, urls),
+        "answer_image": urls.get(q.answer_image or ""),
     }
 
 
@@ -79,46 +112,79 @@ def _team_scores(g: Game) -> dict:
 
 
 def _recap_view(g: Game, urls: dict[str, str]) -> dict:
-    """Разбор по шагам.
-
-    Шаг 1 — вопрос, эталон и результат; шаг 2 — автор и обвинения; затем сводка.
-    """
+    """Разбор по шагам: результат вопроса, затем шпион, обвинения и очки за вопрос."""
     s = g.scores()
-    idx = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team is not None}
+    players = [
+        scoring.Player(i, p.team)
+        for i, p in enumerate(g.active_players(), start=1)
+        if p.team in (1, 2)
+    ]
+    by_login = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team in (1, 2)}
+    questions = [scoring.Question(q.id, by_login.get(q.author), q.round) for q in g.data.questions]
+    accusations = [
+        scoring.Accusation(a.round, a.question_id, by_login[a.accuser], by_login[a.suspect])
+        for a in g.accusations
+        if a.accuser in by_login and a.suspect in by_login
+    ]
     items = []
     for i, q in enumerate(g.data.questions):
         level = min(2, max(0, g.step - 2 * i))
         if level < 1:
             continue
-        author = g.player(q.author)
-        own_team = author.team if author else None
-        own = bool(g.marks.get((q.id, own_team))) if own_team in g.teams else False
-        other_teams = [t for t in g.teams if t != own_team]
-        other = bool(g.marks.get((q.id, other_teams[0]))) if other_teams else False
         item = {
-            **_question_view(g, q, urls),
+            **_answer_view(g, q, urls),
             "level": level,
-            "answer_html": html_with_images(g, q.answer_html, urls),
-            "accepted_html": html_with_images(g, q.accepted_html, urls),
-            "comment_html": html_with_images(g, q.comment_html, urls),
-            "answer_image": urls.get(q.answer_image or ""),
-            "author_team_correct": own,
-            "other_team_correct": other,
-            "answers": [
-                {"team": t, "name": g.teams[t], "text": g.answers.get((q.id, t), "")}
-                for t in sorted(g.teams)
+            "team_results": [
+                {
+                    "team": t,
+                    "name": g.teams[t],
+                    "correct": g.marks.get((q.id, t)) if (q.id, t) in g.marks else None,
+                }
+                for t in (1, 2)
             ],
         }
         if level >= 2:
-            item["author"] = {
-                "login": q.author,
-                "team": own_team,
-                "team_name": g.teams.get(own_team, ""),
-            }
-            item["author_points"] = scoring.author_points(own, other) if own_team in g.teams else 0
+            author = g.player(q.author)
+            item["author"] = (
+                {"login": q.author, "team": author.team, "team_name": g.teams.get(author.team, "")}
+                if author and author.team in (1, 2)
+                else None
+            )
+            sq = scoring.Question(q.id, by_login.get(q.author), q.round)
+            item["author_points"] = (
+                scoring.author_points(
+                    bool(g.marks.get((q.id, author.team))),
+                    bool(g.marks.get((q.id, 2 if author.team == 1 else 1))),
+                )
+                if (
+                    author
+                    and author.team in (1, 2)
+                    and (q.id, 1) in g.marks
+                    and (q.id, 2) in g.marks
+                )
+                else 0
+            )
+            points = scoring.question_points(players, questions, g.marks, accusations, sq)
+            item["points"] = sorted(
+                (
+                    {
+                        "login": login,
+                        "points": int(points[i]),
+                        "team": next(
+                            (p.team for p in g.active_players() if p.login == login), None
+                        ),
+                        "team_name": g.teams.get(
+                            next((p.team for p in g.active_players() if p.login == login), 0), ""
+                        ),
+                    }
+                    for login, i in by_login.items()
+                    if points.get(i, 0) != 0
+                ),
+                key=lambda r: (-int(r["points"] or 0), str(r["login"])),
+            )
             rows = []
             for a in g.accusations:
-                if a.question_id != q.id or a.accuser not in idx or a.suspect not in idx:
+                if a.question_id != q.id or a.accuser not in by_login or a.suspect not in by_login:
                     continue
                 correct = a.suspect == q.author
                 rows.append(
@@ -138,7 +204,7 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
     if g.step >= g.recap_steps_total():
         summary = []
         for p in g.active_players():
-            if p.login not in idx:
+            if p.login not in by_login:
                 continue
             mine = [a for a in g.accusations if a.accuser == p.login]
             correct = sum(1 for a in mine if g.data.author_of(a.question_id) == a.suspect)
@@ -147,7 +213,7 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
                     "login": p.login,
                     "correct": correct,
                     "wrong": len(mine) - correct,
-                    "points": int(s.accusation.get(idx[p.login], 0)),
+                    "points": int(s.accusation.get(by_login[p.login], 0)),
                 }
             )
     return {
@@ -190,6 +256,9 @@ def build_view(
     login: str | None = None,
     now: float | None = None,
     error: str | None = None,
+    base: str | None = None,
+    frag_url: str | None = None,
+    cmd_url: str | None = None,
 ) -> dict:
     """Слепок данных для шаблона. Запрещённые в фазе данные сюда просто не попадают."""
     now = g.clock() if now is None else now
@@ -210,8 +279,14 @@ def build_view(
         "deadline_ts": g.deadline_ts,
         "paused_left": g.paused_left,
         "paused": g.paused_left is not None,
-        "teams": [
-            {"idx": i, "name": n, "players": [p.login for p in g.team_players(i)]}
+        "teams": [  # players: [{login, is_captain}] — капитан отмечен на ТВ, у игроков и в лобби
+            {
+                "idx": i,
+                "name": n,
+                "players": [
+                    {"login": p.login, "is_captain": bool(p.is_captain)} for p in g.team_players(i)
+                ],
+            }
             for i, n in sorted(g.teams.items())
         ],
         "players": [
@@ -222,60 +297,61 @@ def build_view(
                 "is_captain": p.is_captain,
             }
             for p in g.active_players()
-            if p.team is not None or role == "host"
-        ],
+            if p.team is not None or role == "host" or g.phase == "SETUP"
+        ],  # в лобби «Вошли» показывают и игроков без команды
         "join_url": settings.join_url(event_id),
         # ?s= меняется вместе с PUBLIC_URL: QR кэшируется 300 с, и после перезапуска с другим
         # адресом ТВ не должен показывать старый код
-        "qr_join_src": f"/e/{event_id}/qr/join.svg?s={slug_tag(settings.join_url(event_id))}",
-        "qr_host_src": None,
-        "host_url": None,
+        "qr_join_src": (
+            f"/e/{event_id}/qr/join.svg?s="
+            f"{hashlib.sha256(settings.join_url(event_id).encode()).hexdigest()[:8]}"
+        ),
         "error": error,
         "rules_html": g.rules,
     }
-    if g.phase == "SETUP" and g.host_qr_visible:
-        # ?s= меняется при перевыпуске ссылки: morph обновит src, не пересоздавая <img>
-        v["qr_host_src"] = f"/e/{event_id}/qr/host.svg?s={slug_tag(g.event['host_slug'])}"
-        v["host_url"] = f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}"
-    v["base"] = f"/e/{event_id}"
-    v["host_base"] = f"/e/{event_id}/h/{g.event['host_slug']}"
-    v["frag_url"] = {
-        "tv": f"/e/{event_id}/tv/frag",
-        "host": f"/e/{event_id}/h/{g.event['host_slug']}/frag",
-        "player": f"/e/{event_id}/p/{login}/frag",
-    }[role]
-    v["cmd_url"] = (
-        {
-            "host": f"/e/{event_id}/h/{g.event['host_slug']}/cmd",
-            "player": f"/e/{event_id}/p/{login}",
+    v["base"] = base or f"/e/{event_id}"
+    v["frag_url"] = (
+        frag_url
+        or {
+            "tv": f"/e/{event_id}/tv/frag",
+            "host": f"/e/{event_id}/host/frag",
+            "player": f"/e/{event_id}/play/frag",
         }[role]
-        if role != "tv"
-        else ""
+    )
+    v["cmd_url"] = cmd_url or (
+        "" if role == "tv" else f"/e/{event_id}/{'host/cmd' if role == 'host' else 'play'}"
     )
     if g.phase in ("Q_DISCUSS", "Q_ANSWER", "Q_WAIT"):
         q = g.current_question()
         if q is not None:
             v["question"] = _question_view(g, q, urls)
             v["timer_total"] = q.time_sec if g.phase == "Q_DISCUSS" else ANSWER_WINDOW
+    me = g.player(login) if login else None  # игрок сессии: и для игрока, и для ведущего-игрока
     if g.phase == "MOLE":
         ready, total = g.mole_counts()
-        me = g.player(login) if role == "player" else None
         mole: dict[str, Any] = {
             "ready": ready,
             "total": total,
             "questions": [
-                {"num": q.num, "title": g.question_title(q)} for q in g.round_questions()
+                {
+                    "num": q.num,
+                    "title": cut_title(g.question_title(q), MOLE_OPTION_TITLE),
+                    "title_full": text_of(q.question_html) or f"Вопрос {q.num}",
+                }
+                for q in g.round_questions()
             ],
             "suspects": [],
             "token_left": None,
             "done": None,
         }
         if me is not None and me.team is not None:
+            # подозреваемые — только товарищи по команде, писавшие вопросы (авторы questions.json)
             mole["suspects"] = [
                 p.login
                 for p in g.team_players(me.team)
                 if p.login != me.login and g.has_questions(p.login)
             ]
+            mole["no_suspects"] = not mole["suspects"]
             mole["token_left"] = g.token_left(me.login)
             acc = g.accused_this_round(me.login)
             mole["done"] = (
@@ -288,11 +364,7 @@ def build_view(
         q = g.review_question()
         if q is not None:
             v["review"] = {
-                **_question_view(g, q, urls),
-                "answer_html": html_with_images(g, q.answer_html, urls),
-                "accepted_html": html_with_images(g, q.accepted_html, urls),
-                "comment_html": html_with_images(g, q.comment_html, urls),
-                "answer_image": urls.get(q.answer_image or ""),
+                **_answer_view(g, q, urls),
                 "teams": [
                     {
                         "idx": t,
@@ -311,15 +383,15 @@ def build_view(
     if g.phase == "TOTALS":
         v["totals"] = _totals_view(g)
     if role == "host":
-        in_teams = {p.login for p in g.active_players() if p.team in g.teams}
         v["host"] = {
-            "missing_authors": [a for a in g.data.authors if a not in in_teams],
-            "pending": [p.login for p in g.pending_players()],
+            "missing_authors": [
+                a
+                for a in g.data.authors
+                if not any(p.login == a and p.team is not None for p in g.players)
+            ],
             "without_team": [p.login for p in g.active_players() if p.team is None],
             "warnings": g.data.warnings,
             "is_mock": bool(g.event["is_mock"]),
-            "host_url": f"{settings.public_url}/e/{event_id}/h/{g.event['host_slug']}",
-            "qr_visible": g.host_qr_visible,
             "fallback_ready": (
                 settings.events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file(),
@@ -327,14 +399,13 @@ def build_view(
                 settings.events_dir / event_id / "fallback" / f"{event_id}_state.json"
             ).is_file(),
         }
-    if role == "player":
+    if role == "player" or login:
         p = g.player(login)
         me = {
             "login": login,
             "team": None,
             "team_name": "",
             "is_captain": False,
-            "status": None,
             "draft": "",
             "submitted": False,
         }
@@ -343,7 +414,6 @@ def build_view(
                 team=p.team,
                 team_name=g.teams.get(p.team or 0, ""),
                 is_captain=p.is_captain,
-                status=p.status,
             )
             current = g.current_question()
             if p.team is not None and g.phase in ("Q_DISCUSS", "Q_ANSWER") and current is not None:

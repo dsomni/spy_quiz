@@ -32,6 +32,8 @@
       }
       const user = (config && config.callbacks) || {};
       const userBefore = user.beforeNodeMorphed;
+      const userAfter = user.afterNodeMorphed;
+      let selectValue = null; // выбор в <select> переживает morph: options обновляются, value возвращается
       // Не трогаем только то, что пользователь редактирует прямо сейчас (сфокусированный элемент),
       // и элементы с data-keep (выбор в <select> формы крота переживает опрос). Остальные поля и
       // списки обновляются с сервера — иначе после «Разбросать случайно» списки показывают старое.
@@ -53,7 +55,22 @@
         {
           beforeNodeMorphed: function (oldNode, newNode) {
             if (userBefore && userBefore(oldNode, newNode) === false) return false;
+            if (oldNode instanceof HTMLSelectElement && oldNode.closest('#app')) {
+              selectValue = oldNode.value; // список подозреваемых обновляется с сервера, выбор сохраняем
+            }
             return keepControl(oldNode);
+          },
+          afterNodeMorphed: function (oldNode, newNode) {
+            if (userAfter) userAfter(oldNode, newNode);
+            if (oldNode instanceof HTMLSelectElement && selectValue !== null) {
+              // сервер сам задаёт selected (ростер, команды) — его выбор важнее; возвращаем
+              // сохранённое только селекторам без selected (форма крота)
+              const serverChosen = oldNode.querySelector("option[selected]");
+              if (!serverChosen && Array.prototype.some.call(oldNode.options, (o) => o.value === selectValue)) {
+                oldNode.value = selectValue;
+              }
+              selectValue = null;
+            }
           },
         }
       );
@@ -149,7 +166,57 @@
       const st = document.getElementById('answer-status');
       if (st && !e.detail.successful) st.textContent = 'Не отправлено';
     }
+    handleError(e);
   });
+
+  // Ошибки сети/сессии не должны проходить молча: баннер сверху с кнопкой «Обновить».
+  let banner = null;
+  function showBanner(text, reload, kind) {
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.className = 'app-banner';
+      banner.setAttribute('role', 'alert');
+      banner.innerHTML = '<span class="app-banner-text"></span>';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-secondary';
+      btn.textContent = 'Обновить';
+      btn.addEventListener('click', function () { window.location.reload(); });
+      banner.appendChild(btn);
+      document.body.appendChild(banner);
+    }
+    banner.querySelector('.app-banner-text').textContent = text;
+    banner.classList.toggle('warn', kind === 'warn');
+    banner.classList.toggle('reload', !!reload);
+    banner.hidden = false;
+  }
+  function hideBanner() {
+    if (banner) banner.hidden = true;
+  }
+  function handleError(e) {
+    const elt = e.detail.elt;
+    const xhr = e.detail.xhr;
+    if (e.detail.successful) {
+      // опрос восстановился после ошибки связи — убираем баннер (кроме CSRF: нужно обновить страницу)
+      if (elt && elt.id === 'app' && banner && !banner.classList.contains('reload')) hideBanner();
+      return;
+    }
+    if (!elt || !elt.closest('#app') && elt.id !== 'app' && elt.id !== 'answer-form') return;
+    const status = xhr ? xhr.status : 0;
+    const body = xhr ? String(xhr.responseText || '') : '';
+    const isPoll = elt.id === 'app';
+    if (status === 403 && /CSRF/i.test(body)) {
+      showBanner('Сессия обновилась — обновите страницу', true);
+      return;
+    }
+    if (status === 401 || (isPoll && status === 403)) {
+      showBanner('Нужно войти заново', true, 'warn');
+      return;
+    }
+    if (status === 0 || status >= 500 || (isPoll && status === 404)) {
+      showBanner('Нет связи с сервером. Проверьте соединение и обновите страницу', false, 'warn');
+    }
+  }
 
   // Экранная клавиатура на телефонах: прижимаем форму ответа к видимой нижней границе
   function keyboardOffset() {
@@ -161,6 +228,28 @@
     visualViewport.addEventListener('resize', keyboardOffset);
     visualViewport.addEventListener('scroll', keyboardOffset);
   }
+
+  // Картинка проверки/разбора/вопроса: тап открывает её на весь экран в <dialog>
+  let imgDialog = null;
+  function openImage(src, alt) {
+    if (!imgDialog) {
+      imgDialog = document.createElement('dialog');
+      imgDialog.className = 'img-dialog';
+      imgDialog.innerHTML = '<img alt=""><button type="button" class="img-close">Закрыть</button>';
+      imgDialog.addEventListener('click', function (e) {
+        if (e.target === imgDialog || e.target.closest('.img-close')) imgDialog.close();
+      });
+      document.body.appendChild(imgDialog);
+    }
+    const img = imgDialog.querySelector('img');
+    img.src = src;
+    img.alt = alt || '';
+    if (!imgDialog.open) imgDialog.showModal();
+  }
+  document.body.addEventListener('click', function (e) {
+    const img = e.target.closest('.stage.review .qimg, .stage.recap .qimg, .stage.question .qimg, .host-question .qimg');
+    if (img && img.src) openImage(img.currentSrc || img.src, img.alt);
+  });
 
   CommonUI.requestWakeLock();
 
