@@ -517,8 +517,12 @@ def test_host_who_plays_accuses_from_panel(world):
     host_cmd(client, "start_round")
     for _ in range(4):
         host_cmd(client, "skip_question")
-        host_cmd(client, "next")
+        cmd_html = host_cmd(client, "next")  # ответ команды «К выбору крота» — без перезагрузки
     assert phase_of(client) == "MOLE"
+    assert 'id="host-mole"' in cmd_html and 'name="suspect"' in cmd_html
+    frag_html = client.get("/e/mock/host/frag?v=-1").text
+    assert 'id="host-mole"' in frag_html and 'name="suspect"' in frag_html
+    assert "Вы не играете" not in cmd_html and "Вы не играете" not in frag_html
     page = client.get("/e/mock/host").text
     assert "Ваш выбор крота" in page and "Вы не играете" not in page
     form = page.split('id="host-mole"', 1)[1].split("</section>", 1)[0]
@@ -547,6 +551,7 @@ def test_host_who_does_not_play_sees_hint(world):
     host_cmd(client, "start_round")
     for _ in range(4):
         host_cmd(client, "skip_question")
-        host_cmd(client, "next")
+        cmd_html = host_cmd(client, "next")
+    assert "Вы не играете" in cmd_html and "Ваш выбор крота" not in cmd_html
     page = client.get("/e/mock/host").text
     assert "Вы не играете" in page and "Ваш выбор крота" not in page

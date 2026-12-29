@@ -88,6 +88,7 @@ def all_html(g, settings, login_draft="u1"):
     return {
         "tv": render(g, settings, "tv", "_app_tv.html"),
         "host": render(g, settings, "host", "_app_host.html"),
+        "host_player": render(g, settings, "host", "_app_host.html", login="u1"),  # ведущий-игрок
         "captain": render(g, settings, "player", "player.html", login="u1"),
         "player": render(g, settings, "player", "player.html", login="u3"),
         "late": render(g, settings, "player", "player.html", login="u4"),

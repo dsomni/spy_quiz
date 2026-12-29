@@ -187,6 +187,22 @@ def create_app() -> FastAPI:
         except service.RuleError as e:
             raise HTTPException(409, "Вопросы ещё собираются") from e
 
+    def host_view(g: G.Game, user: str | None, event_id: str, error: str | None = None) -> dict:
+        """Представление пульта ведущего — одно для страницы, опроса, команд и regen fallback.
+
+        login=user обязателен: от него зависит блок «Ваш выбор крота» (v.me) для ведущего-игрока.
+        """
+        return build_view(
+            g,
+            "host",
+            settings(),
+            login=user,
+            error=error,
+            base=f"/e/{event_id}/host",
+            frag_url=f"/e/{event_id}/host/frag",
+            cmd_url=f"/e/{event_id}/host/cmd",
+        )
+
     def do_host_core(
         event_id: str, cmd: str, args: dict, v_param: int | None, ctx: dict
     ) -> Response:
@@ -199,15 +215,7 @@ def create_app() -> FastAPI:
                 error = str(e)
             if error is None:
                 write_snapshot(settings(), g)
-            v = build_view(
-                g,
-                "host",
-                settings(),
-                error=error,
-                base=f"/e/{event_id}/host",
-                frag_url=f"/e/{event_id}/host/frag",
-                cmd_url=f"/e/{event_id}/host/cmd",
-            )
+            v = host_view(g, ctx["user"], event_id, error)
             v.update(ctx)
             return fragment(v, "_app_host.html", v_param if error is None else None)
 
@@ -1927,15 +1935,7 @@ def create_app() -> FastAPI:
             if questions_not_ready(event_id):
                 return collecting_page(event_id)
             g = load_ticked(event_id)
-            view = build_view(
-                g,
-                "host",
-                settings(),
-                login=current_user(request),
-                base=f"/e/{event_id}/host",
-                frag_url=f"/e/{event_id}/host/frag",
-                cmd_url=f"/e/{event_id}/host/cmd",
-            )
+            view = host_view(g, current_user(request), event_id)
             view.update(nav_context(request, event_id))
             return page("host.html", view)
 
@@ -1951,15 +1951,7 @@ def create_app() -> FastAPI:
             if unchanged(event_id, v):
                 return Response(status_code=304)
             g = load_ticked(event_id)
-            view = build_view(
-                g,
-                "host",
-                settings(),
-                login=current_user(request),
-                base=f"/e/{event_id}/host",
-                frag_url=f"/e/{event_id}/host/frag",
-                cmd_url=f"/e/{event_id}/host/cmd",
-            )
+            view = host_view(g, current_user(request), event_id)
             view.update(nav_context(request, event_id))
             return fragment(view, "_app_host.html", v)
 
@@ -2015,16 +2007,7 @@ def create_app() -> FastAPI:
                 except service.RuleError as e:  # noqa: PERF203
                     error = f"Комплект не пересоздан: {e}"
                 g = load_ticked(event_id)
-                view = build_view(
-                    g,
-                    "host",
-                    settings(),
-                    login=current_user(request),
-                    error=error,
-                    base=f"/e/{event_id}/host",
-                    frag_url=f"/e/{event_id}/host/frag",
-                    cmd_url=f"/e/{event_id}/host/cmd",
-                )
+                view = host_view(g, current_user(request), event_id, error)
                 view.update(nav_context(request, event_id))
                 return fragment(view, "_app_host.html", None)  # без 304: результат действия
         with G.LOCK:
