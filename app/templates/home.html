@@ -4,6 +4,7 @@
 {% block body %}
 <header class="phead">
   <span class="login">{{ v.user }}</span>
+  {% if v.is_admin %}<a class="btn btn-secondary" href="/admin">В админку</a>{% endif %}
   <form method="post" action="/logout" class="inline-form">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <button type="submit">Выйти</button>
@@ -17,7 +18,7 @@
     {% for e in v.events %}
     <article class="event-card">
       <h2>{{ e.name }}</h2>
-      <p class="muted"><span class="badge badge-{{ 'info' if e.intake_open else 'ok' }}">{{ e.status }}</span> · фаза {{ e.phase }}</p>
+      <p class="muted"><span class="badge badge-{{ e.status|status_class }}">{{ e.status }}</span> · {{ e.phase|phase_label }}</p>
       {% if e.is_member %}
       <p>Вопросов: <b>{{ e.count }}</b> из {{ e.min }}–{{ e.max }}
         {% if e.intake_open and e.count < e.min %}<span class="warn-inline">добавьте ещё {{ e.min - e.count }}</span>{% endif %}

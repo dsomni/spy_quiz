@@ -3,7 +3,7 @@
 {% block content %}
 <nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <a href="/admin/events/{{ v.event.id }}">{{ v.event.name }}</a> <span>/</span> <b>Пароли</b></nav>
 <div class="admin-page-head">
-  <div><h1>Пароли участников</h1><p class="muted">{{ v.note }} Сохраните их сейчас: повторный просмотр невозможен.</p></div>
+  <div><h1>Пароли участников</h1><p class="muted">{{ v.note }} Пароли показываются один раз — сохраните их сейчас.</p></div>
   <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}?tab=members">К участникам</a>
 </div>
 <section class="panel">
@@ -13,7 +13,7 @@
       {% for r in v.rows %}
       <tr>
         <td>{{ r.login }}</td>
-        <td>{% if r.password %}<code class="password" data-password="{{ r.password }}">{{ r.password }}</code>{% else %}—{% endif %}</td>
+        <td>{% if r.password %}<code class="password" data-login="{{ r.login }}" data-password="{{ r.password }}">{{ r.password }}</code> <button class="btn btn-secondary btn-sm" type="button" data-copy="{{ r.password }}">Копировать</button>{% else %}—{% endif %}</td>
         <td>{% if r.status == 'created' %}новый пароль показан один раз
             {% elif r.status == 'existing' %}уже существует, пароль не менялся
             {% else %}{{ r.note }}{% endif %}</td>
@@ -24,6 +24,7 @@
     </tbody>
   </table>
   <div class="admin-actions">
+    <button class="btn btn-secondary" type="button" data-copy-all>Копировать все</button>
     <button class="btn btn-primary" type="button" data-download-csv>Скачать CSV</button>
   </div>
 </section>
@@ -32,6 +33,17 @@
 <script>
 (function () {
   'use strict';
+  document.querySelectorAll('[data-copy]').forEach((b) => {
+    b.addEventListener('click', () => navigator.clipboard?.writeText(b.dataset.copy));
+  });
+  const copyAll = document.querySelector('[data-copy-all]');
+  if (copyAll) {
+    copyAll.addEventListener('click', () => {
+      const text = Array.from(document.querySelectorAll('[data-password]'))
+        .map((el) => el.dataset.login + ';' + el.dataset.password).join('\n');
+      navigator.clipboard?.writeText(text);
+    });
+  }
   const btn = document.querySelector('[data-download-csv]');
   if (!btn) return;
   btn.addEventListener('click', function () {

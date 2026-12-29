@@ -60,7 +60,7 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     page.fill("textarea[name=logins]", "p1\np2\np3\np4")
     page.fill("input[name=min_questions]", "1")
     page.fill("input[name=max_questions]", "2")
-    page.get_by_role("button", name="Добавить всех").click()
+    page.get_by_role("button", name="Добавить", exact=True).click()
     page.wait_for_selector("#passwords-table")
     _shot(page, "08-passwords")
     passwords = {}
@@ -115,7 +115,7 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     # --- админ закрывает приём ---
     page.goto(f"{base}/admin/events/{EVENT}?tab=questions")
     _shot(page, "05-admin-questions")
-    page.get_by_role("button", name="Закрыть приём").click()
+    page.get_by_role("button", name="Остановить приём").click()
     page.wait_for_url(f"{base}/admin/events/{EVENT}?tab=questions")
     assert "закрыт" in page.content()
     page.goto(f"{base}/admin/events/{EVENT}/questions-preview")

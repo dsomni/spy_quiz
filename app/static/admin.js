@@ -1,9 +1,6 @@
 /* Админка: диалоги, загрузка с прогрессом и подтверждение опасных действий. */
 (function () {
   'use strict';
-  // Смещение часового пояса браузера для полей срока (минуты назад относительно UTC).
-  const tz = document.querySelector('input[name="tz_offset_min"]');
-  if (tz) tz.value = new Date().getTimezoneOffset();
 
   function openDeleteDialog(id, name) {
     const dialog = document.getElementById('delete-dialog');
@@ -19,6 +16,20 @@
     }
     dialog.showModal();
     if (input) input.focus();
+  }
+
+  const resetBtn = document.querySelector('[data-open-reset]');
+  if (resetBtn) {
+    resetBtn.addEventListener('click', () => document.getElementById('reset-dialog')?.showModal());
+  }
+
+  const demo = document.querySelector('form[data-confirm-demo]');
+  if (demo) {
+    demo.addEventListener('submit', (e) => {
+      if (!window.confirm('Демо будет пересоздано, ход игры будет сброшен. Продолжить?')) {
+        e.preventDefault();
+      }
+    });
   }
 
   const previewBtn = document.querySelector('[data-open-preview]');
@@ -40,40 +51,6 @@
       const d = e.target.closest('dialog');
       if (d) d.close();
     }
-  });
-
-  // Загрузка файлов: XHR даёт прогресс, а ответ 303 подставляется в текущий
-  // документ, чтобы flash-сообщение из сессии не терялось при отдельном переходе.
-  document.addEventListener('submit', (e) => {
-    const form = e.target.closest('form[data-upload]');
-    if (!form) return;
-    e.preventDefault();
-    const progress = form.querySelector('.upload-progress');
-    const xhr = new XMLHttpRequest();
-    xhr.open(form.method || 'post', form.action);
-    xhr.upload.onprogress = (ev) => {
-      if (progress && ev.lengthComputable) {
-        progress.hidden = false;
-        progress.value = Math.round((ev.loaded / ev.total) * 100);
-      }
-    };
-    xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 400) {
-        const html = xhr.responseText;
-        history.replaceState(null, '', xhr.responseURL || window.location.href);
-        document.open();
-        document.write(html);
-        document.close();
-      } else {
-        if (progress) progress.hidden = true;
-        window.location.reload();
-      }
-    };
-    xhr.onerror = () => {
-      if (progress) progress.hidden = true;
-      window.location.reload();
-    };
-    xhr.send(new FormData(form));
   });
 
   const deleteForm = document.getElementById('delete-form');

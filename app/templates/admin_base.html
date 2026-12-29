@@ -13,6 +13,10 @@
 <a class="skip-link" href="#admin-main">К содержанию</a>
 <header class="admin-topbar">
   <a class="admin-brand" href="/admin">ЧГК с кротами <span>админка</span></a>
+  <nav class="admin-nav">
+    <a href="/admin">Мероприятия</a>
+    <a href="/">Играть как участник</a>
+  </nav>
   <div class="admin-topbar-right">
     <span class="admin-user">{{ v.admin_username }}</span>
     <form method="post" action="/admin/logout">
@@ -29,5 +33,6 @@
 <main class="admin-main" id="admin-main">
 {% block content %}{% endblock %}
 </main>
+{% block scripts %}{% endblock %}
 </body>
 </html>
