@@ -16,7 +16,7 @@
 {% macro nav_right(v) -%}
 <div class="nav-right">
   <span class="nav-user" title="Вы вошли как {{ v.user }}">{{ v.user }}</span>
-  {% if v.is_admin %}<a class="btn btn-secondary" href="/admin">В админку</a>{% endif %}
+  {% if v.is_admin %}<a class="btn btn-secondary btn-icon" href="/admin" aria-label="В админку" title="В админку"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></a>{% endif %}
   <form method="post" action="/logout" class="inline-form nav-logout">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <button type="submit" class="btn btn-secondary">Выйти</button>

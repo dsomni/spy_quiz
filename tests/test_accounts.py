@@ -761,3 +761,17 @@ def test_setting_host_strips_captaincy_in_setup_and_refuses_later(world):
     r = client.post("/admin/events/acct/host", data={"host_login": "", "_csrf": token})
     assert db.get_event("acct")["host_login"] is None
     assert db.get_player("acct", "admin")["is_captain"] == 0
+
+
+def test_nav_admin_link_is_icon_with_aria_label(world):
+    """«В админку» в шапке — иконка щита: ссылка /admin с aria-label/title, без текста."""
+    client, db, settings = world
+    page = client.get("/").text
+    m = re.search(
+        r'<a class="btn btn-secondary btn-icon" href="/admin" aria-label="В админку"'
+        r' title="В админку">(.*?)</a>',
+        page,
+        re.S,
+    )
+    assert m, page[:300]
+    assert "<svg" in m.group(1) and "В админку" not in m.group(1)  # текста внутри ссылки нет
