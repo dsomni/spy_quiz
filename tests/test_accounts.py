@@ -512,6 +512,7 @@ def test_admin_login_does_not_leave_user_in_session(world):
     client, db, settings = world
     page = client.get("/")
     assert "Вход участника" in page.text  # admin без user — не участник
+    assert 'class="btn btn-secondary" href="/admin">В админку</a>' in page.text
     r = client.get("/e/acct/questions", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/?next=/e/acct/questions"
 

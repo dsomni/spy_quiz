@@ -120,7 +120,7 @@ def test_htmx_requests_without_session_get_redirect_header(world):
     anon = TestClient(app)
     r = anon.get("/e/acct/play/frag?v=0", headers={"HX-Request": "true"}, follow_redirects=False)
     assert r.status_code == 401
-    assert unquote(r.headers["hx-redirect"]) == "/?next=/e/acct/play/frag?v=0"
+    assert unquote(r.headers["hx-redirect"]) == "/?next=/e/acct/play"  # страница, не URL опроса
     r = anon.get("/e/acct/host/frag?v=0", headers={"HX-Request": "true"}, follow_redirects=False)
     assert r.status_code == 401 and r.headers["hx-redirect"].startswith("/?next=/e/acct/host")
     # обычный браузерный запрос — редирект 303 на вход с путём

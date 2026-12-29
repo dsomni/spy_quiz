@@ -232,11 +232,17 @@ button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
 .nav { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; flex: 1 1 100%; min-width: 0; }
 .nav-left, .nav-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .nav-right { margin-left: auto; justify-content: flex-end; }
+.nav-home { padding: 9px 11px; }
+.nav-home svg { display: block; }
 /* длинные страницы (форма и список вопросов): шапка не липнет и не съедает экран телефона */
 .form-page .phead { position: static; }
 .nav-user { font-weight: 800; padding: 0 4px; overflow-wrap: anywhere; }
-.player-status { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; flex-basis: 100%; }
-.nav-team { color: var(--muted); font-size: .9rem; font-weight: 700; white-space: nowrap; }
+/* строка мероприятия игрока: слева команда и роль, справа «Правила» */
+.phead-event { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; flex: 1 1 100%; min-height: 40px; }
+.phead-status { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.player-team { font-weight: 700; overflow-wrap: anywhere; }
+.phead-status .badge { font-size: .85rem; }
+.rules-btn { margin-left: auto; }
 .player-wait { margin: 0; padding: 6px 12px; }
 .rules-btn { background: var(--panel-2); color: var(--text); min-height: 44px; padding: 6px 14px; }
 @media (max-width: 480px) {
@@ -244,8 +250,7 @@ button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
   .phead .btn, .phead .rules-btn { min-height: 40px; padding: 5px 11px; font-size: .95rem; }
   .nav { gap: 6px; }
 }
-.hhead-app { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
-.hhead-app .nav { flex: 1 1 auto; }
+.hhead-app { display: flex; gap: 6px 16px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 .hhead-app-title { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
 .hhead-app-title h1 { font-size: 1.25rem; margin: 0; overflow-wrap: anywhere; }
 .answer-form { position: fixed; left: 0; right: 0; bottom: var(--keyboard); background: var(--panel); padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); border-radius: 16px 16px 0 0; z-index: 6; box-shadow: 0 -8px 24px #0008; }
@@ -262,6 +267,7 @@ dialog article h2 { margin-top: 0.8em; }
 .join-form { display: grid; gap: 10px; width: min(100%, 360px); margin-top: 16px; text-align: left; }
 .join-form label { font-weight: 600; }
 .join-form input { width: 100%; font-size: 1.1rem; }
+.admin-entry { display: flex; gap: 10px 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; width: min(100%, 360px); margin: 16px 0 0; }
 
 /* пульт ведущего */
 .host-app { padding: 0 16px 16px; max-width: 1200px; margin: 0 auto; }

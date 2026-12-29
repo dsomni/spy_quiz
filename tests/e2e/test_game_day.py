@@ -1,5 +1,6 @@
 """E2E (этап 15): полный день игры — от создания мероприятия до итогов, со скриншотами."""
 
+import uuid
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,8 @@ from PIL import Image
 pytest.importorskip("playwright", reason="Playwright не установлен")
 
 EVENT = "day"
+SUFFIX = uuid.uuid4().hex[:5]  # сервер один на сессию: логины не должны повторяться
+P1, P2, P3 = f"p1{SUFFIX}", f"p2{SUFFIX}", f"p3{SUFFIX}"
 SHOTS = Path(__file__).resolve().parents[2] / "docs" / "screenshots"
 SHOTS.mkdir(parents=True, exist_ok=True)
 PHONE = {"width": 390, "height": 844}
@@ -69,6 +72,12 @@ def test_full_game_day(server, browser_type, tmp_path):
     page.fill("input[name=password]", "secret")
     page.get_by_role("button", name="Войти").click()
     page.wait_for_url(f"{base}/admin")
+    page.goto(f"{base}/admin")
+    for btn in page.locator(f"button[data-delete='{EVENT}']").all():
+        btn.click()
+        page.locator("#delete-confirm").fill(EVENT)
+        page.get_by_role("button", name="Удалить навсегда").click()
+        page.wait_for_load_state()
     page.goto(f"{base}/admin/new")
     _shot(page, "01-admin-new")
     page.fill("input[name=name]", "День игры")
@@ -76,7 +85,7 @@ def test_full_game_day(server, browser_type, tmp_path):
     page.fill("input[name=min_round_size]", "2")
     page.get_by_role("button", name="Создать").click()
     page.wait_for_url(f"{base}/admin/events/{EVENT}?tab=members")
-    page.fill("textarea[name=logins]", "p1\np2\np3")
+    page.fill("textarea[name=logins]", f"{P1}\n{P2}\n{P3}")
     page.fill("input[name=min_questions]", "1")
     page.fill("input[name=max_questions]", "3")
     page.get_by_role("button", name="Добавить", exact=True).click()
@@ -87,7 +96,7 @@ def test_full_game_day(server, browser_type, tmp_path):
         code = row.locator("[data-password]")
         if code.count():
             passwords[login] = code.first.get_attribute("data-password")
-    assert set(passwords) == {"p1", "p2", "p3"}, passwords
+    assert set(passwords) == {P1, P2, P3}, passwords
     _shot(page, "02-admin-passwords")
     page.get_by_role("link", name="К участникам").click()
     page.wait_for_url(f"{base}/admin/events/{EVENT}?tab=members")
@@ -101,7 +110,7 @@ def test_full_game_day(server, browser_type, tmp_path):
     image = tmp_path / "q.png"
     Image.new("RGB", (640, 360), (30, 120, 200)).save(image)
     players = {}
-    for login in ("p1", "p2", "p3"):
+    for login in (P1, P2, P3):
         ctx = browser_type.new_context(viewport=PHONE)
         p = ctx.new_page()
         p.set_default_timeout(15000)
@@ -112,11 +121,11 @@ def test_full_game_day(server, browser_type, tmp_path):
     for login, (_ctx, p) in players.items():
         _html(p)
         assert p.locator(".event-card", has_text="День игры").count() == 1
-        if login == "p1":
+        if login == P1:
             _shot(p, "04-home")
         p.get_by_role("link", name="Вопросы").first.click()
         p.wait_for_url(f"{base}/e/{EVENT}/questions")
-        if login == "p1":
+        if login == P1:
             _shot(p, "05-questions-empty")
         p.get_by_role("link", name="+ Добавить вопрос").click()
         p.wait_for_url(f"{base}/e/{EVENT}/questions/new")
@@ -125,10 +134,10 @@ def test_full_game_day(server, browser_type, tmp_path):
         p.fill("textarea[name=accepted_md]", f"зачётный {login}")
         p.fill("textarea[name=comment_md]", f"Комментарий {login}")
         p.fill("input[name=time_sec]", "15")
-        if login == "p1":
+        if login == P1:
             p.set_input_files("input[name=question_image]", str(image))
             p.set_input_files("input[name=answer_image]", str(image))
-        if login == "p1":
+        if login == P1:
             _shot(p, "06-question-form", full=True)
             p.click("#preview-btn")
             p.wait_for_selector("#preview-frame[srcdoc]")
@@ -146,7 +155,7 @@ def test_full_game_day(server, browser_type, tmp_path):
         p.fill("textarea[name=comment_md]", f"Комментарий {login} (обновлён)")
         p.get_by_role("button", name="Сохранить").click()
         p.wait_for_url(f"{base}/e/{EVENT}/questions")
-    p2 = players["p2"][1]
+    p2 = players[P2][1]
     p2.locator("table.questions-table").get_by_role("link", name="Изменить").first.click()
     p2.wait_for_url(f"{base}/e/{EVENT}/questions/1")
     # повторное редактирование сохранило комментарий
@@ -175,10 +184,10 @@ def test_full_game_day(server, browser_type, tmp_path):
     page.get_by_label("Название команды 2").fill("Красные")
     page.locator("form.teams-form").nth(1).get_by_role("button").click()
     page.wait_for_timeout(300)
-    for login, team in (("p1", "1"), ("p2", "1"), ("p3", "2"), ("admin", "2")):
+    for login, team in ((P1, "1"), (P2, "1"), (P3, "2"), ("admin", "2")):
         page.locator("tr", has_text=login).first.locator("select[name=team]").select_option(team)
         page.wait_for_timeout(300)
-    for login in ("p1", "p3"):
+    for login in (P1, P3):
         row = page.locator("tr", has_text=login).first
         row.get_by_role("button", name="Сделать капитаном").click()
         page.wait_for_timeout(300)
@@ -189,26 +198,26 @@ def test_full_game_day(server, browser_type, tmp_path):
     tv.goto(f"{base}/e/{EVENT}/tv")
     tv.wait_for_selector(".stage.lobby")
     lobby_text = tv.inner_text(".stage.lobby")
-    assert "★ p1 · капитан" in lobby_text and "★ p3 · капитан" in lobby_text
+    assert f"★ {P1} · капитан" in lobby_text and f"★ {P3} · капитан" in lobby_text
     _shot(tv, "11-tv-lobby")
-    for login in ("p1", "p2", "p3"):
+    for login in (P1, P2, P3):
         p = players[login][1]
         p.goto(base + "/")
         p.get_by_role("link", name="Играть").first.click()
         p.wait_for_url(f"{base}/e/{EVENT}/play")
         _check_player_chrome(p)
-    captain_page = players["p1"][1]
-    captain_page.wait_for_function(HEADER_HAS("Синие · капитан"))  # команда и капитанство — справа
+    captain_page = players[P1][1]
+    captain_page.wait_for_function(HEADER_HAS("капитан"))  # команда и роль — в строке мероприятия
     assert "Ожидайте распределения" not in captain_page.locator("#app .phead").inner_text()
-    assert "Красные" in p.locator("#app .nav-team").inner_text()
-    _shot(players["p1"][1], "12-player-lobby")
+    assert "Красные" in p.locator("#app .phead-status").inner_text()
+    _shot(players[P1][1], "12-player-lobby")
 
     # ---------- вопрос, запись ответа ----------
     _click(page, "Начать игру")
     _wait_phase(page, "READY")
     _click(page, "Начать раунд")
     _wait_phase(page, "Q_DISCUSS")
-    p1 = players["p1"][1]
+    p1 = players[P1][1]
     p1.wait_for_selector(".stage.question")
     _check_player_chrome(p1)
     assert "что изображено" in p1.inner_text(".stage.question")
@@ -239,18 +248,18 @@ def test_full_game_day(server, browser_type, tmp_path):
     # ---------- крот ----------
     p1.wait_for_selector("select[name=suspect]")  # страница игрока опрашивается независимо
     suspects = p1.locator("select[name=suspect] option").all_inner_texts()
-    assert suspects == ["p2"], suspects
-    p1.select_option("select[name=suspect]", "p2")
+    assert suspects == [P2], suspects
+    p1.select_option("select[name=suspect]", P2)
     _shot(p1, "17-player-mole")
     p1.get_by_role("button", name="Обвинить").click()
     p1.wait_for_function(APP_HAS("Принято"))
-    for login in ("p2", "p3"):
+    for login in (P2, P3):
         players[login][1].get_by_role("button", name="Пропустить, никого не обвиняю").click()
         players[login][1].wait_for_function(APP_HAS("Пропуск принят"))
     block = page.locator("#host-mole")
     block.wait_for()
-    assert block.locator("select[name=suspect] option").all_inner_texts() == ["p3"]
-    page.select_option("#host-mole select[name=suspect]", "p3")
+    assert block.locator("select[name=suspect] option").all_inner_texts() == [P3]
+    page.select_option("#host-mole select[name=suspect]", P3)
     _shot(page, "18-host-mole", full=True)
     page.get_by_role("button", name="Обвинить").click()
     page.wait_for_function("document.querySelector('#mole-status').textContent.includes('Принято')")
@@ -303,7 +312,7 @@ def test_full_game_day(server, browser_type, tmp_path):
     tv.wait_for_selector(".stage.totals")
     _shot(tv, "25-tv-totals")
     _shot(page, "26-host-totals", full=True)
-    for login in ("p1", "p2", "p3"):
+    for login in (P1, P2, P3):
         _check_player_chrome(players[login][1])
         _html(players[login][1])
     assert "Победитель" in tv.inner_text("body")

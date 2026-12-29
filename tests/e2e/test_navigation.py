@@ -23,7 +23,7 @@ def test_player_header_and_nav_are_live(server, browser_type):
     page.wait_for_selector("#app .phead")
     header = page.locator("#app .phead")
     assert "u1" in header.inner_text()
-    assert "Команда 1 · капитан" in header.inner_text()  # компактно, одной строкой справа
+    assert "Команда 1" in header.inner_text() and "капитан" in header.inner_text()
     assert "Ожидайте распределения" not in header.inner_text()
     nav = header.locator("nav.nav")
     assert nav.get_by_role("link", name="На главную").count() == 1
