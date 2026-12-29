@@ -722,3 +722,41 @@ def test_admin_topbar_has_home_icon_and_common_logout(world):
     r = client.post("/logout", data={"_csrf": csrf_of(client, "/admin")}, follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/"
     assert client.get("/admin", follow_redirects=False).status_code == 303
+
+
+def test_setting_host_strips_captaincy_in_setup_and_refuses_later(world):
+    """Смена ведущего: в SETUP капитанство у нового ведущего снимается, вне SETUP — отказ."""
+    client, db, settings = world
+    write_questions(settings)
+    add_member(db, "alice", "1234")
+    add_member(db, "bob", "1234")
+    db.update_event("acct", intake_open=0)
+    db.upsert_player("acct", "alice", team=1, is_captain=True)
+    db.upsert_player("acct", "bob", team=2, is_captain=True)
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/host",
+        data={"host_login": "alice", "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Капитанство снято: ведущий не может быть капитаном" in r.text
+    assert db.get_player("acct", "alice")["is_captain"] == 0
+    assert db.get_event("acct")["host_login"] == "alice"
+    # игра идёт: назначить капитана ведущим нельзя
+    db.save_game("acct", phase="READY", round=1, pos=None, step=0, version=5)
+    db.upsert_player("acct", "bob", team=2, is_captain=True)
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post(
+        "/admin/events/acct/host",
+        data={"host_login": "bob", "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Сначала смените капитана команды" in r.text
+    assert db.get_event("acct")["host_login"] == "alice"
+    # сброс ведущего на админа по умолчанию: админ-капитан тоже подпадает под правило
+    db.save_game("acct", phase="SETUP", round=None, pos=None, step=0, version=6)
+    db.upsert_player("acct", "admin", team=1, is_captain=True)
+    token = csrf_of(client, "/admin/events/acct?tab=members")
+    r = client.post("/admin/events/acct/host", data={"host_login": "", "_csrf": token})
+    assert db.get_event("acct")["host_login"] is None
+    assert db.get_player("acct", "admin")["is_captain"] == 0

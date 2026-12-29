@@ -18,7 +18,7 @@ from . import service
 from .config import MAX_IMPORT_BYTES, MAX_UNPACKED_BYTES
 from .game import MAX_TEAM_NAME
 from .loader import LOGIN_RE, MAX_TIME, MIN_TIME
-from .service import DEFAULT_TEAM_NAMES
+from .service import DEFAULT_TEAM_NAMES, effective_host
 
 FORMAT = 1
 MAX_ZIP_FILES = 2000
@@ -432,7 +432,15 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                                 "INSERT INTO teams(event_id,idx,name) VALUES(?,?,?)",
                                 (event_id, idx, default_name),
                             )
+                    host = effective_host(
+                        {"host_login": event.get("host_login") or None},
+                        (settings.admin_username or "").lower(),
+                    )
+                    host_captain_removed = False
                     for p in players:
+                        if host and p["login"] == host and p["is_captain"]:
+                            p["is_captain"] = False  # ведущий не может быть капитаном
+                            host_captain_removed = True
                         db.conn.execute(
                             "INSERT INTO players(event_id,login,team,is_captain) VALUES(?,?,?,?)",
                             (event_id, p["login"], p["team"], int(p["is_captain"])),
@@ -465,5 +473,6 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                 "questions": len(questions),
                 "players": len(players),
                 "teams_transferred": bool(teams),
+                "host_captain_removed": host_captain_removed,
                 "phase": "SETUP",
             }

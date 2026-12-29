@@ -218,3 +218,16 @@ def test_import_creates_default_teams_when_archive_has_none(world):
     report = transfer.import_event(settings, db, buf.getvalue(), "noteams")
     assert report["ok"] and not report["teams_transferred"]
     assert db.list_teams("noteams") == {1: "Команда 1", 2: "Команда 2"}
+
+
+def test_import_strips_captaincy_from_effective_host(world):
+    """При восстановлении ведущий-капитан теряет флаг, в отчёте host_captain_removed."""
+    client, db, settings = world
+    db.update_event("acct", host_login="alice")
+    db.upsert_player("acct", "alice", team=1, is_captain=True)
+    data = transfer.export_event(settings, db, "acct")
+    report = transfer.import_event(settings, db, data, "hostcap")
+    assert report["ok"] and report["host_captain_removed"] is True
+    players = {p["login"]: p for p in db.list_players("hostcap")}
+    assert players["alice"]["team"] == 1 and players["alice"]["is_captain"] == 0
+    assert players["bob"]["is_captain"] == 1  # остальные капитаны не тронуты

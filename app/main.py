@@ -166,7 +166,7 @@ def create_app() -> FastAPI:
 
     def load_ticked(event_id: str) -> G.Game:
         """Загружает игру и продвигает фазу по дедлайну (ленивый tick)."""
-        g = G.Game.load(db(), settings().events_dir, event_id)
+        g = G.Game.load(db(), settings().events_dir, event_id, admin_login=admin_login_name())
         if g.tick():
             g.save(db(), bump=False)  # tick уже увеличил версию
             write_snapshot(settings(), g)  # для продолжения в резервном HTML
@@ -1569,6 +1569,17 @@ def create_app() -> FastAPI:
             if host_norm and db().get_membership(event_id, host_norm) is None:
                 flash(request, "Ведущий должен быть участником мероприятия", "bad")
             else:
+                target = service.effective_host({"host_login": host_norm}, admin_login_name())
+                player = db().get_player(event_id, target) if target else None
+                if target and player and player["team"] and player["is_captain"]:
+                    if (db().load_game(event_id) or {}).get("phase", "SETUP") != "SETUP":
+                        flash(request, "Сначала смените капитана команды", "bad")
+                        return RedirectResponse(
+                            f"/admin/events/{event_id}?tab=members", status_code=303
+                        )
+                    db().upsert_player(event_id, target, player["team"], False)
+                    bump_game_version(event_id)
+                    flash(request, "Капитанство снято: ведущий не может быть капитаном", "ok")
                 db().update_event(event_id, host_login=host_norm or None)
                 flash(request, "Ведущий назначен", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
@@ -1759,7 +1770,12 @@ def create_app() -> FastAPI:
             f"{report['created_users']}, уже существовало {len(report['existing_users'])}, "
             f"вопросов {report['questions']}, игроков {report['players']}, "
             f"команды {'перенесены' if report['teams_transferred'] else 'не перенесены'}. "
-            "Ход игры не переносится — мероприятие в фазе подготовки.",
+            + (
+                "Капитанство ведущего снято (ведущий не может быть капитаном). "
+                if report.get("host_captain_removed")
+                else ""
+            )
+            + "Ход игры не переносится — мероприятие в фазе подготовки.",
             "ok",
         )
         return RedirectResponse(f"/admin/events/{report['event_id']}", status_code=303)

@@ -38,6 +38,15 @@ class RuleError(Exception):
     """Нарушение правил: текст показывается ведущему или игроку."""
 
 
+def effective_host(ev: dict, admin_login: str | None) -> str | None:
+    """Эффективный ведущий: host_login мероприятия, а если он пуст — логин админа."""
+    host = (ev.get("host_login") or "").strip().lower()
+    if host:
+        return host
+    admin = (admin_login or "").strip().lower()
+    return admin or None
+
+
 @dataclass
 class EventData:
     """Вопросы мероприятия (из questions.json) и раунды, собранные по seed."""
@@ -396,13 +405,17 @@ def create_mock_event(
             answer_image=row.get("answer_image"),
             time_sec=row["time_sec"],
         )
+    ev = db.get_event(event_id)
+    assert ev is not None
+    host = effective_host(ev, getattr(settings, "admin_username", None))
     for i in range(1, players + 1):
         login = f"u{i}"
         if db.get_user(login) is None:
             db.create_user(login, A.hash_password("1234"))
         if db.get_membership(event_id, login) is None:
             db.add_membership(event_id, login, 0, 10)
-        db.upsert_player(event_id, login, team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
+        captain = i in (1, 2) and login != host  # ведущий не бывает капитаном
+        db.upsert_player(event_id, login, team=1 if i % 2 else 2, is_captain=captain)
     for idx, team_name in enumerate(mock.MOCK_TEAM_NAMES, start=1):
         db.set_team(event_id, idx, team_name)
     _clear_caches()

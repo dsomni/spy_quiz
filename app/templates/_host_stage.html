@@ -9,6 +9,9 @@
 {%- endmacro %}
 {% if v.phase == 'SETUP' %}
   <h1>Лобби</h1>
+  {% for idx in v.host.no_captain %}
+  <p class="warn-inline" role="status">У команды {{ idx }} нет капитана — капитан сдаёт ответы команды. Назначьте капитана или начните без него.</p>
+  {% endfor %}
   {% if v.host.missing_authors %}
   <p class="warn-inline" role="status">Авторы без команды: {% for a in v.host.missing_authors %}<b>{{ a }}</b>{{ ", " if not loop.last }}{% endfor %} — их вопросы играют, но личные очки и обвинения по ним невозможны. Распределите их по командам.</p>
   {% endif %}
@@ -29,7 +32,7 @@
     <tr><td>{{ p.login }}{% if not p.team %} <span class="tag">без команды</span>{% endif %}</td>
       <td><form class="cmd"><input type="hidden" name="login" value="{{ p.login }}">
         <select name="team" aria-label="Команда игрока {{ p.login }}" hx-post="{{ v.cmd_url }}/assign_team" hx-trigger="change" hx-target="#app" hx-swap="morph:outerHTML"><option value="">—</option><option value="1" {{ 'selected' if p.team == 1 }}>{{ v.teams[0].name if v.teams else 'Команда 1' }}</option><option value="2" {{ 'selected' if p.team == 2 }}>{{ v.teams[1].name if v.teams|length > 1 else 'Команда 2' }}</option></select></form></td>
-      <td><form class="cmd" hx-post="{{ v.cmd_url }}/set_captain" hx-target="#app" hx-swap="morph:outerHTML"><input type="hidden" name="login" value="{{ p.login }}"><input type="hidden" name="captain" value="{{ '0' if p.is_captain else '1' }}"><button class="{{ 'on' if p.is_captain }}" {{ 'disabled' if not p.team }}>{{ 'Капитан ✓' if p.is_captain else 'Сделать капитаном' }}</button></form></td></tr>
+      <td><form class="cmd" hx-post="{{ v.cmd_url }}/set_captain" hx-target="#app" hx-swap="morph:outerHTML"><input type="hidden" name="login" value="{{ p.login }}"><input type="hidden" name="captain" value="{{ '0' if p.is_captain else '1' }}"><button class="{{ 'on' if p.is_captain }}" {% if not p.team or (p.login == v.host_login and not p.is_captain) %}disabled{% endif %}{% if p.login == v.host_login and not p.is_captain %} title="Ведущий не может быть капитаном"{% endif %}>{{ 'Капитан ✓' if p.is_captain else 'Сделать капитаном' }}</button></form></td></tr>
     {% endfor %}
     </tbody>
   </table>

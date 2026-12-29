@@ -635,3 +635,33 @@ def test_recap_markup_classes_match_fallback():
     # знаки очков окрашены по знаку в обоих рендерах
     assert "обвинителю <span class=" in stage_recap and "обвинителю <span class=" in js_recap
     assert 'class="yes"' in stage_recap and 'class="yes"' in js_recap
+
+
+def test_host_lobby_disables_captain_for_effective_host(world):
+    """Кнопка капитана для ведущего отключена; без капитана — предупреждение в лобби."""
+    db, events, settings = world
+    g = load(world)
+    g.admin_login = "u1"  # админ по умолчанию — ведущий
+    g.player("u1").is_captain = False
+
+    def captain_form(html, login):
+        m = re.search(
+            r'cmd/set_captain"[^>]*><input type="hidden" name="login" value="'
+            + login
+            + r'".*?</form>',
+            html,
+            re.S,
+        )
+        assert m, login
+        return m.group(0)
+
+    html = render(g, settings, "host", "_app_host.html")
+    row = captain_form(html, "u1")
+    assert "disabled" in row and "Ведущий не может быть капитаном" in row
+    assert "У команды 1 нет капитана" in html and "У команды 2 нет капитана" not in html
+    g.event["host_login"] = "u3"
+    g.player("u3").is_captain = True
+    html = render(g, settings, "host", "_app_host.html")
+    row = captain_form(html, "u3")
+    assert "Капитан ✓" in row and "disabled" not in row  # снять капитанство с себя можно
+    assert "disabled" not in captain_form(html, "u1")  # u1 больше не ведущий

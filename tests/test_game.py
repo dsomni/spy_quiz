@@ -70,16 +70,16 @@ def test_start_game_validation(world):
     with pytest.raises(RuleError, match="две команды"):
         host_command(db, g, "start_game", {}, T0)
     g = load(world)
-    g.players[1].is_captain = False  # у команды 2 нет капитана
-    with pytest.raises(RuleError, match="капитан"):
-        host_command(db, g, "start_game", {}, T0)
-    g = load(world)
-    with pytest.raises(RuleError, match="недопустимо"):
+    with pytest.raises(RuleError, match="недопустимо"):  # start_round до start_game
         host_command(db, g, "start_round", {}, T0)
     with pytest.raises(RuleError, match="неизвестная"):
         host_command(db, g, "blow_up", {}, T0)
     host_command(db, g, "start_game", {}, T0)
     assert g.phase == "READY" and g.round == 1 and g.version == 1
+    host_command(db, g, "reset", {}, T0)
+    g.players[1].is_captain = False  # у команды 2 нет капитана — старт не блокируется
+    host_command(db, g, "start_game", {}, T0)
+    assert g.phase == "READY"
 
 
 def test_round_flow_tick_pause_adjust(world):
@@ -424,3 +424,39 @@ def test_assign_team_resets_captain(world):
     assert p is not None and p.is_captain
     host_command(db, g, "assign_team", {"login": "u1", "team": 2}, T0)
     assert p.team == 2 and not p.is_captain
+
+
+def test_host_cannot_be_captain(world):
+    """Ведущий (host_login или админ) не становится капитаном; старт — с предупреждением."""
+    db, events, ev = world
+    # назначенный ведущий
+    g = load(world)
+    g.event["host_login"] = "u3"
+    with pytest.raises(RuleError, match="Ведущий не может быть капитаном"):
+        host_command(db, g, "set_captain", {"login": "u3", "captain": "1"}, T0)
+    # уже капитан → снятие капитанства разрешено (себя снять можно)
+    host_command(db, g, "set_captain", {"login": "u3", "captain": "0"}, T0)
+    u3 = g.player("u3")
+    assert u3 is not None and not u3.is_captain
+    # админ по умолчанию (host_login пуст)
+    g = load(world)
+    g.admin_login = "u1"
+    g.event["host_login"] = None
+    assert g.effective_host == "u1"
+    with pytest.raises(RuleError, match="Ведущий не может быть капитаном"):
+        host_command(db, g, "set_captain", {"login": "u1", "captain": "1"}, T0)
+    # случайное распределение не выбирает ведущего капитаном
+    host_command(db, g, "draw_teams", {}, T0)
+    assert not any(p.is_captain for p in g.players)
+    # команда без капитана: старт разрешён, в лобби — предупреждение
+    host_command(db, g, "start_game", {}, T0)
+    assert g.phase == "READY"
+
+
+def test_start_without_captains_allowed_but_warned(world):
+    db, events, ev = world
+    g = load(world)
+    for p in g.players:
+        p.is_captain = False
+    host_command(db, g, "start_game", {}, T0)
+    assert g.phase == "READY"

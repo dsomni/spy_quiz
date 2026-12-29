@@ -18,6 +18,7 @@ from .service import (
     DEFAULT_TEAM_NAMES,
     EventData,
     RuleError,
+    effective_host,
     event_data,
     publish_images,
     rules_text,
@@ -70,14 +71,22 @@ class Game:
     public_images: dict[str, str] = field(
         default_factory=dict
     )  # assets/… -> /public/<id>/<token>.<ext>
+    admin_login: str | None = None  # логин админа из настроек: ведущий по умолчанию
 
     # ---------- загрузка / сохранение ----------
     @classmethod
-    def load(cls, db: Database, events_dir: Path, event_id: str) -> "Game":
+    def load(
+        cls, db: Database, events_dir: Path, event_id: str, admin_login: str | None = None
+    ) -> "Game":
         ev = db.get_event(event_id)
         if ev is None:
             raise RuleError("мероприятие не найдено")
-        g = cls(event=ev, data=event_data(events_dir, ev), rules=rules_text(events_dir, event_id))
+        g = cls(
+            event=ev,
+            data=event_data(events_dir, ev),
+            rules=rules_text(events_dir, event_id),
+            admin_login=admin_login,
+        )
         # публичные копии картинок (токены вместо имён с логинами) — один раз на мероприятие
         g.public_images, image_warnings = publish_images(
             events_dir, db.path.parent, event_id, g.data
@@ -140,6 +149,11 @@ class Game:
         db.clear_game(self.event["id"])
 
     # ---------- справочные ----------
+    @property
+    def effective_host(self) -> str | None:
+        """Ведущий мероприятия: host_login или админ по умолчанию (не может быть капитаном)."""
+        return effective_host(self.event, self.admin_login)
+
     def player(self, login: str | None) -> Player | None:
         return next((p for p in self.players if p.login == login), None)
 
@@ -334,6 +348,8 @@ def _set_captain(db: Database, g: Game, args: dict, now: float) -> None:
     p = _require_active(g, _login(args))
     if p.team is None:
         raise RuleError("сначала распределите игрока по команде")
+    if p.login == g.effective_host and args.get("captain", "1") not in ("0", "false", "no", ""):
+        raise RuleError("Ведущий не может быть капитаном")
     if args.get("captain", "1") in ("0", "false", "no", ""):
         p.is_captain = False
     else:
@@ -365,10 +381,9 @@ def _start_game(db: Database, g: Game, args: dict, now: float) -> None:
     if set(g.teams) != {1, 2} or any(not n.strip() for n in g.teams.values()):
         raise RuleError("нужны две команды с названиями")
     for idx in (1, 2):
-        if g.captain_of(idx) is None:
-            raise RuleError(f"в команде {idx} нет капитана")
         if not g.team_players(idx):
             raise RuleError(f"в команде {idx} нет игроков")
+    # команда без капитана — предупреждение в лобби, а не блокировка старта
     if any(p.team not in (1, 2) for p in g.active_players()):
         raise RuleError("есть игроки без команды")
     if g.rounds_total() < 1:

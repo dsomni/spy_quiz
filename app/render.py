@@ -309,6 +309,7 @@ def build_view(
         ),
         "error": error,
         "rules_html": g.rules,
+        "host_login": g.effective_host,  # эффективный ведущий: не может быть капитаном
     }
     v["base"] = base or f"/e/{event_id}"
     v["frag_url"] = (
@@ -393,6 +394,9 @@ def build_view(
             "without_team": [p.login for p in g.active_players() if p.team is None],
             "warnings": g.data.warnings,
             "is_mock": bool(g.event["is_mock"]),
+            "no_captain": [idx for idx in sorted(g.teams) if g.captain_of(idx) is None]
+            if g.phase == "SETUP"
+            else [],
             "fallback_ready": (
                 settings.events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file(),
