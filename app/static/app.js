@@ -63,7 +63,10 @@
           afterNodeMorphed: function (oldNode, newNode) {
             if (userAfter) userAfter(oldNode, newNode);
             if (oldNode instanceof HTMLSelectElement && selectValue !== null) {
-              if (Array.prototype.some.call(oldNode.options, (o) => o.value === selectValue)) {
+              // сервер сам задаёт selected (ростер, команды) — его выбор важнее; возвращаем
+              // сохранённое только селекторам без selected (форма крота)
+              const serverChosen = oldNode.querySelector("option[selected]");
+              if (!serverChosen && Array.prototype.some.call(oldNode.options, (o) => o.value === selectValue)) {
                 oldNode.value = selectValue;
               }
               selectValue = null;

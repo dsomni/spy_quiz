@@ -71,7 +71,7 @@ def test_lobby_assign_team_by_select_and_captains_visible(server, browser_type):
     host.wait_for_timeout(400)
     assert host.locator(".host-error").count() == 0
     # шапка игрока обновилась опросом: команда появилась, плашка ушла
-    _wait_text(late, HEADER, "Вы в команде")
+    _wait_text(late, HEADER, "Команда 1")
     assert "Ожидайте распределения" not in late.locator("#app .phead").inner_text()
     assert "Команда 1" in late.locator("#app .phead").inner_text()
     # капитан через кнопку с понятной подписью
@@ -80,7 +80,7 @@ def test_lobby_assign_team_by_select_and_captains_visible(server, browser_type):
     host.wait_for_timeout(400)
     late_row = host.locator("tr", has_text="late").first
     assert late_row.get_by_role("button", name="Капитан ✓").count() == 1
-    _wait_text(late, HEADER, "вы капитан")
+    _wait_text(late, HEADER, "Команда 1 · капитан")
     _wait_text(tv, LOBBY, "late · капитан")
     assert "late · капитан" in tv.locator(".stage.lobby").inner_text()
     # сервер один на сессию: возвращаем капитана u1, чтобы не влиять на другие тесты

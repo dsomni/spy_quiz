@@ -43,7 +43,8 @@
       return false;
     }
     let scale = 1;
-    for (let i = 0; i < 24 && overflow() && scale > 0.35; i++) {
+    // предельно длинный текст (до 4000 символов в вопросе) ужимается сильнее обычного
+    for (let i = 0; i < 32 && overflow() && scale > 0.12; i++) {
       scale *= 0.92;
       els.forEach((el, j) => { el.style.fontSize = bases[j] * scale + 'px'; });
     }

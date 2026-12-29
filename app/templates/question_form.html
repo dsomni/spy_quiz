@@ -1,5 +1,6 @@
 {% extends 'base.html' %}
 {% block title %}{{ v.title }} — {{ v.event.name }}{% endblock %}
+{% block bodyclass %}form-page{% endblock %}
 {% block body %}
 {% from '_nav.html' import nav %}
 <header class="phead">{{ nav(v, back=('Назад к вопросам', '/e/' ~ v.event.id ~ '/questions')) }}</header>

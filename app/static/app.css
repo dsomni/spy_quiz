@@ -146,8 +146,10 @@ h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .tv .recap-question .qtext { font-size: 3cqw; line-height: 1.25; }
 .tv .recap-question .qimg { flex: 1 1 0; min-height: 0; max-height: 100%; object-fit: contain; }
 .tv .recap-side { min-height: 0; display: flex; flex-direction: column; gap: 1cqh; }
-.tv .recap-side .answer-box { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.tv .recap-side .answer-box { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; align-self: stretch; }
 .tv .recap-side .answer { font-size: 3cqw; }
+/* текст эталона и заголовок не сжимаются flex'ом в ноль: при переполнении работает fitStage */
+.tv .recap-side .answer-box h2, .tv .recap-side .answer, .tv .recap-side .comment { flex: 0 0 auto; }
 .tv .recap-side .accepted, .tv .recap-side .comment { font-size: 1.8cqw; }
 .tv .recap-side .answer-box .qimg { flex: 1 1 0; min-height: 0; max-height: 100%; object-fit: contain; }
 .tv .result-teams { display: grid; grid-template-columns: 1fr 1fr; gap: 1cqw; }
@@ -223,13 +225,18 @@ button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
 .ok { color: var(--ok); font-weight: 700; }
 
 /* телефон: шапка (обновляется опросом — лежит внутри #app) и форма ответа капитана */
-.player .app { padding: 0 0 100px; }
+.player .app { padding: 0 0 100px; } /* снизу место для формы ответа капитана */
+.player #app:has(.stage.review), .player #app:has(.stage.recap) { padding-bottom: 16px; }
 .player #app > .stage, .player #app > .error { margin-left: auto; margin-right: auto; padding-left: 16px; padding-right: 16px; }
 .phead { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); position: sticky; top: 0; z-index: 5; min-height: 56px; border-bottom: 1px solid var(--line); }
-.nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto; }
+.nav { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; flex: 1 1 100%; min-width: 0; }
+.nav-left, .nav-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
+.nav-right { margin-left: auto; justify-content: flex-end; }
+/* длинные страницы (форма и список вопросов): шапка не липнет и не съедает экран телефона */
+.form-page .phead { position: static; }
 .nav-user { font-weight: 800; padding: 0 4px; overflow-wrap: anywhere; }
-.player-status { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; flex-basis: 100%; color: var(--muted); font-size: .95rem; }
-.player-team { font-weight: 700; color: var(--text); }
+.player-status { display: flex; gap: 6px 10px; align-items: center; flex-wrap: wrap; flex-basis: 100%; }
+.nav-team { color: var(--muted); font-size: .9rem; font-weight: 700; white-space: nowrap; }
 .player-wait { margin: 0; padding: 6px 12px; }
 .rules-btn { background: var(--panel-2); color: var(--text); min-height: 44px; padding: 6px 14px; }
 @media (max-width: 480px) {
@@ -237,7 +244,8 @@ button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
   .phead .btn, .phead .rules-btn { min-height: 40px; padding: 5px 11px; font-size: .95rem; }
   .nav { gap: 6px; }
 }
-.hhead-app { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.hhead-app { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+.hhead-app .nav { flex: 1 1 auto; }
 .hhead-app-title { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
 .hhead-app-title h1 { font-size: 1.25rem; margin: 0; overflow-wrap: anywhere; }
 .answer-form { position: fixed; left: 0; right: 0; bottom: var(--keyboard); background: var(--panel); padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); border-radius: 16px 16px 0 0; z-index: 6; box-shadow: 0 -8px 24px #0008; }
@@ -293,6 +301,7 @@ dialog article h2 { margin-top: 0.8em; }
 .event-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: flex; flex-direction: column; gap: 8px; }
 .event-card h2 { margin: 0; font-size: 1.2rem; }
 .event-card .row { justify-content: flex-start; }
+.event-card .btn { min-height: 40px; padding: 6px 12px; font-size: .95rem; }
 .warn-inline { color: var(--accent); font-weight: 700; }
 
 /* ---------- форма вопроса и превью ---------- */
@@ -317,15 +326,17 @@ dialog article h2 { margin-top: 0.8em; }
 #mole-status:empty { display: none; }
 .mole-ok { margin: 0; }
 .host-mole-hint { margin: 8px 0; }
-.tv .stage.review .review-question:has(.qimg),
-.tv .stage.review .answer-box:has(.qimg) { display:grid; grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
-.tv .stage.review .review-question .qtext,
-.tv .stage.review .answer-box .answer { min-height:0; overflow:hidden; }
+.tv .stage.review .review-question:has(.qimg) { display:grid; grid-template-rows:auto minmax(0,1fr); }
+/* тексты не обрезаются: при переполнении fitStage уменьшает шрифт (scrollHeight > clientHeight);
+   картинка занимает остаток места и может сжаться до нуля (grid на N детей этого не умеет) */
+.tv .stage.review .review-question .qtext { min-height: 0; }
+.tv .stage.review .answer-box > * { flex: 0 0 auto; }
+.tv .stage.review .answer-box .qimg { flex: 1 1 0; }
 .tv .stage.recap .recap-question, .tv .stage.recap .recap-side { overflow:hidden; }
-.tv .stage.recap .recap-side .answer { min-height:0; overflow:hidden; }
-.tv .stage.recap .recap-question:has(.qimg) { display:grid; grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
-.tv .stage.recap .recap-question .qtext { min-height:0; overflow:hidden; }
-.tv .stage.recap .recap-side .answer-box:has(.qimg) { display:grid; grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
+.tv .stage.recap .recap-question:has(.qimg) { display:grid; grid-template-rows:auto minmax(0,1fr); }
+.tv .stage.recap .recap-question .qtext { min-height:0; }
+/* в разборе картинка ответа занимает остаток высоты блока, текст эталона не сжимается */
+.tv .recap-side .answer-box .qimg { flex: 1 1 0; min-height: 0; max-height: 100%; object-fit: contain; }
 
 /* лобби: капитаны на ТВ и у игроков, ошибки пульта */
 .lobby-teams .player.captain { color: var(--accent); font-weight: 700; }

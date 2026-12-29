@@ -1,6 +1,7 @@
 {% extends 'base.html' %}
 {% from '_nav.html' import nav %}
 {% block title %}Вопросы — {{ v.event.name }}{% endblock %}
+{% block bodyclass %}form-page{% endblock %}
 {% block body %}
 <header class="phead">{{ nav(v) }}</header>
 <main class="app questions-page">

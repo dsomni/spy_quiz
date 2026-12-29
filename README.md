@@ -229,8 +229,18 @@ uv run python scripts/make_fallback.py <id>   # комплект всегда п
 - `test_fallback`, `test_fallback_html` (Playwright: паритет очков JS/Python, `publicView` без авторов,
   офлайн-прогон, таймеры на `page.clock`, синхронизация двух окон, полный мок в Chromium и Firefox);
 - `e2e/` (Playwright на демо-мероприятии): полный день игры (`test_game_day.py`: создание мероприятия,
-  вопросы, лобби, вопрос, крот, проверка, разбор, итоги; скриншоты — в `docs/screenshots/`), навигация,
-  лобби, крот, картинки, ошибки опроса, интерфейс вопросов.
+  вопросы, лобби, вопрос, крот, проверка, разбор, итоги), навигация, лобби, крот, картинки, ошибки
+  опроса, интерфейс вопросов.
+
+### Скриншоты
+
+`docs/screenshots/` — ключевые шаги сквозного сценария (телефон 390×844, пульт 1366×900, ТВ 1920×1080):
+`01-admin-new`, `02-admin-passwords`, `03-admin-members`, `04-home`, `05-questions-empty`,
+`06-question-form`, `07-question-preview`, `08-admin-questions`, `09-home` (карточка с «Ведущий»/«Играть»),
+`10-host-lobby`, `11-tv-lobby`, `12-player-lobby`, `13-player-question`, `14-host-question`,
+`15-host-answer` (вопрос скрыт), `16-player-answer`, `17-player-mole`, `18-host-mole`, `19-player-review`,
+`20-host-review`, `21-tv-review`, `22-tv-scores`, `23-player-recap`, `24-tv-recap`, `25-tv-totals`,
+`26-host-totals`. Они пересоздаются прогоном `uv run pytest tests/e2e/test_game_day.py`.
 
 ## Допущения
 
