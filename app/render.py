@@ -105,42 +105,74 @@ def _team_scores(g: Game) -> dict:
 
 
 def _recap_view(g: Game, urls: dict[str, str]) -> dict:
-    """Разбор по шагам.
-
-    Шаг 1 — вопрос, эталон и результат; шаг 2 — автор и обвинения; затем сводка.
-    """
+    """Разбор по шагам: результат вопроса, затем шпион, обвинения и очки за вопрос."""
     s = g.scores()
-    idx = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team is not None}
+    players = [
+        scoring.Player(i, p.team)
+        for i, p in enumerate(g.active_players(), start=1)
+        if p.team in (1, 2)
+    ]
+    by_login = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team in (1, 2)}
+    questions = [
+        scoring.Question(q.id, by_login.get(q.author), q.round) for q in g.data.questions
+    ]
+    accusations = [
+        scoring.Accusation(a.round, a.question_id, by_login[a.accuser], by_login[a.suspect])
+        for a in g.accusations
+        if a.accuser in by_login and a.suspect in by_login
+    ]
     items = []
     for i, q in enumerate(g.data.questions):
         level = min(2, max(0, g.step - 2 * i))
         if level < 1:
             continue
-        author = g.player(q.author)
-        own_team = author.team if author else None
-        own = bool(g.marks.get((q.id, own_team))) if own_team in g.teams else False
-        other_teams = [t for t in g.teams if t != own_team]
-        other = bool(g.marks.get((q.id, other_teams[0]))) if other_teams else False
         item = {
             **_answer_view(g, q, urls),
             "level": level,
-            "author_team_correct": own,
-            "other_team_correct": other,
-            "answers": [
-                {"team": t, "name": g.teams[t], "text": g.answers.get((q.id, t), "")}
-                for t in sorted(g.teams)
+            "team_results": [
+                {
+                    "team": t,
+                    "name": g.teams[t],
+                    "correct": g.marks.get((q.id, t)) if (q.id, t) in g.marks else None,
+                }
+                for t in (1, 2)
             ],
         }
         if level >= 2:
-            item["author"] = {
-                "login": q.author,
-                "team": own_team,
-                "team_name": g.teams.get(own_team, ""),
-            }
-            item["author_points"] = scoring.author_points(own, other) if own_team in g.teams else 0
+            author = g.player(q.author)
+            item["author"] = (
+                {"login": q.author, "team": author.team, "team_name": g.teams.get(author.team, "")}
+                if author and author.team in (1, 2)
+                else None
+            )
+            sq = scoring.Question(q.id, by_login.get(q.author), q.round)
+            item["author_points"] = (
+                scoring.author_points(
+                    bool(g.marks.get((q.id, author.team))),
+                    bool(g.marks.get((q.id, 2 if author.team == 1 else 1))),
+                )
+                if author and author.team in (1, 2) and (q.id, 1) in g.marks and (q.id, 2) in g.marks
+                else 0
+            )
+            points = scoring.question_points(players, questions, g.marks, accusations, sq)
+            item["points"] = sorted(
+                (
+                    {
+                        "login": login,
+                        "points": int(points[i]),
+                        "team": next((p.team for p in g.active_players() if p.login == login), None),
+                        "team_name": g.teams.get(
+                            next((p.team for p in g.active_players() if p.login == login), 0), ""
+                        ),
+                    }
+                    for login, i in by_login.items()
+                    if points.get(i, 0) != 0
+                ),
+                key=lambda r: (-r["points"], r["login"]),
+            )
             rows = []
             for a in g.accusations:
-                if a.question_id != q.id or a.accuser not in idx or a.suspect not in idx:
+                if a.question_id != q.id or a.accuser not in by_login or a.suspect not in by_login:
                     continue
                 correct = a.suspect == q.author
                 rows.append(
@@ -160,7 +192,7 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
     if g.step >= g.recap_steps_total():
         summary = []
         for p in g.active_players():
-            if p.login not in idx:
+            if p.login not in by_login:
                 continue
             mine = [a for a in g.accusations if a.accuser == p.login]
             correct = sum(1 for a in mine if g.data.author_of(a.question_id) == a.suspect)
@@ -169,7 +201,7 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
                     "login": p.login,
                     "correct": correct,
                     "wrong": len(mine) - correct,
-                    "points": int(s.accusation.get(idx[p.login], 0)),
+                    "points": int(s.accusation.get(by_login[p.login], 0)),
                 }
             )
     return {
@@ -283,7 +315,13 @@ def build_view(
             "ready": ready,
             "total": total,
             "questions": [
-                {"num": q.num, "title": g.question_title(q)} for q in g.round_questions()
+                {
+                    "num": q.num,
+                    "title": (lambda t: t if len(t) <= 40 else t[:40].rstrip() + "…")(
+                        g.question_title(q)
+                    ),
+                }
+                for q in g.round_questions()
             ],
             "suspects": [],
             "token_left": None,

@@ -59,12 +59,15 @@
 {% elif v.phase == 'REVIEW' %}
   <section class="stage review">
     <div class="qhead"><span class="qnum">Ответ на №{{ v.review.num }}</span><span class="muted">раунд {{ v.round }}</span></div>
-    <div class="qtext">{{ v.review.html|safe }}</div>
+    <div class="review-question">
+      <div class="qtext">{{ v.review.html|safe }}</div>
+      {% if v.review.image %}<img class="qimg" src="{{ v.review.image }}" alt="">{% endif %}
+    </div>
     <div class="answer-box">
       <h2>Эталон</h2><div class="answer">{{ v.review.answer_html|safe }}</div>
       {% if v.review.accepted_html|striptags|trim %}<div class="accepted">Допустимо: {{ v.review.accepted_html|safe }}</div>{% endif %}
-      {% if v.review.answer_image %}<img class="qimg" src="{{ v.review.answer_image }}" alt="">{% endif %}
       {% if v.review.comment_html|striptags|trim %}<div class="comment">{{ v.review.comment_html|safe }}</div>{% endif %}
+      {% if v.review.answer_image %}<img class="qimg" src="{{ v.review.answer_image }}" alt="">{% endif %}
     </div>
     <div class="teams-answers">
       {% for t in v.review.teams %}
@@ -82,30 +85,48 @@
   </section>
 {% elif v.phase == 'RECAP' %}
   <section class="stage recap">
-    <h1 class="huge">Разбор вопросов</h1>
     {% if v.recap.summary %}
-    {# последний шаг — сводка обвинений отдельным экраном (без вопроса) #}
-    <h2>Сводка обвинений</h2>
-    <table class="scores"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>
+    <h1 class="huge recap-title">Сводка обвинений</h1>
+    <table class="scores summary"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>
       {% for r in v.recap.summary %}<tr><td>{{ r.login }}</td><td>{{ r.correct }}</td><td>{{ r.wrong }}</td><td>{{ r.points }}</td></tr>{% endfor %}</table>
     {% else %}
-    {# один вопрос — один экран: на ТВ нет скролла, на телефоне неудобно #}
     {% set entries = v.recap.entries[-1:] %}
     {% for it in entries %}
-    <article class="recap-item">
-      <div class="qhead"><span class="qnum">№{{ it.num }}</span><span class="muted">{{ it.title }}</span></div>
-      <div class="answer-box"><h2>Эталон</h2><div class="answer">{{ it.answer_html|safe }}</div>
-        {% if it.comment_html|striptags|trim %}<div class="comment">{{ it.comment_html|safe }}</div>{% endif %}</div>
-      <div class="result">
-        <span>Команда автора: {{ 'ответила' if it.author_team_correct else 'не ответила' }}</span>
-        <span>Другая команда: {{ 'ответила' if it.other_team_correct else 'не ответила' }}</span>
+    <div class="qhead recap-head"><span class="qnum">Разбор · №{{ it.num }}</span><span class="muted">шаг {{ v.recap.step }} из {{ v.recap.total }}</span></div>
+    <article class="recap-grid recap-item">
+      <div class="recap-question">
+        <div class="qtext">{{ it.html|safe }}</div>
+        {% if it.image %}<img class="qimg" src="{{ it.image }}" alt="">{% endif %}
       </div>
-      {% if it.level >= 2 %}
-      <div class="reveal"><b>Шпион — {{ it.author.login }}</b> ({{ it.author.team_name }}), личные очки за вопрос: {{ it.author_points }}</div>
-      {% if it.accusations %}
-        <ul class="accusations">{% for a in it.accusations %}<li>{{ a.accuser }} → {{ a.suspect }}: {{ 'верно' if a.correct else 'неверно' }}, обвинителю {{ a.accuser_points }}, автору {{ a.author_points }}</li>{% endfor %}</ul>
-      {% else %}<p class="muted">Обвинений не было</p>{% endif %}
-      {% endif %}
+      <div class="recap-side">
+        <div class="answer-box"><h2>Эталон</h2><div class="answer">{{ it.answer_html|safe }}</div>
+          {% if it.comment_html|striptags|trim %}<div class="comment">{{ it.comment_html|safe }}</div>{% endif %}
+          {% if it.answer_image %}<img class="qimg" src="{{ it.answer_image }}" alt="">{% endif %}
+        </div>
+        <div class="result-teams">
+          {% for r in it.team_results %}
+          <div class="team-result {{ 'yes' if r.correct is sameas true else 'no' if r.correct is sameas false else 'none' }}"><b>{{ r.name }}</b><span>{{ 'ответила' if r.correct is sameas true else 'не ответила' if r.correct is sameas false else 'не отмечено' }}</span></div>
+          {% endfor %}
+        </div>
+        {% if it.level >= 2 %}
+          {% if it.author %}<div class="reveal">Шпион — <b>{{ it.author.login }}</b> ({{ it.author.team_name }}) · личные очки: {{ it.author_points }}</div>{% endif %}
+          {% if it.accusations %}
+          <ul class="accusations">{% for a in it.accusations %}<li class="{{ 'ok' if a.correct else 'bad' }}">{{ a.accuser }} → {{ a.suspect }} — {{ 'верно' if a.correct else 'неверно' }} · обвинителю {{ '+' if a.accuser_points > 0 else '' }}{{ a.accuser_points }} · автору {{ '+' if a.author_points > 0 else '' }}{{ a.author_points }}</li>{% endfor %}</ul>
+          {% else %}<p class="muted">Обвинений не было</p>{% endif %}
+          {% if it.points %}
+          <div class="points-wrap">
+            {% set rows = it.points %}
+            {% set half = (rows|length + 1) // 2 %}
+            {% set parts = [rows[:half], rows[half:]] if rows|length > 8 else [rows] %}
+            {% for part in parts %}
+            <table class="scores points"><tr><th>Игрок</th><th>Очки</th></tr>
+              {% for r in part %}<tr><td>{{ r.login }}<small>{{ r.team_name }}</small></td><td class="{{ 'plus' if r.points > 0 else 'minus' }}">{{ '+' if r.points > 0 else '' }}{{ r.points }}</td></tr>{% endfor %}
+            </table>
+            {% endfor %}
+          </div>
+          {% endif %}
+        {% endif %}
+      </div>
     </article>
     {% else %}<p class="muted">Шаг 1 из {{ v.recap.total }}</p>{% endfor %}
     {% endif %}
