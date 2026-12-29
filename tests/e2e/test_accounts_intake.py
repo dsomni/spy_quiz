@@ -243,7 +243,6 @@ def test_preview_long_text_fits(server, browser_type):
             "name": "Длинный текст",
             "id": event,
             "min_round_size": "2",
-            "access_mode": "accounts",
             "_csrf": token,
         },
     )

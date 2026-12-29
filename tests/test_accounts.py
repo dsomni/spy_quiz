@@ -585,3 +585,24 @@ def test_player_created_once_and_poll_stays_fast(world):
     assert calls["n"] == 0  # быстрый путь опроса не читает всех игроков
     assert alice.get("/e/acct/play").status_code == 200
     assert db.load_game("acct")["version"] == version  # повторный вход ничего не меняет
+
+
+def test_login_redirect_from_join_keeps_play_path(world):
+    """Редирект «на вход» сохраняет путь: /join → вход → сразу /play."""
+    client, db, settings = world
+    add_member(db, "alice")
+    write_questions(settings)
+    db.update_event("acct", intake_open=0)
+    anon = TestClient(app)
+    r = anon.get("/e/acct/join", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/?next=/e/acct/play"
+    page = anon.get(r.headers["location"], follow_redirects=True)  # форма входа с путём
+    assert page.status_code == 200 and 'name="next" value="/e/acct/play"' in page.text
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = anon.post(
+        "/login",
+        data={"login": "alice", "password": "1234", "_csrf": token, "next": "/e/acct/play"},
+        follow_redirects=True,
+    )
+    assert r.status_code == 200 and r.url.path == "/e/acct/play"
+    assert 'id="app"' in r.text
