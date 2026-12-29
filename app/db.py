@@ -198,6 +198,9 @@ class Database:
     def list_players(self, event_id: str) -> list[dict]:
         return self._rows("SELECT * FROM players WHERE event_id=? ORDER BY rowid", (event_id,))
 
+    def get_player(self, event_id: str, login: str) -> dict | None:
+        return self._one("SELECT * FROM players WHERE event_id=? AND login=?", (event_id, login))
+
     def upsert_player(
         self,
         event_id: str,

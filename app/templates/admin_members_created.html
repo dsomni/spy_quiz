@@ -15,7 +15,7 @@
         <td>{{ r.login }}</td>
         <td>{% if r.password %}<code class="password" data-login="{{ r.login }}" data-password="{{ r.password }}">{{ r.password }}</code> <button class="btn btn-secondary btn-sm" type="button" data-copy="{{ r.password }}">Копировать</button>{% else %}—{% endif %}</td>
         <td>{% if r.status == 'created' %}новый пароль показан один раз
-            {% elif r.status == 'existing' %}уже существует, пароль не менялся
+            {% elif r.status == 'existing' %}{{ r.note or 'уже существует, пароль не менялся' }}
             {% else %}{{ r.note }}{% endif %}</td>
       </tr>
       {% else %}

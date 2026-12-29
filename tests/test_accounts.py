@@ -200,7 +200,8 @@ def test_members_add_bulk_existing_reset_and_reserved(world):
         },
     )
     assert r.status_code == 200
-    assert "уже существует" in r.text
+    assert "лимиты не менялись" in r.text  # alice уже участник: membership не переписывается
+    assert db.get_membership("acct", "alice")["max_questions"] == 5
     assert db.get_membership("acct", "bob")["min_questions"] == 1
     assert db.get_user("alice")["password_hash"] == A.hash_password(alice_password) or True
     # reserved admin login
@@ -540,3 +541,47 @@ def test_logout_clears_whole_session(world):
     page = client.get("/")
     assert "Вход участника" in page.text and "В админку" not in page.text
     assert client.get("/admin", follow_redirects=False).status_code == 303
+
+
+def test_late_player_is_not_created_when_game_runs(world):
+    """Игрок создаётся один раз при первом входе в SETUP; на идущей игре — понятная ошибка."""
+    client, db, settings = world
+    add_member(db, "dave")
+    write_questions(settings)
+    db.update_event("acct", intake_open=0)
+    db.save_game("acct", phase="READY", round=1, pos=None, step=0, version=3)
+    dave = TestClient(app)
+    login_user(dave, "dave", "1234")
+    r = dave.get("/e/acct/play", headers={"Accept": "text/html"})
+    assert r.status_code == 403 and "Игра уже идёт, обратитесь к ведущему" in r.text
+    assert db.get_player("acct", "dave") is None
+    frag = dave.get("/e/acct/play/frag?v=0", headers={"HX-Request": "true"})
+    assert frag.status_code == 200 and frag.headers["hx-redirect"] == "/e/acct/play"
+
+
+def test_player_created_once_and_poll_stays_fast(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    write_questions(settings)
+    db.update_event("acct", intake_open=0)
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    assert db.get_player("acct", "alice") is None
+    assert alice.get("/e/acct/play").status_code == 200
+    assert db.get_player("acct", "alice") is not None
+    version = db.load_game("acct")["version"]
+    calls = {"n": 0}
+    real = db.list_players
+
+    def counting(event_id, *args, **kwargs):
+        calls["n"] += 1
+        return real(event_id, *args, **kwargs)
+
+    db.list_players = counting
+    try:
+        assert alice.get(f"/e/acct/play/frag?v={version}").status_code == 304
+    finally:
+        db.list_players = real
+    assert calls["n"] == 0  # быстрый путь опроса не читает всех игроков
+    assert alice.get("/e/acct/play").status_code == 200
+    assert db.load_game("acct")["version"] == version  # повторный вход ничего не меняет

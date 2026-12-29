@@ -627,12 +627,30 @@ def create_app() -> FastAPI:
             )
 
     def activate_member(event_id: str, login: str) -> None:
-        """Участник сразу становится активным игроком."""
+        """Участник сразу становится активным игроком (при добавлении в SETUP)."""
         with G.LOCK:
-            row = next((p for p in db().list_players(event_id) if p["login"] == login), None)
-            if row is None:
+            if db_player(event_id, login) is None:
                 db().upsert_player(event_id, login)
                 bump_game_version(event_id)
+
+    def db_player(event_id: str, login: str) -> dict | None:
+        row = db().get_player(event_id, login)
+        return row
+
+    def ensure_player(g: G.Game, login: str) -> bool:
+        """Игрок появляется один раз при первом входе в SETUP; на идущей игре — False.
+
+        Вызывается под LOCK: создание игрока повышает версию через g.save, без лишнего чтения
+        всех игроков на каждом опросе.
+        """
+        if db_player(g.event["id"], login) is not None:
+            return True
+        if g.phase != "SETUP":
+            return False
+        db().upsert_player(g.event["id"], login)
+        g.players.append(G.Player(login))
+        g.save(db())
+        return True
 
     def accounts_members(event_id: str) -> list[dict]:
         """Участники с числом вопросов и ролью ведущего — для таблицы админки."""
@@ -1282,11 +1300,15 @@ def create_app() -> FastAPI:
                 status = "created"
             else:
                 status = "existing"
-            db().add_membership(ev["id"], login_norm, int(min_q), int(max_q))
-            row = db().load_game(ev["id"]) or {}
-            if (row.get("phase") or "SETUP") == "SETUP":
-                activate_member(ev["id"], login_norm)
-            rows.append({"login": login_norm, "password": password, "status": status})
+            note = ""
+            if db().get_membership(ev["id"], login_norm) is not None:
+                status, note = "existing", "уже участник — лимиты не менялись"
+            else:
+                db().add_membership(ev["id"], login_norm, int(min_q), int(max_q))
+                row = db().load_game(ev["id"]) or {}
+                if (row.get("phase") or "SETUP") == "SETUP":
+                    activate_member(ev["id"], login_norm)
+            rows.append({"login": login_norm, "password": password, "status": status, "note": note})
         return rows, None
 
     @app.post("/admin/events/{event_id}/members/add")
@@ -2012,8 +2034,9 @@ def create_app() -> FastAPI:
             if ev.get("intake_open"):
                 flash(request, "Игра ещё не началась: сначала заполните вопросы", "bad")
                 return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
-            activate_member(event_id, user)
             g = load_ticked(event_id)
+            if not ensure_player(g, user):
+                raise HTTPException(403, "Игра уже идёт, обратитесь к ведущему")
             view = build_view(
                 g,
                 "player",
@@ -2033,10 +2056,12 @@ def create_app() -> FastAPI:
             if ev.get("intake_open"):
                 # приём открыли снова: опрос не должен молча умирать — уходим на вопросы
                 return HTMLResponse("", headers={"HX-Redirect": f"/e/{event_id}/questions"})
-            activate_member(event_id, user)
-            if unchanged(event_id, v):
-                return Response(status_code=304)
+            if unchanged(event_id, v) and db_player(event_id, user) is not None:
+                return Response(status_code=304)  # быстрый путь: без загрузки игры
             g = load_ticked(event_id)
+            if not ensure_player(g, user):
+                # игрок опоздал к начавшейся игре: страница (не фрагмент) объяснит это
+                return HTMLResponse("", headers={"HX-Redirect": f"/e/{event_id}/play"})
             view = build_view(
                 g,
                 "player",
