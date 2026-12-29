@@ -332,22 +332,22 @@ def test_recap_shows_one_question_per_screen_and_summary_as_own_step(world):
     for role, tpl, login in (("tv", "_app_tv.html", None), ("player", "player.html", "u1")):
         g.step = 0
         page = html(role, tpl, login)
-        assert "Шаг 1 из" in page and page.count('<article class="recap-item">') == 0
+        assert "Шаг 1 из" in page and page.count('<article class="recap-grid recap-item">') == 0
         g.step = 2  # вопрос 1, уровень 2
         page = html(role, tpl, login)
-        assert page.count('<article class="recap-item">') == 1 and "Шпион" in page
+        assert page.count('<article class="recap-grid recap-item">') == 1 and "Шпион" in page
         assert q1.answer_html in page and q2.answer_html not in page
         assert "Сводка обвинений" not in page
         g.step = 3  # вопрос 2, уровень 1
         page = html(role, tpl, login)
-        assert page.count('<article class="recap-item">') == 1 and "Шпион" not in page
+        assert page.count('<article class="recap-grid recap-item">') == 1 and "Шпион" not in page
         assert q2.answer_html in page and q1.answer_html not in page
         g.step = total - 1  # последний вопрос — всё ещё без сводки
         page = html(role, tpl, login)
-        assert page.count('<article class="recap-item">') == 1 and "Сводка обвинений" not in page
+        assert page.count('<article class="recap-grid recap-item">') == 1 and "Сводка обвинений" not in page
         g.step = total  # сводка — отдельный экран
         page = html(role, tpl, login)
-        assert page.count('<article class="recap-item">') == 0 and "Эталон" not in page
+        assert page.count('<article class="recap-grid recap-item">') == 0 and "Эталон" not in page
         assert "Сводка обвинений" in page and "<th>Игрок</th><th>Верные</th>" in page
         assert "<td>u1</td>" in page and page.count("<tr><td>u") == 4  # по строке на игрока
     g.step = 0
@@ -425,3 +425,17 @@ def test_host_warns_about_authors_without_team(world):
     g.player("u1").team = 1
     html = render(g, settings, "host", "_app_host.html")
     assert "Авторы без команды" not in html or "<b>u1</b>" not in html
+
+
+def test_recap_team_results_use_marks_not_author_team(world):
+    db, events, settings = world
+    g = load(world)
+    _to_recap(db, g)
+    g.step = 2
+    g.player("u1").team = None
+    q = g.data.questions[0]
+    g.marks[(q.id, 1)] = True
+    g.marks[(q.id, 2)] = False
+    html = render(g, settings, "tv", "_app_tv.html")
+    assert "Синие" in html and "ответила" in html and "не ответила" in html
+    assert "Команда автора" not in html and "Другая команда" not in html

@@ -53,3 +53,21 @@ def test_accusation_points_v21():
     s = compute_scores(PLAYERS, qs, marks, acc, TEAMS)
     assert s.accusation == {1: -2, 2: 0, 3: 3, 4: -1, 5: 0}
     assert s.total[3] == 3 and s.total[1] == -2 and s.total[5] == 0
+
+
+def test_question_points_components_and_invariant():
+    from app.scoring import question_points
+
+    qs = [Question("q1", 1, 1), Question("q2", 3, 1)]
+    marks = {("q1", 1): False, ("q1", 2): True, ("q2", 1): True, ("q2", 2): True}
+    acc = [Accusation(1, "q1", 2, 1)]
+    s = compute_scores(PLAYERS, qs, marks, acc, TEAMS)
+    p1 = question_points(PLAYERS, qs, marks, acc, qs[0])
+    # q1: команда 2 ответила -> +1 игрокам 3,4,5; автор 1 не ответил, соперник ответил -> +2;
+    # u2 верно обвинил автора 1: +3 u2, -2 u1
+    assert p1 == {1: 0, 2: 3, 3: 1, 4: 1, 5: 1}
+    sums = {p.id: 0 for p in PLAYERS}
+    for q in qs:
+        for pid, points in question_points(PLAYERS, qs, marks, acc, q).items():
+            sums[pid] += points
+    assert sums == s.total

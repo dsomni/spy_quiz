@@ -216,10 +216,21 @@ def test_score_parity_random_scenarios(browser, kit, mock):
         results = page.evaluate(
             "(states) => states.map((s) => Scoring.compute(SpyQuiz.PUB, SpyQuiz.SEC, s))", scenarios
         )
+        points = page.evaluate(
+            "(states) => states.map((s) => SpyQuiz.PUB.rounds.flat().map((q) =>"
+            " Scoring.questionPoints(SpyQuiz.PUB, SpyQuiz.SEC, s, q)))",
+            scenarios,
+        )
     finally:
         page.context.close()
     assert not errors, errors
     assert len(results) == len(scenarios)
+    for got, per_question in zip(results, points, strict=True):
+        sums = {}
+        for by_login in per_question:
+            for login, value in by_login.items():
+                sums[login] = sums.get(login, 0) + value
+        assert sums == got["total"]
     for state, got in zip(scenarios, results, strict=True):
         assert_parity(data, state, got)
     got = results[-1]
@@ -400,8 +411,8 @@ def test_offline_full_game_by_buttons(browser, kit):
         for _ in range(3):
             click("Пропустить вопрос")
         click("К проверке")
-        click("✓ Верно")
-        click("✗ Неверно", nth=1)
+        click("Верно")
+        click("Неверно", nth=1)
         for _ in range(4):
             click("Дальше")
         assert "Счёт" in page.inner_text(".mini")
@@ -576,8 +587,8 @@ def _play_rounds_with_marks(page, data, click):
             click("Пропустить вопрос")
         click("К проверке")
         for q in data.rounds[rnd - 1]:
-            click("✓ Верно", nth=0)
-            click("✗ Неверно", nth=1)
+            click("Верно", nth=0)
+            click("Неверно", nth=1)
             marks[f"q{q.num}|1"] = True
             marks[f"q{q.num}|2"] = False
             click("Дальше")
@@ -598,16 +609,16 @@ def test_mark_buttons_set_explicit_values(browser, kit, mock):
         click("К проверке")
         first = data.rounds[0][0]
         key = f"q{first.num}"
-        click("✗ Неверно", nth=0)
+        click("Неверно", nth=0)
         assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|1']") is False
-        click("✓ Верно", nth=0)
+        click("Верно", nth=0)
         assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|1']") is True
-        click("✓ Верно", nth=0)
+        click("Верно", nth=0)
         assert f"{key}|1" not in page.evaluate("() => Object.keys(SpyQuiz.state.marks)")
-        click("✗ Неверно", nth=0)
-        click("✗ Неверно", nth=0)  # повторное «✗» на активной кнопке снимает отметку
+        click("Неверно", nth=0)
+        click("Неверно", nth=0)  # повторное «✗» на активной кнопке снимает отметку
         assert f"{key}|1" not in page.evaluate("() => Object.keys(SpyQuiz.state.marks)")
-        click("✗ Неверно", nth=1)
+        click("Неверно", nth=1)
         assert page.evaluate(f"() => SpyQuiz.state.marks['{key}|2']") is False
         assert not errors, errors
     finally:
@@ -1119,3 +1130,88 @@ def test_long_rules_fit_tv_without_clipping(browser, tmp_path_factory, mock):
             assert not errors and not tv_errors, (errors, tv_errors)
         finally:
             context.close()
+
+
+def test_ellipsize(browser, kit):
+    context, page, errors = open_page(browser, kit)
+    try:
+        assert page.evaluate("ViewsHost.ellipsize('один два три четыре', 10)") == "один два…"
+        assert page.evaluate("ViewsHost.ellipsize('короткий', 20)") == "короткий"
+        assert page.evaluate("ViewsHost.SLIP_TITLE_CHARS") == 24
+        assert not errors, errors
+    finally:
+        context.close()
+
+
+def _long_page(page, phase, step=2):
+    page.evaluate(
+        """([phase, step]) => {
+            const q = SpyQuiz.PUB.rounds[0][0];
+            const long = 'Очень длинный текст для проверки переполнения. '.repeat(80);
+            const canvas = document.createElement('canvas');
+            canvas.width = 1600; canvas.height = 900;
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#336699'; ctx.fillRect(0, 0, 1600, 900);
+            const uri = canvas.toDataURL('image/png');
+            q.question_html = '<p>' + long + '</p>';
+            q.answer_html = '<p>' + long + '</p>';
+            q.comment_html = '<p>' + long + '</p>';
+            q.question_image = uri; q.answer_image = uri;
+            SpyQuiz.state.round = 1; SpyQuiz.state.pos = 0;
+            SpyQuiz.state.phase = phase;
+            SpyQuiz.state.recap = { step: step };
+            SpyQuiz.state.marks = { [q.key + '|1']: true, [q.key + '|2']: false };
+            SpyQuiz.render();
+        }""",
+        [phase, step],
+    )
+    page.wait_for_timeout(500)
+
+
+def _overflow(page, selector):
+    return page.evaluate(
+        """(sel) => {
+            const el = document.querySelector(sel);
+            if (!el) return null;
+            const imgs = [...el.querySelectorAll('img')].map((img) => {
+                const r = img.getBoundingClientRect();
+                return {top: r.top, left: r.left, bottom: r.bottom, right: r.right,
+                        w: r.width, h: r.height, vw: innerWidth, vh: innerHeight};
+            });
+            return {sh: el.scrollHeight, ch: el.clientHeight, sw: el.scrollWidth, cw: el.clientWidth, imgs};
+        }""",
+        selector,
+    )
+
+
+def test_review_recap_fit_long_content(browser, kit):
+    for width, height in ((1920, 1080), (1280, 720)):
+        context, page, errors = open_page(
+            browser, kit, tv=True, viewport={"width": width, "height": height}
+        )
+        try:
+            _long_page(page, "REVIEW")
+            data = _overflow(page, "#tv .stage.review")
+            assert data and data["sh"] <= data["ch"] + 1 and data["sw"] <= data["cw"] + 1, data
+            for img in data["imgs"]:
+                assert img["top"] >= -1 and img["left"] >= -1
+                assert img["bottom"] <= img["vh"] + 1 and img["right"] <= img["vw"] + 1, img
+            _long_page(page, "RECAP", 2)
+            data = _overflow(page, "#tv .stage.recap")
+            assert data and data["sh"] <= data["ch"] + 1 and data["sw"] <= data["cw"] + 1, data
+            for img in data["imgs"]:
+                assert img["bottom"] <= img["vh"] + 1 and img["right"] <= img["vw"] + 1, img
+            assert not errors, errors
+        finally:
+            context.close()
+
+
+def test_mini_review_fits(browser, kit):
+    context, page, errors = open_page(browser, kit, viewport={"width": 1280, "height": 720})
+    try:
+        _long_page(page, "REVIEW")
+        data = _overflow(page, ".mini-inner .stage.review")
+        assert data and data["sh"] <= data["ch"] + 1 and data["sw"] <= data["cw"] + 1, data
+        assert not errors, errors
+    finally:
+        context.close()
