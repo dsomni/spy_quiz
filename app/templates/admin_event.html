@@ -30,7 +30,7 @@
 </section>
 <section class="panel">
   <h2>Обзор</h2>
-  <p>Статус: <b>{{ v.status }}</b> · фаза: <b>{{ v.phase|phase_label }}</b> · вопросов: <b>{{ v.questions }}</b> · приём: <b>{{ 'открыт' if v.intake_open else 'закрыт' }}</b></p>
+  <p>Статус: <b>{{ v.status }}</b> · фаза: <b>{{ v.phase|phase_label }}</b> · вопросов: <b>{{ v.questions }}</b></p>
   <p>Участников: <b>{{ v.members|length }}</b> · авторов: {{ v.authors }} · предупреждений: {{ v.warnings|length }}</p>
   <p>Раундов: {{ v.rounds_count }}{% if v.round_sizes %} (размеры: {{ v.round_sizes|join(', ') }}){% endif %}</p>
   <div class="link-grid">
@@ -40,7 +40,6 @@
     {% if v.phase == 'TOTALS' %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/totals.csv">Скачать итоги (CSV)</a>{% endif %}
     {% if v.snapshot %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/state.json">Скачать состояние (JSON)</a>{% endif %}
     <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/export.zip">Скачать ZIP</a>
-    <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/export.zip?include_optional=1">ZIP + резервный HTML</a>
   </div>
   <p class="muted warn-note">Внимание: ZIP-архив содержит хэши паролей участников. Не передавайте его третьим лицам.</p>
   {% if v.warnings %}<h3>Предупреждения импорта</h3><ul class="warn-list">{% for w in v.warnings %}<li><code>{{ w.id }}</code>: {{ w.problem }}</li>{% endfor %}</ul>{% endif %}
@@ -51,19 +50,11 @@
   <h2>Опасные действия</h2>
   <p class="muted">Сброс удаляет ответы, отметки, обвинения и возвращает игру в подготовку.</p>
   <div class="admin-actions">
-    <button class="btn btn-danger" type="button" data-open-reset>Сбросить игру</button>
+    <button class="btn btn-danger" type="button" data-confirm="Сбросить игру? Ответы, отметки и обвинения будут удалены." data-action="/admin/events/{{ v.event.id }}/reset">Сбросить игру</button>
     <button class="btn btn-danger" type="button" data-delete="{{ v.event.id }}" data-name="{{ v.event.name }}">Удалить мероприятие</button>
   </div>
 </section>
-<dialog id="reset-dialog" class="admin-dialog">
-  <h2>Сбросить игру?</h2>
-  <p>Ответы, отметки и обвинения будут удалены.</p>
-  <form method="post" action="/admin/events/{{ v.event.id }}/reset" class="dialog-actions">
-    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-    <button class="btn btn-secondary" type="button" data-close>Отмена</button>
-    <button class="btn btn-danger" type="submit">Сбросить</button>
-  </form>
-</dialog>
+
 {% endif %}
 {% if v.tab == 'members' %}
 <section class="panel">
@@ -104,7 +95,7 @@
           <div class="admin-actions">
             <form method="post" action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/reset" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary btn-sm" type="submit">Сбросить пароль</button></form>
             {% if v.phase == 'SETUP' and not m.is_host %}
-            <form method="post" action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/delete" class="inline-form" onsubmit="return confirm('Удалить участника {{ m.login }}? Вопросов будет удалено: {{ m.count }}')"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-danger btn-sm" type="submit">Удалить</button></form>
+            <button class="btn btn-danger btn-sm" type="button" data-confirm="Удалить участника {{ m.login }}? Вопросов будет удалено: {{ m.count }}" data-action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/delete">Удалить</button>
             {% endif %}
           </div>
         </td>
@@ -125,7 +116,7 @@
   <p class="notice">Добавление участников доступно только до начала игры.</p>
   {% else %}
   <div class="add-tabs">
-    <button class="btn btn-secondary" type="button" data-add-tab="new">Новые</button>
+    <button class="btn btn-secondary active" type="button" data-add-tab="new">Новые</button>
     <button class="btn btn-secondary" type="button" data-add-tab="existing">Из зарегистрированных</button>
   </div>
   <div class="add-panel" data-add-panel="new">
@@ -144,7 +135,13 @@
   <div class="add-panel" data-add-panel="existing" hidden>
     <form method="post" action="/admin/events/{{ v.event.id }}/members/add-existing" class="settings-form">
       <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-      <div class="existing-list">
+      <input type="search" id="existing-search" placeholder="Поиск по логину" aria-label="Поиск пользователей">
+      <div class="admin-actions">
+        <button class="btn btn-secondary btn-sm" type="button" id="existing-select-visible">Выбрать всех видимых</button>
+        <button class="btn btn-secondary btn-sm" type="button" id="existing-clear">Снять выбор</button>
+        <span class="muted" id="existing-count">Выбрано: 0</span>
+      </div>
+      <div class="existing-list" id="existing-list">
         {% for u in v.all_users %}
           {% if u.login not in v.member_logins %}
           <label class="checkbox"><input type="checkbox" name="logins" value="{{ u.login }}"> {{ u.login }}</label>
@@ -206,8 +203,34 @@ document.getElementById('select-all')?.addEventListener('change', function () {
 document.querySelectorAll('[data-add-tab]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('[data-add-panel]').forEach((p) => { p.hidden = p.dataset.addPanel !== btn.dataset.addTab; });
+    document.querySelectorAll('[data-add-tab]').forEach((b) => { b.classList.toggle('active', b === btn); });
   });
 });
+const existingSearch = document.getElementById('existing-search');
+const existingList = document.getElementById('existing-list');
+const existingCount = document.getElementById('existing-count');
+function visibleExisting() {
+  return Array.from(existingList.querySelectorAll('label')).filter((el) => !el.hidden);
+}
+function updateExistingCount() {
+  const n = existingList.querySelectorAll('input[name="logins"]:checked').length;
+  existingCount.textContent = 'Выбрано: ' + n;
+}
+existingSearch?.addEventListener('input', () => {
+  const q = existingSearch.value.toLowerCase();
+  existingList.querySelectorAll('label').forEach((el) => {
+    el.hidden = q && !el.textContent.toLowerCase().includes(q);
+  });
+});
+document.getElementById('existing-select-visible')?.addEventListener('click', () => {
+  visibleExisting().forEach((el) => { el.querySelector('input').checked = true; });
+  updateExistingCount();
+});
+document.getElementById('existing-clear')?.addEventListener('click', () => {
+  existingList.querySelectorAll('input').forEach((el) => { el.checked = false; });
+  updateExistingCount();
+});
+existingList?.addEventListener('change', updateExistingCount);
 </script>
 {% elif v.tab == 'questions' %}
 <section class="panel">
@@ -221,7 +244,7 @@ document.querySelectorAll('[data-add-tab]').forEach((btn) => {
     <form method="post" action="/admin/events/{{ v.event.id }}/intake/rebuild" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Собрать заново</button></form>
     {% else %}
     <p class="notice">Игра уже идёт: пересборка и возобновление приёма недоступны до сброса.</p>
-    <form method="post" action="/admin/events/{{ v.event.id }}/reset" class="inline-form" onsubmit="return confirm('Сбросить игру?')"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-danger" type="submit">Сбросить игру</button></form>
+    <button class="btn btn-danger" type="button" data-confirm="Сбросить игру? Ответы, отметки и обвинения будут удалены." data-action="/admin/events/{{ v.event.id }}/reset">Сбросить игру</button>
     {% endif %}
   </div>
   {% if v.round_sizes %}<p>Раунды: {{ v.rounds_count }} (размеры: {{ v.round_sizes|join(', ') }})</p>{% endif %}
@@ -245,7 +268,7 @@ document.querySelectorAll('[data-add-tab]').forEach((btn) => {
 {% elif v.tab == 'settings' %}
 <section class="panel">
   <h2>Настройки</h2>
-  <p class="muted">Изменение настроек и правил доступно только в фазе SETUP.</p>
+  <p class="muted">Изменение настроек и правил доступно только в фазе подготовки.</p>
   <form method="post" action="/admin/events/{{ v.event.id }}/settings" class="settings-form">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <label>Название<input name="name" value="{{ v.event.name }}"></label>
@@ -286,7 +309,7 @@ document.querySelectorAll('time[data-ts]').forEach(function (el) {
 <dialog id="delete-dialog" class="admin-dialog">
   <form method="post" action="/admin/events/__ID__/delete" id="delete-form">
     <h2>Удалить мероприятие?</h2>
-    <p>Записанные вручную файлы останутся на диске. Для подтверждения введите id: <b id="delete-id-label"></b></p>
+    <p>Папка мероприятия, загрузки и публичные картинки будут удалены. Для подтверждения введите id: <b id="delete-id-label"></b></p>
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <input name="confirm_id" id="delete-confirm" autocomplete="off" placeholder="id мероприятия">
     <div class="dialog-actions">

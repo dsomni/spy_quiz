@@ -120,7 +120,6 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     assert "закрыт" in page.content()
     page.goto(f"{base}/admin/events/{EVENT}/questions-preview")
     page.get_by_role("button", name="Показать вопросы").click()
-    page.get_by_role("button", name="Показать", exact=True).click()
     page.wait_for_selector(".preview-card")
     _shot(page, "06-admin-questions-preview")
 

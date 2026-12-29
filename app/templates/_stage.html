@@ -38,7 +38,7 @@
   <section class="stage mole">
     <h1 class="huge">Выбор крота</h1>
     <p class="muted">Готовы {{ v.mole.ready }}/{{ v.mole.total }}</p>
-    {% if v.role == 'player' and v.me.status == 'active' and v.me.team %}
+    {% if v.role == 'player' and v.me.team %}
       {% if v.mole.token_left is not none %}<p class="muted">Жетон раунда: {{ v.mole.token_left }}/1</p>{% endif %}
       {% if v.mole.done %}
         <p class="ok">{% if v.mole.done == 'skipped' %}Пропуск принят{% else %}Принято{% endif %}</p>

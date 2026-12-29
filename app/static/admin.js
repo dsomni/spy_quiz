@@ -18,27 +18,19 @@
     if (input) input.focus();
   }
 
-  const resetBtn = document.querySelector('[data-open-reset]');
-  if (resetBtn) {
-    resetBtn.addEventListener('click', () => document.getElementById('reset-dialog')?.showModal());
-  }
-
-  const demo = document.querySelector('form[data-confirm-demo]');
-  if (demo) {
-    demo.addEventListener('submit', (e) => {
-      if (!window.confirm('Демо будет пересоздано, ход игры будет сброшен. Продолжить?')) {
-        e.preventDefault();
-      }
-    });
-  }
-
-  const previewBtn = document.querySelector('[data-open-preview]');
-  if (previewBtn) {
-    previewBtn.addEventListener('click', () => {
-      const d = document.getElementById('preview-dialog');
-      if (d) d.showModal();
-    });
-  }
+  const confirmDialog = document.getElementById('confirm-dialog');
+  const confirmForm = document.getElementById('confirm-form');
+  const confirmText = document.getElementById('confirm-text');
+  const confirmId = document.getElementById('confirm-id');
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-confirm]');
+    if (!b) return;
+    e.preventDefault();
+    if (confirmForm) confirmForm.action = b.dataset.action;
+    if (confirmText) confirmText.textContent = b.dataset.confirm;
+    if (confirmId) confirmId.value = b.dataset.id || '';
+    confirmDialog?.showModal();
+  });
 
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-delete]');

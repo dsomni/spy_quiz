@@ -33,6 +33,17 @@
 <main class="admin-main" id="admin-main">
 {% block content %}{% endblock %}
 </main>
+<dialog id="confirm-dialog" class="admin-dialog">
+  <form method="post" id="confirm-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <input type="hidden" name="id" id="confirm-id" value="">
+    <p id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button class="btn btn-secondary" type="button" data-close>Отмена</button>
+      <button class="btn btn-danger" type="submit">Подтвердить</button>
+    </div>
+  </form>
+</dialog>
 {% block scripts %}{% endblock %}
 </body>
 </html>

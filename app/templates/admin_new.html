@@ -2,7 +2,7 @@
 {% block title %}Новое мероприятие — админка{% endblock %}
 {% block content %}
 <nav class="breadcrumbs"><a href="/admin">Мероприятия</a> <span>/</span> <b>Новое мероприятие</b></nav>
-<div class="admin-page-head"><div><h1>Новое мероприятие</h1><p class="muted">Создаётся мероприятие с аккаунтами участников и формой вопросов. Если в папке <code>events/&lt;id&gt;/questions.json</code> уже есть вопросы, они будут использованы, а авторы получат пароли.</p></div></div>
+<div class="admin-page-head"><div><h1>Новое мероприятие</h1><p class="muted">Создаётся мероприятие с аккаунтами участников и формой вопросов.</p></div></div>
 <form method="post" action="/admin/new" class="panel wizard">
   <input type="hidden" name="_csrf" value="{{ v.csrf }}">
   <h2>Название и id</h2>

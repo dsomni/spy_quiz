@@ -5,11 +5,7 @@
   <div><h1>Мероприятия</h1><p class="muted">Создавайте мероприятия, добавляйте участников и управляйте резервным комплектом.</p></div>
   <div class="admin-actions">
     <a class="btn btn-primary" href="/admin/new">+ Новое мероприятие</a>
-    <form method="post" action="/admin/mock" class="inline-form" data-confirm-demo>
-      <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-      <input type="hidden" name="id" value="mock">
-      <button class="btn btn-secondary" type="submit">Создать демо</button>
-    </form>
+    <button class="btn btn-secondary" type="button" data-confirm="Демо будет пересоздано, ход игры будет сброшен. Продолжить?" data-action="/admin/mock" data-id="mock">Создать демо</button>
   </div>
 </div>
 {% if v.events %}
@@ -51,7 +47,7 @@
 <dialog id="delete-dialog" class="admin-dialog">
   <form method="post" action="/admin/events/__ID__/delete" id="delete-form">
     <h2>Удалить мероприятие?</h2>
-    <p>Это удалит запись, публичные картинки и сгенерированные файлы. Записанные вручную файлы останутся на диске. Для подтверждения введите id: <b id="delete-id-label"></b></p>
+    <p>Папка мероприятия, загрузки и публичные картинки будут удалены. Для подтверждения введите id: <b id="delete-id-label"></b></p>
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <input name="confirm_id" id="delete-confirm" autocomplete="off" placeholder="id мероприятия">
     <div class="dialog-actions">

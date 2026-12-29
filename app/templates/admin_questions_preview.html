@@ -18,16 +18,10 @@
 <section class="panel preview-warning">
   <h2>Спойлеры скрыты</h2>
   <p>Вопросы и ответы видны только после подтверждения. Разблокировка действует 10 минут.</p>
-  <button class="btn btn-primary" type="button" data-open-preview>Показать вопросы</button>
-  <dialog id="preview-dialog" class="admin-dialog">
-    <h2>Показать вопросы и ответы?</h2>
-    <p>На этом экране появятся тексты вопросов, эталоны и картинки. Убедитесь, что рядом нет игроков.</p>
-    <form method="post" action="/admin/events/{{ v.event.id }}/preview/unlock" class="dialog-actions">
-      <input type="hidden" name="_csrf" value="{{ v.csrf }}">
-      <button class="btn btn-secondary" type="button" data-close>Отмена</button>
-      <button class="btn btn-primary" type="submit">Показать</button>
-    </form>
-  </dialog>
+  <form method="post" action="/admin/events/{{ v.event.id }}/preview/unlock" class="inline-form">
+    <input type="hidden" name="_csrf" value="{{ v.csrf }}">
+    <button class="btn btn-primary" type="submit">Показать вопросы</button>
+  </form>
 </section>
 {% else %}
 <section class="panel">
