@@ -9,7 +9,7 @@ MOCK_PLAYERS = 4
 MOCK_AUTHORS = 4
 MOCK_PER_AUTHOR = 2
 MOCK_MIN_ROUND_SIZE = 4
-MOCK_TEAM_NAMES = ("Команда 1", "Команда 2")
+MOCK_TEAM_NAMES = ("Команда 1", "Команда 2")  # = game.DEFAULT_TEAM_NAMES
 
 
 def _clock() -> bytes:

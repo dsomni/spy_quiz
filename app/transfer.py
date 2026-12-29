@@ -18,6 +18,7 @@ from . import service
 from .config import MAX_IMPORT_BYTES, MAX_UNPACKED_BYTES
 from .game import MAX_TEAM_NAME
 from .loader import LOGIN_RE, MAX_TIME, MIN_TIME
+from .service import DEFAULT_TEAM_NAMES
 
 FORMAT = 1
 MAX_ZIP_FILES = 2000
@@ -425,6 +426,12 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                             "INSERT INTO teams(event_id,idx,name) VALUES(?,?,?)",
                             (event_id, int(t["idx"]), t["name"]),
                         )
+                    for idx, default_name in enumerate(DEFAULT_TEAM_NAMES, start=1):
+                        if all(int(t["idx"]) != idx for t in teams):
+                            db.conn.execute(
+                                "INSERT INTO teams(event_id,idx,name) VALUES(?,?,?)",
+                                (event_id, idx, default_name),
+                            )
                     for p in players:
                         db.conn.execute(
                             "INSERT INTO players(event_id,login,team,is_captain) VALUES(?,?,?,?)",

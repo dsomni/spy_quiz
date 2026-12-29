@@ -293,3 +293,13 @@ dialog article h2 { margin-top: 0.8em; }
 .tv .stage.recap .recap-question:has(.qimg) { display:grid; grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
 .tv .stage.recap .recap-question .qtext { min-height:0; overflow:hidden; }
 .tv .stage.recap .recap-side .answer-box:has(.qimg) { display:grid; grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
+
+/* лобби: капитаны на ТВ и у игроков, ошибки пульта */
+.lobby-teams .player.captain { color: var(--accent); font-weight: 700; }
+.lobby-teams .star { font-size: 1.05em; }
+.tv .lobby-teams .player.captain { font-weight: 800; }
+.host-error { position: sticky; top: 56px; z-index: 8; box-shadow: 0 8px 24px #0008; }
+.roster th { text-align: left; color: var(--muted); font-size: .85rem; font-weight: 600; padding: 6px; }
+.roster td:first-child { font-weight: 700; }
+.roster select { min-width: 160px; }
+.roster button:disabled { opacity: .5; cursor: not-allowed; }

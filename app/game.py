@@ -14,7 +14,14 @@ from . import scoring
 from .db import Database
 from .loader import Question
 from .sanitize import text_of
-from .service import EventData, RuleError, event_data, publish_images, rules_text
+from .service import (
+    DEFAULT_TEAM_NAMES,
+    EventData,
+    RuleError,
+    event_data,
+    publish_images,
+    rules_text,
+)
 
 LOCK = threading.RLock()
 ANSWER_WINDOW = 10.0
@@ -77,6 +84,12 @@ class Game:
         )
         g.data.warnings.extend(image_warnings)
         g.teams = db.list_teams(event_id)
+        # команды 1 и 2 существуют всегда: до «Сохранить» названия их нельзя выбрать,
+        # а отметки «Верно/Неверно» не должны падать с «нет такой команды»
+        for idx, default_name in enumerate(DEFAULT_TEAM_NAMES, start=1):
+            if idx not in g.teams:
+                g.teams[idx] = default_name
+                db.set_team(event_id, idx, default_name)
         g.players = [
             Player(p["login"], p["team"], bool(p["is_captain"])) for p in db.list_players(event_id)
         ]
@@ -336,7 +349,7 @@ def _draw_teams(db: Database, g: Game, args: dict, now: float) -> None:
     random.SystemRandom().shuffle(players)
     for idx in (1, 2):
         if idx not in g.teams:
-            g.teams[idx] = f"Команда {idx}"
+            g.teams[idx] = DEFAULT_TEAM_NAMES[idx - 1]
             db.set_team(g.event["id"], idx, g.teams[idx])
     half = (len(players) + 1) // 2
     for i, p in enumerate(players):

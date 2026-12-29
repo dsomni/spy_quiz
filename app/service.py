@@ -25,6 +25,7 @@ EVENT_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 DEFAULT_RULES = (Path(__file__).with_name("default_rules.md")).read_text(encoding="utf-8")
 
 
+DEFAULT_TEAM_NAMES = ("Команда 1", "Команда 2")
 QUESTION_MD_LIMITS = {
     "question_md": 4000,
     "answer_md": 1000,
@@ -327,7 +328,7 @@ def create_accounts_event(
         raise RuleError("папка мероприятия уже существует")
     folder.mkdir(parents=True)
     (folder / "rules.md").write_text(DEFAULT_RULES, encoding="utf-8")
-    return db.create_event(
+    ev = db.create_event(
         event_id,
         name or event_id,
         seed=int(seed if seed is not None else secrets.randbits(31)),
@@ -335,6 +336,9 @@ def create_accounts_event(
         managed=True,
         intake_open=True,
     )
+    for idx, name_ in enumerate(DEFAULT_TEAM_NAMES, start=1):
+        db.set_team(event_id, idx, name_)
+    return ev
 
 
 def create_mock_event(
@@ -399,8 +403,8 @@ def create_mock_event(
         if db.get_membership(event_id, login) is None:
             db.add_membership(event_id, login, 0, 10)
         db.upsert_player(event_id, login, team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
-    db.set_team(event_id, 1, mock.MOCK_TEAM_NAMES[0])
-    db.set_team(event_id, 2, mock.MOCK_TEAM_NAMES[1])
+    for idx, team_name in enumerate(mock.MOCK_TEAM_NAMES, start=1):
+        db.set_team(event_id, idx, team_name)
     _clear_caches()
     report = build_questions_from_db(settings, db, event_id)
     if not report["ok"]:

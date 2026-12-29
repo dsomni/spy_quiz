@@ -142,9 +142,8 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     host.wait_for_timeout(300)
     for login, team in (("p1", "1"), ("p2", "1"), ("p3", "2"), ("p4", "2")):
         row = host.locator("tr", has_text=login).first
-        row.locator('select[name="team"]').select_option(team)
-        row.get_by_role("button", name="В команду").click()
-        host.wait_for_timeout(250)
+        row.locator('select[name="team"]').select_option(team)  # команда назначается сразу
+        host.wait_for_timeout(350)
     for login in ("p1", "p3"):
         row = host.locator("tr", has_text=login).first
         row.get_by_role("button", name="Капитан", exact=False).click()

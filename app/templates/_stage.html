@@ -9,8 +9,9 @@
     </div>
     <p class="join-hint">Войдите по QR или по ссылке <span class="join-url">{{ v.join_url }}</span></p>
     <div class="lobby-teams">
-      {% for t in v.teams %}<div class="team"><b>{{ t.name or 'Команда ' ~ t.idx }}</b>: {{ t.players|join(', ') }}</div>{% endfor %}
-      <div class="muted">Вошли: {{ v.players|map(attribute='login')|join(', ') }}</div>
+      {% for t in v.teams %}<div class="team"><b>{{ t.name or 'Команда ' ~ t.idx }}</b>:
+        {%- for p in t.players %}<span class="player {% if p.is_captain %}captain{% endif %}">{% if p.is_captain %}<span class="star">★</span> {{ p.login }} · капитан{% else %}{{ p.login }}{% endif %}</span>{{ ", " if not loop.last }}{%- endfor %}</div>{% endfor %}
+      <div class="muted">Вошли: {% for p in v.players %}<span class="player {% if p.is_captain %}captain{% endif %}">{% if p.is_captain %}<span class="star">★</span> {{ p.login }} · капитан{% else %}{{ p.login }}{% endif %}</span>{{ ", " if not loop.last }}{% endfor %}</div>
     </div>
   </section>
 {% elif v.phase == 'READY' %}

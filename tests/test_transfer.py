@@ -201,3 +201,20 @@ def test_invalid_manifest_and_event_json(world):
     bad_min = _rewrite_zip(data, {"event.json": json.dumps(event).encode()})
     with pytest.raises(transfer.TransferError, match="min_round_size"):
         transfer.import_event(settings, db, bad_min, "bad3")
+
+
+def test_import_creates_default_teams_when_archive_has_none(world):
+    client, db, settings = world
+    data = transfer.export_event(settings, db, "acct")
+    with zipfile.ZipFile(io.BytesIO(data)) as src:
+        players = json.loads(src.read("players.json"))
+    players["teams"] = []
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(buf, "w") as dst:
+        for info in src.infolist():
+            dst.writestr(
+                info, json.dumps(players) if info.filename == "players.json" else src.read(info)
+            )
+    report = transfer.import_event(settings, db, buf.getvalue(), "noteams")
+    assert report["ok"] and not report["teams_transferred"]
+    assert db.list_teams("noteams") == {1: "Команда 1", 2: "Команда 2"}

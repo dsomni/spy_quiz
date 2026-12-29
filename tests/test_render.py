@@ -451,3 +451,36 @@ def test_template_keys_do_not_shadow_dict_methods():
     bad = re.compile(r"\bv\.(values|items|keys|get|pop|update|copy|setdefault|clear)\.")
     for path in sorted((Path(__file__).parents[1] / "app" / "templates").glob("*.html")):
         assert not bad.search(path.read_text(encoding="utf-8")), path.name
+
+
+def test_default_teams_are_created_on_load_and_commands_work(world):
+    """Команды 1 и 2 есть всегда: распределение и отметки работают до сохранения названий."""
+    db, events, settings = world
+    db.conn.execute("DELETE FROM teams WHERE event_id='ev'")
+    db.conn.commit()
+    g = load(world)
+    assert g.teams == {1: "Команда 1", 2: "Команда 2"}
+    assert db.list_teams("ev") == {1: "Команда 1", 2: "Команда 2"}
+    host_command(db, g, "assign_team", {"login": "u4", "team": 1}, T0)
+    assert g.player("u4").team == 1
+    host_command(db, g, "start_game", {}, T0)
+    host_command(db, g, "start_round", {}, T0)
+    for _ in g.round_questions():
+        host_command(db, g, "skip_question", {}, T0)
+        host_command(db, g, "next", {}, T0)
+    host_command(db, g, "to_review", {}, T0)
+    host_command(db, g, "mark", {"team": 2, "correct": "0"}, T0)  # не «нет такой команды»
+    assert g.marks[(g.review_question().id, 2)] is False
+
+
+def test_lobby_marks_captains_for_tv_and_players(world):
+    db, events, settings = world
+    g = load(world)
+    tv = render(g, settings, "tv", "_app_tv.html")
+    assert "u1 · капитан" in tv and "u2 · капитан" in tv
+    assert tv.count('<span class="star">★</span>') == 4
+    assert tv.count("капитан") == 4  # по команде и в строке «Вошли»
+    player = render(g, settings, "player", "player.html", login="u3")
+    assert "u1 · капитан" in player and "u3 · капитан" not in player
+    host = render(g, settings, "host", "_app_host.html")
+    assert "Сделать капитаном" in host and "Капитан ✓" in host

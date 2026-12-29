@@ -272,8 +272,14 @@ def build_view(
         "deadline_ts": g.deadline_ts,
         "paused_left": g.paused_left,
         "paused": g.paused_left is not None,
-        "teams": [
-            {"idx": i, "name": n, "players": [p.login for p in g.team_players(i)]}
+        "teams": [  # players: [{login, is_captain}] — капитан отмечен на ТВ, у игроков и в лобби
+            {
+                "idx": i,
+                "name": n,
+                "players": [
+                    {"login": p.login, "is_captain": bool(p.is_captain)} for p in g.team_players(i)
+                ],
+            }
             for i, n in sorted(g.teams.items())
         ],
         "players": [
@@ -284,8 +290,8 @@ def build_view(
                 "is_captain": p.is_captain,
             }
             for p in g.active_players()
-            if p.team is not None or role == "host"
-        ],
+            if p.team is not None or role == "host" or g.phase == "SETUP"
+        ],  # в лобби «Вошли» показывают и игроков без команды
         "join_url": settings.join_url(event_id),
         # ?s= меняется вместе с PUBLIC_URL: QR кэшируется 300 с, и после перезапуска с другим
         # адресом ТВ не должен показывать старый код

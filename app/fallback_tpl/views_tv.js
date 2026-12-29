@@ -61,7 +61,7 @@
     return '<div class="teams-grid">' + [1, 2].map((t) => {
       const members = v.players.filter((p) => p.team === t);
       return '<div class="team-card"><h2>' + esc(v.teams[t] || 'Команда ' + t) + '</h2>' +
-        (members.length ? '<ul>' + members.map((p) => '<li>' + esc(p.login) + (p.captain ? ' <span class="tag">капитан</span>' : '') + '</li>').join('') + '</ul>' : '<p class="muted">нет игроков</p>') + '</div>';
+        (members.length ? '<ul>' + members.map((p) => '<li>' + esc(p.login) + (p.captain ? ' <span class="tag">★ капитан</span>' : '') + '</li>').join('') + '</ul>' : '<p class="muted">нет игроков</p>') + '</div>';
     }).join('') + '</div>';
   }
   function scoresTable(v) {
