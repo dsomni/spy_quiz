@@ -43,8 +43,8 @@ def login_user(client, login_name, password="1234"):
     assert r.status_code == 303, r.text
 
 
-def session_csrf(client):
-    page = client.get("/e/mock/play")
+def session_csrf(client, path="/e/mock/play"):
+    page = client.get(path)
     assert page.status_code == 200, page.text
     return re.findall(r'name="csrf-token" content="([^"]+)"', page.text)[0]
 
@@ -77,7 +77,8 @@ def world(tmp_path, monkeypatch):
             "/admin/mock", data={"id": "mock", "_csrf": csrf(client)}, follow_redirects=False
         )
         assert r.status_code in (200, 303), r.text
-        login_user(client, "u1")
+        # одна сессия — одна роль: client — только админ (ведущий по умолчанию);
+        # игроки — отдельные клиенты
         yield client, app.state.db
 
 
@@ -224,6 +225,7 @@ def test_non_ascii_wrong_login_is_safe(world):
 
 def test_full_mock_game_over_http(world):
     client, db = world
+    u1 = user_client("u1")
     u2 = user_client("u2")
     assert client.get("/e/mock/host").status_code == 200
     tv = client.get("/e/mock/tv")
@@ -237,7 +239,7 @@ def test_full_mock_game_over_http(world):
     assert phase_of(client) == "READY"
     host_cmd(client, "start_round")
     assert phase_of(client) == "Q_DISCUSS"
-    for c in (client, u2):
+    for c in (u1, u2):
         r = c.post("/e/mock/play/answer", data={"text": "ответ"}, headers=csrf_header(c))
         assert r.status_code == 200, r.text
     host_cmd(client, "skip_question")
@@ -247,13 +249,13 @@ def test_full_mock_game_over_http(world):
         host_cmd(client, "skip_question")
         host_cmd(client, "next")
     assert phase_of(client) == "MOLE"
-    p = client.get("/e/mock/play").text
+    p = u1.get("/e/mock/play").text
     q_m = re.search(r'name="question"[^>]*><option value="(\d+)"', p)
     assert q_m is not None
-    r = client.post(
+    r = u1.post(
         "/e/mock/play/accuse",
         data={"question": q_m.group(1), "suspect": "u3"},
-        headers=csrf_header(client),
+        headers=csrf_header(u1),
     )
     assert "Принято" in r.text, r.text
     u2.post("/e/mock/play/skip", headers=csrf_header(u2))
@@ -309,15 +311,16 @@ def test_answer_grace_after_deadline_over_http(world):
     host_cmd(client, "start_round")
     row = {k: v for k, v in dict(db.load_game("mock")).items() if k != "event_id"}
     db.save_game("mock", **{**row, "phase": "Q_ANSWER", "deadline_ts": time.time() - 1.0})
-    r = client.post(
+    u1 = user_client("u1")
+    r = u1.post(
         "/e/mock/play/answer",
         data={"text": "перед сиреной"},
-        headers=csrf_header(client),
+        headers=csrf_header(u1),
     )
     assert r.status_code == 200 and "Сохранено" in r.text, r.text
     assert phase_of(client) == "Q_ANSWER"
     db.save_game("mock", **{**row, "phase": "Q_ANSWER", "deadline_ts": time.time() - 2.5})
-    r = client.post("/e/mock/play/answer", data={"text": "поздно"}, headers=csrf_header(client))
+    r = u1.post("/e/mock/play/answer", data={"text": "поздно"}, headers=csrf_header(u1))
     assert "сейчас нельзя" in r.text and phase_of(client) == "Q_WAIT"
 
 
@@ -337,7 +340,7 @@ def test_sqlite_is_not_used_from_two_threads_at_once(world):
     import threading
 
     client, db = world
-    token = session_csrf(client)
+    token = session_csrf(client, "/e/mock/host")
     failures: list[tuple[str, int]] = []
 
     def getter():
@@ -387,10 +390,11 @@ def test_state_snapshot_written_after_commands_and_served(world):
     host_cmd(client, "skip_question")
     host_cmd(client, "next")
     assert phase_of(client) == "MOLE"
-    r = client.post(
+    u1 = user_client("u1")
+    r = u1.post(
         "/e/mock/play/accuse",
         data={"question": 1, "suspect": "u3"},
-        headers=csrf_header(client),
+        headers=csrf_header(u1),
     )
     assert "Принято" in r.text
     assert json.loads(path.read_text(encoding="utf-8"))["slips"] == {

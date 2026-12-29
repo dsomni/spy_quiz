@@ -94,7 +94,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         SessionMiddleware,
         secret_key=initial.resolve_secret_key(),
-        session_cookie="spyquiz_admin",
+        session_cookie="spyquiz_session",
         max_age=12 * 60 * 60,
         same_site="lax",
         https_only=initial.public_url.startswith("https://"),
@@ -244,8 +244,10 @@ def create_app() -> FastAPI:
         cards = []
         with G.LOCK:
             memberships = {m["event_id"]: m for m in db().list_user_memberships(user)}
-            hosted = {ev["id"] for ev in db().list_events() if ev.get("host_login") == user}
-            ids = list(dict.fromkeys([*memberships.keys(), *hosted]))
+            ids = list(memberships)
+            for ev in db().list_events():  # ведущий (в т.ч. админ без host_login) видит событие
+                if ev["id"] not in memberships and is_host(request, ev):
+                    ids.append(ev["id"])
             for event_id in ids:
                 ev = db().get_event(event_id)
                 if ev is None:
@@ -263,7 +265,7 @@ def create_app() -> FastAPI:
                         "count": db().count_questions(event_id, user) if m else 0,
                         "min": int(m["min_questions"]) if m else 0,
                         "max": int(m["max_questions"]) if m else 0,
-                        "is_host": event_id in hosted,
+                        "is_host": is_host(request, ev),
                         "is_member": m is not None,
                     }
                 )
@@ -307,6 +309,10 @@ def create_app() -> FastAPI:
             with G.LOCK:
                 A.ensure_admin_user(db(), login_norm, admin_password)
             login_ok(key)
+            # Админ входит как участник: admin-флаг здесь не ставится. Уже открытая админская
+            # сессия сохраняется (это тот же человек), иначе сессия подменяется на «только user».
+            if not request.session.get("admin"):
+                rotate_session(request)
             request.session["user"] = login_norm
             return RedirectResponse(safe_user_next(next), status_code=303)
         with G.LOCK:
@@ -319,13 +325,19 @@ def create_app() -> FastAPI:
                 status_code=401,
             )
         login_ok(key)
+        if request.session.get("admin"):
+            # сессия админа, который входит другим логином: идентичность меняется — админа снимаем
+            request.session.clear()
+            request.session["csrf_token"] = secrets.token_urlsafe(32)
+        else:
+            rotate_session(request)
         request.session["user"] = login_norm
         return RedirectResponse(safe_user_next(next), status_code=303)
 
     @app.post("/logout")
     def user_logout(request: Request, csrf: str = Form("", alias="_csrf")):
         check_csrf(request, csrf)
-        request.session.pop("user", None)
+        request.session.clear()
         return RedirectResponse("/", status_code=303)
 
     # ---------- админка ----------
@@ -346,6 +358,28 @@ def create_app() -> FastAPI:
     @app.exception_handler(UserLoginRequired)
     async def _user_login_required(request: Request, exc: UserLoginRequired):
         return RedirectResponse(f"/?next={quote(exc.next_url, safe='/')}", status_code=303)
+
+    def admin_login_name() -> str:
+        return (settings().admin_username or "").lower()
+
+    def rotate_session(request: Request) -> None:
+        """Смена идентичности: сессия очищается, CSRF-токен перевыпускается."""
+        request.session.clear()
+        request.session["csrf_token"] = secrets.token_urlsafe(32)
+
+    def is_real_admin(request: Request) -> bool:
+        """Флаг admin действителен, только пока в сессии нет чужого пользователя."""
+        if not request.session.get("admin"):
+            return False
+        user = current_user(request)
+        return not user or user == admin_login_name()
+
+    def is_host(request: Request, ev: dict) -> bool:
+        """Ведущий мероприятия: назначенный host_login или настоящий админ (по умолчанию)."""
+        user = current_user(request)
+        if ev.get("host_login") and user and user == ev["host_login"]:
+            return True
+        return is_real_admin(request)
 
     def csrf_token(request: Request) -> str:
         token = request.session.get("csrf_token")
@@ -392,7 +426,7 @@ def create_app() -> FastAPI:
         v = dict(kwargs)
         v["csrf"] = csrf_token(request)
         v["user"] = current_user(request)
-        v["is_admin"] = bool(request.session.get("admin"))
+        v["is_admin"] = is_real_admin(request)
         v["admin_username"] = settings().admin_username or ""
         v["flash"] = request.session.pop("_flash", [])
         return v
@@ -435,10 +469,7 @@ def create_app() -> FastAPI:
         return ev, user
 
     def host_session_allowed(request: Request, ev: dict) -> bool:
-        if request.session.get("admin"):
-            return True
-        user = current_user(request)
-        return bool(user and ev.get("host_login") and user == ev["host_login"])
+        return is_host(request, ev)
 
     def bump_game_version(event_id: str) -> None:
         """Повышает версию игры, чтобы опрос ведущего/ТВ получил новое лобби."""
@@ -685,7 +716,7 @@ def create_app() -> FastAPI:
             raise HTTPException(
                 503, "Админка не настроена: задайте ADMIN_USERNAME и ADMIN_PASSWORD."
             )
-        if not request.session.get("admin"):
+        if not is_real_admin(request):
             next_url = request.url.path
             if request.headers.get("HX-Request") == "true":
                 raise HTTPException(
@@ -729,7 +760,7 @@ def create_app() -> FastAPI:
                 ),
                 status_code=503,
             )
-        if request.session.get("admin"):
+        if is_real_admin(request):
             return RedirectResponse(safe_next(next), status_code=303)
         return page("admin_login.html", admin_view(request, error=error, next=next, disabled=False))
 
@@ -1677,15 +1708,12 @@ def create_app() -> FastAPI:
 
     # ---------- экраны ----------
     def require_host_session(request: Request, event_id: str) -> dict:
-        """Ведущий accounts-мероприятия: host_login или админ (ТЗ 10)."""
-        if request.session.get("admin"):
-            return event(event_id)
-        user = current_user(request)
-        if not user:
+        """Ведущий accounts-мероприятия: host_login или настоящий админ (ТЗ 10)."""
+        if not current_user(request) and not request.session.get("admin"):
             raise UserLoginRequired(request_target(request))
         with G.LOCK:
             ev = event(event_id)
-        if not (ev.get("host_login") and user == ev["host_login"]):
+        if not is_host(request, ev):
             raise HTTPException(403, "вы не ведущий этого мероприятия")
         return ev
 
