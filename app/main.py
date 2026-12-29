@@ -617,7 +617,7 @@ def create_app() -> FastAPI:
         request: Request,
         ev: dict,
         m: dict,
-        values: dict,
+        form: dict,
         error: str,
         q: dict | None = None,
     ) -> HTMLResponse:
@@ -628,7 +628,7 @@ def create_app() -> FastAPI:
                 event=ev,
                 membership=m,
                 q=q,
-                values=values,
+                form=form,
                 error=error,
                 count=_safe_count(ev["id"], request.session.get("user") or ""),
                 min_questions=int(m["min_questions"]),
@@ -658,8 +658,8 @@ def create_app() -> FastAPI:
             ev["id"], user, existing, raw, q_data, q_name, a_data, a_name
         )
         if error:
-            values = question_form_values(existing)
-            values.update(
+            form = question_form_values(existing)
+            form.update(
                 {
                     "question_md": raw.get("question_md", ""),
                     "answer_md": raw.get("answer_md", ""),
@@ -668,7 +668,7 @@ def create_app() -> FastAPI:
                     "time_sec": raw.get("time_sec", ""),
                 }
             )
-            return _question_error_page(request, ev, m, values, error, existing)
+            return _question_error_page(request, ev, m, form, error, existing)
         try:
             db().upsert_question(ev["id"], user, idx, **fields)
         except Exception:
@@ -1916,7 +1916,7 @@ def create_app() -> FastAPI:
                     event=ev,
                     membership=m,
                     q=None,
-                    values=question_form_values(),
+                    form=question_form_values(),
                     error="",
                     count=db().count_questions(event_id, user),
                     min_questions=int(m["min_questions"]),
@@ -2140,7 +2140,7 @@ def create_app() -> FastAPI:
                     event=ev,
                     membership=m,
                     q=q,
-                    values=question_form_values(q),
+                    form=question_form_values(q),
                     error="",
                     count=db().count_questions(event_id, user),
                     min_questions=int(m["min_questions"]),

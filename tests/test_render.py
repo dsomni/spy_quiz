@@ -442,3 +442,12 @@ def test_recap_team_results_use_marks_not_author_team(world):
     html = render(g, settings, "tv", "_app_tv.html")
     assert "Синие" in html and "ответила" in html and "не ответила" in html
     assert "Команда автора" not in html and "Другая команда" not in html
+
+
+def test_template_keys_do_not_shadow_dict_methods():
+    """Ключ вида v.values в Jinja — это dict.values, а не данные формы; такие ключи запрещены."""
+    from pathlib import Path
+
+    bad = re.compile(r"\bv\.(values|items|keys|get|pop|update|copy|setdefault|clear)\.")
+    for path in sorted((Path(__file__).parents[1] / "app" / "templates").glob("*.html")):
+        assert not bad.search(path.read_text(encoding="utf-8")), path.name

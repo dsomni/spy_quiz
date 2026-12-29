@@ -12,7 +12,7 @@
   <form method="post" action="{{ '/e/' ~ v.event.id ~ '/questions/' ~ v.q.idx if v.q else '/e/' ~ v.event.id ~ '/questions/new' }}" enctype="multipart/form-data" class="question-form" id="question-form" data-preview-url="/e/{{ v.event.id }}/questions/preview">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <input type="hidden" name="idx" value="{{ v.q.idx if v.q else '' }}">
-    <label>Текст вопроса *<textarea name="question_md" maxlength="4000" rows="6" required>{{ v.values.question_md }}</textarea>
+    <label>Текст вопроса *<textarea name="question_md" maxlength="4000" rows="6" required>{{ v.form.question_md }}</textarea>
       <span class="hint">Markdown: <code># Заголовок</code>, <code>## Подзаголовок</code>, <code>**жирный**</code>, <code>- пункт</code>, <code>1. пункт</code></span>
     </label>
     <label>Картинка к вопросу (PNG/JPEG/GIF/WebP, до 5 МБ)<input type="file" name="question_image" accept=".png,.jpg,.jpeg,.gif,.webp"></label>
@@ -20,15 +20,15 @@
     <img class="qimg form-image" src="{{ v.q_image_url }}" alt="Картинка вопроса">
     <label class="checkbox"><input type="checkbox" name="remove_question_image" value="1"> удалить картинку вопроса</label>
     {% endif %}
-    <label>Ответ *<textarea name="answer_md" maxlength="1000" rows="4" required>{{ v.values.answer_md }}</textarea></label>
-    <label>Зачётные ответы (по одному в строке)<textarea name="accepted_md" maxlength="1000" rows="4">{{ v.values.accepted_md }}</textarea></label>
-    <label>Комментарий<textarea name="comment_md" maxlength="4000" rows="4">{{ v.values.comment_md }}</textarea></label>
+    <label>Ответ *<textarea name="answer_md" maxlength="1000" rows="4" required>{{ v.form.answer_md }}</textarea></label>
+    <label>Зачётные ответы (по одному в строке)<textarea name="accepted_md" maxlength="1000" rows="4">{{ v.form.accepted_md }}</textarea></label>
+    <label>Комментарий<textarea name="comment_md" maxlength="4000" rows="4">{{ v.form.comment_md }}</textarea></label>
     <label>Картинка к ответу (до 5 МБ)<input type="file" name="answer_image" accept=".png,.jpg,.jpeg,.gif,.webp"></label>
     {% if v.a_image_url %}
     <img class="qimg form-image" src="{{ v.a_image_url }}" alt="Картинка ответа">
     <label class="checkbox"><input type="checkbox" name="remove_answer_image" value="1"> удалить картинку ответа</label>
     {% endif %}
-    <label>Время на обсуждение, сек (15–300; пусто = 60)<input name="time_sec" type="number" min="15" max="300" value="{{ v.values.time_sec }}"></label>
+    <label>Время на обсуждение, сек (15–300; пусто = 60)<input name="time_sec" type="number" min="15" max="300" value="{{ v.form.time_sec }}"></label>
     <div class="row">
       <button type="submit" class="primary">Сохранить</button>
       <button type="button" class="secondary" id="preview-btn">Превью</button>

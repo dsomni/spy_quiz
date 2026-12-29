@@ -1,5 +1,6 @@
 """Приём вопросов через форму и сборка questions.json (ТЗ 5.3, 7, 9)."""
 
+import html
 import io
 import json
 import re
@@ -133,6 +134,129 @@ def test_question_create_edit_delete_and_limits(world):
     assert db.get_question("acct", "alice", 1)["question_md"] == "Второй"
     # чужой idx
     assert user.get("/e/acct/questions/99").status_code == 404
+
+
+def _textarea(page, name):
+    """Содержимое textarea/value поля формы (как его видит браузер)."""
+    m = re.search(r'name="' + name + r'"[^>]*>(.*?)</textarea>', page, re.S)
+    if m:
+        return html.unescape(m.group(1))
+    m = re.search(r'name="' + name + r'"[^>]*value="([^"]*)"', page)
+    return html.unescape(m.group(1)) if m else None
+
+
+def test_question_edit_page_shows_all_fields(world):
+    """Форма редактирования заполнена данными вопроса (ключ form не конфликтует с dict.values)."""
+    client, db, settings = world
+    add_member(db, "alice")
+    image_path = I.save_upload(settings, "acct", "alice", png_bytes(), ".png")
+    db.upsert_question(
+        "acct",
+        "alice",
+        1,
+        question_md="Текст вопроса",
+        answer_md="Эталон",
+        accepted_md="зачётный 1\nзачётный 2",
+        comment_md="Комментарий",
+        time_sec=35,
+        question_image=image_path,
+    )
+    user = TestClient(app)
+    login_user(user, "alice")
+    page = user.get("/e/acct/questions/1")
+    assert page.status_code == 200
+    assert _textarea(page.text, "question_md") == "Текст вопроса"
+    assert _textarea(page.text, "answer_md") == "Эталон"
+    assert _textarea(page.text, "accepted_md") == "зачётный 1\nзачётный 2"
+    assert _textarea(page.text, "comment_md") == "Комментарий"
+    assert _textarea(page.text, "time_sec") == "35"
+    assert "/e/acct/uploads/alice/" in page.text and "remove_question_image" in page.text
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"question_md": "x" * 4001},
+        {"question_image": b"not an image"},
+        {"time_sec": "5"},
+    ],
+)
+def test_question_form_keeps_values_after_validation_error(world, bad):
+    client, db, settings = world
+    add_member(db, "alice")
+    user = TestClient(app)
+    login_user(user, "alice")
+    fields = {
+        "question_md": "Вопрос с ошибкой",
+        "answer_md": "Ответ",
+        "accepted_md": "зачётный",
+        "comment_md": "комментарий",
+        "time_sec": "40",
+        **bad,
+    }
+    r = post_question(user, **fields)
+    assert r.status_code == 400, r.text
+    assert 'role="alert"' in r.text
+    assert _textarea(r.text, "question_md") == fields["question_md"]
+    assert _textarea(r.text, "answer_md") == "Ответ"
+    assert _textarea(r.text, "accepted_md") == "зачётный"
+    assert _textarea(r.text, "comment_md") == "комментарий"
+    assert _textarea(r.text, "time_sec") == ("5" if "time_sec" in bad else "40")
+
+
+def test_question_create_and_edit_keep_all_fields(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    user = TestClient(app)
+    login_user(user, "alice")
+    r = post_question(
+        user,
+        question_md="Первый вопрос",
+        answer_md="Первый ответ",
+        accepted_md="вариант А\nвариант Б",
+        comment_md="первый комментарий",
+        time_sec="50",
+        question_image=png_bytes((0, 255, 0)),
+    )
+    assert r.status_code == 303, r.text
+    row = db.get_question("acct", "alice", 1)
+    assert (row["accepted_md"], row["comment_md"], row["time_sec"]) == (
+        "вариант А\nвариант Б",
+        "первый комментарий",
+        50,
+    )
+    page = user.get("/e/acct/questions/1")
+    assert _textarea(page.text, "accepted_md") == "вариант А\nвариант Б"
+    assert _textarea(page.text, "time_sec") == "50"
+    token = user_csrf(user, "/e/acct/questions/1")
+    r = user.post(
+        "/e/acct/questions/1",
+        data={
+            "question_md": "Изменённый вопрос",
+            "answer_md": "Изменённый ответ",
+            "accepted_md": "новый зачёт",
+            "comment_md": "новый комментарий",
+            "time_sec": "75",
+            "_csrf": token,
+        },
+        files={"answer_image": ("a.png", png_bytes((0, 0, 255)), "image/png")},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    row = db.get_question("acct", "alice", 1)
+    assert row["question_md"] == "Изменённый вопрос" and row["time_sec"] == 75
+    assert row["accepted_md"] == "новый зачёт" and row["comment_md"] == "новый комментарий"
+    assert row["question_image"] and row["answer_image"]
+    page = user.get("/e/acct/questions/1").text
+    for name, value in (
+        ("question_md", "Изменённый вопрос"),
+        ("answer_md", "Изменённый ответ"),
+        ("accepted_md", "новый зачёт"),
+        ("comment_md", "новый комментарий"),
+        ("time_sec", "75"),
+    ):
+        assert _textarea(page, name) == value, name
+    assert "remove_question_image" in page and "remove_answer_image" in page
 
 
 def test_question_access_and_closed_intake(world):
