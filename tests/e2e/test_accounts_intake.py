@@ -126,6 +126,8 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     # --- все входят в игру, u1 открывает пульт ---
     for _login, p in member_pages.items():
         p.goto(base + "/")
+        if _login == "p1":  # ведущему экран игрока не нужен — только пульт
+            continue
         p.get_by_role("link", name="Играть").click()
         p.wait_for_url(f"{base}/e/{EVENT}/play")
     host = member_pages["p1"]
@@ -144,7 +146,7 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
         row = host.locator("tr", has_text=login).first
         row.locator('select[name="team"]').select_option(team)  # команда назначается сразу
         host.wait_for_timeout(350)
-    for login in ("p1", "p3"):
+    for login in ("p2", "p3"):  # p1 — ведущий, капитаном быть не может
         row = host.locator("tr", has_text=login).first
         row.get_by_role("button", name="Капитан", exact=False).click()
         host.wait_for_timeout(250)

@@ -103,6 +103,7 @@ def test_full_game_day(server, browser_type, tmp_path):
     page.get_by_role("button", name="Добавить меня участником").click()
     page.wait_for_load_state()
     _shot(page, "03-admin-members", full=True)
+    page.goto(base + "/")  # админ — обычный пользователь: его карточка на главной
 
     # ---------- игроки: вопросы ----------
     image = tmp_path / "q.png"

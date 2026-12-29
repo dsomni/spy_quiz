@@ -111,7 +111,7 @@ def test_admin_pages_use_shared_ui_css(server, browser_type):
     page.goto(f"{base}/?next=/admin")
     css = page.evaluate("() => Array.from(document.styleSheets).map((s) => s.href)")
     assert any(str(h).endswith("/static/ui.css") for h in css), css
-    assert _style(page, ".btn-primary", "backgroundColor") != TRANSPARENT
+    assert _style(page, "button.primary", "backgroundColor") != TRANSPARENT  # «Войти»
     page.fill("#login", "admin")
     page.fill("#password", "secret")
     page.get_by_role("button", name="Войти").click()
