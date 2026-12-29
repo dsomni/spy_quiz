@@ -125,7 +125,7 @@
         if (rc.summary) {
           return '<section class="stage recap"><h1 class="huge recap-title">Сводка обвинений</h1>' +
             '<table class="scores summary"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>' +
-            rc.summary.map((r) => '<tr><td>' + esc(r.login) + '</td><td>' + r.correct + '</td><td>' + r.wrong + '</td><td>' + r.points + '</td></tr>').join('') + '</table></section>';
+            rc.summary.map((r) => '<tr><td>' + esc(r.login) + '</td><td class="yes">' + r.correct + '</td><td class="no">' + r.wrong + '</td><td class="' + (r.points > 0 ? 'plus' : r.points < 0 ? 'minus' : '') + '">' + (r.points > 0 ? '+' : '') + r.points + '</td></tr>').join('') + '</table></section>';
         }
         const shown = RECAP_SHOWN;
         const entries = rc.entries.slice(-shown);
@@ -151,8 +151,8 @@
             html += it.accusations.length
               ? '<ul class="accusations">' + it.accusations.map((a) =>
                   '<li class="' + (a.correct ? 'ok' : 'bad') + '">' + esc(a.accuser) + ' → ' + esc(a.suspect) + ' — ' +
-                  (a.correct ? 'верно' : 'неверно') + ' · обвинителю ' + (a.accuserPoints > 0 ? '+' : '') + a.accuserPoints +
-                  ' · автору ' + (a.authorPoints > 0 ? '+' : '') + a.authorPoints + '</li>').join('') + '</ul>'
+                  (a.correct ? 'верно' : 'неверно') + ' · обвинителю <span class="' + (a.accuserPoints > 0 ? 'plus' : a.accuserPoints < 0 ? 'minus' : '') + '">' + (a.accuserPoints > 0 ? '+' : '') + a.accuserPoints +
+                  '</span> · автору <span class="' + (a.authorPoints > 0 ? 'plus' : a.authorPoints < 0 ? 'minus' : '') + '">' + (a.authorPoints > 0 ? '+' : '') + a.authorPoints + '</span></li>').join('') + '</ul>'
               : '<p class="muted">Обвинений не было</p>';
             if (it.points && it.points.length) {
               const rows = it.points;

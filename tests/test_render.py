@@ -333,7 +333,10 @@ def test_recap_shows_one_question_per_screen_and_summary_as_own_step(world):
     for role, tpl, login in (("tv", "_app_tv.html", None), ("player", "player.html", "u1")):
         g.step = 0
         page = html(role, tpl, login)
-        assert "Шаг 1 из" in page and page.count('<article class="recap-grid recap-item">') == 0
+        assert (
+            "А сейчас — разбор!" in page
+            and page.count('<article class="recap-grid recap-item">') == 0
+        )
         g.step = 2  # вопрос 1, уровень 2
         page = html(role, tpl, login)
         assert page.count('<article class="recap-grid recap-item">') == 1 and "Шпион" in page
@@ -601,3 +604,34 @@ def test_recap_intro_screen_at_step_zero(world):
     host_command(db, g, "recap_next", {}, T0)
     html = render(g, settings, "tv", "_app_tv.html")
     assert "А сейчас — разбор!" not in html and "recap-item" in html
+
+
+def test_recap_markup_classes_match_fallback():
+    """Классы разбора в приложении (_stage.html) и в резервном комплекте (views_tv.js) совпадают."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).parents[1] / "app"
+    stage = (root / "templates" / "_stage.html").read_text(encoding="utf-8")
+    tv_js = (root / "fallback_tpl" / "views_tv.js").read_text(encoding="utf-8")
+    stage_recap = stage.split("{% elif v.phase == 'RECAP' %}", 1)[1].split(
+        "{% elif v.phase == 'TOTALS'", 1
+    )[0]
+    js_recap = tv_js.split("case 'RECAP': {", 1)[1].split("case 'TOTALS': {", 1)[0]
+    vocabulary = {
+        "recap", "recap-intro", "recap-intro-sub", "recap-intro-count", "huge", "recap-title",
+        "recap-head", "recap-grid", "recap-item", "recap-question", "recap-side", "qtext",
+        "answer-box", "answer", "comment", "result-teams", "team-result", "yes", "no", "none",
+        "reveal", "accusations", "ok", "bad", "plus", "minus", "points-wrap", "scores", "points",
+        "sub", "summary", "muted", "qnum",
+    }  # fmt: skip
+    for token in vocabulary:
+        assert (
+            re.search(rf"class=\"[^\"]*\b{token}\b", stage_recap) or f"'{token}'" in stage_recap
+        ), f"в приложении нет класса {token}"
+        assert re.search(rf"class=\"[^\"]*\b{token}\b", js_recap) or f"'{token}'" in js_recap, (
+            f"в fallback нет класса {token}"
+        )
+    # знаки очков окрашены по знаку в обоих рендерах
+    assert "обвинителю <span class=" in stage_recap and "обвинителю <span class=" in js_recap
+    assert 'class="yes"' in stage_recap and 'class="yes"' in js_recap

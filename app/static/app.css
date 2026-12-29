@@ -168,8 +168,17 @@ h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .tv .team-result.none { border-left: 6px solid var(--muted); }
 .tv .reveal { font-size: 3.2cqw; margin: .2em 0; }
 .tv .accusations { font-size: 2.8cqw; margin: .2em 0; padding-left: 1.1em; }
-.tv .accusations .ok { color: var(--ok); }
-.tv .accusations .bad { color: var(--danger); }
+/* разбор: цветовое кодирование как в резервном комплекте — и на ТВ, и на телефоне */
+.accusations .ok { color: var(--ok); }
+.accusations .bad { color: var(--danger); }
+.accusations { list-style: none; padding-left: 0; }
+.accusations li { padding-left: 1.1em; position: relative; }
+.accusations li::before { content: "•"; position: absolute; left: 0; }
+.plus { color: var(--ok); }
+.minus { color: var(--danger); }
+table.scores.summary td.yes { color: var(--ok); }
+table.scores.summary td.no { color: var(--danger); }
+.reveal b { color: var(--accent); }
 .tv .points-wrap { display: flex; gap: 1cqw; }
 .tv .points-wrap table { flex: 1 1 0; font-size: 2.8cqw; }
 .tv .stage.recap table.summary { font-size: 2.6cqw; }

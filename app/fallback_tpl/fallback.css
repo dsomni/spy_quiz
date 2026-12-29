@@ -125,6 +125,9 @@ body.mode-tv .stage.question .timer-num { font-size:max(96px,9cqw); }
 .accusations { font-size:2.8cqw; margin:.2em 0; padding-left:1.1em; }
 .accusations .ok { color:var(--ok); }
 .accusations .bad { color:var(--danger); }
+.plus { color:var(--ok); } .minus { color:var(--danger); }
+table.scores.summary td.yes { color:var(--ok); } table.scores.summary td.no { color:var(--danger); }
+.reveal b { color:var(--accent); }
 .points-wrap { display:flex; gap:1cqw; }
 .points-wrap table { flex:1 1 0; font-size:2.8cqw; }
 .stage.recap table.summary { font-size:2.6cqw; }

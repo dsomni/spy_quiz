@@ -81,7 +81,7 @@
     {% if v.recap.summary %}
     <h1 class="huge recap-title">Сводка обвинений</h1>
     <table class="scores summary"><tr><th>Игрок</th><th>Верные</th><th>Неверные</th><th>Очки</th></tr>
-      {% for r in v.recap.summary %}<tr><td>{{ r.login }}</td><td>{{ r.correct }}</td><td>{{ r.wrong }}</td><td>{{ r.points }}</td></tr>{% endfor %}</table>
+      {% for r in v.recap.summary %}<tr><td>{{ r.login }}</td><td class="yes">{{ r.correct }}</td><td class="no">{{ r.wrong }}</td><td class="{{ 'plus' if r.points > 0 else 'minus' if r.points < 0 else '' }}">{{ '+' if r.points > 0 else '' }}{{ r.points }}</td></tr>{% endfor %}</table>
     {% else %}
     {% set entries = v.recap.entries[-1:] %}
     {% for it in entries %}
@@ -104,7 +104,7 @@
         {% if it.level >= 2 %}
           {% if it.author %}<div class="reveal">Шпион — <b>{{ it.author.login }}</b> ({{ it.author.team_name }}) · личные очки: {{ it.author_points }}</div>{% endif %}
           {% if it.accusations %}
-          <ul class="accusations">{% for a in it.accusations %}<li class="{{ 'ok' if a.correct else 'bad' }}">{{ a.accuser }} → {{ a.suspect }} — {{ 'верно' if a.correct else 'неверно' }} · обвинителю {{ '+' if a.accuser_points > 0 else '' }}{{ a.accuser_points }} · автору {{ '+' if a.author_points > 0 else '' }}{{ a.author_points }}</li>{% endfor %}</ul>
+          <ul class="accusations">{% for a in it.accusations %}<li class="{{ 'ok' if a.correct else 'bad' }}">{{ a.accuser }} → {{ a.suspect }} — {{ 'верно' if a.correct else 'неверно' }} · обвинителю <span class="{{ 'plus' if a.accuser_points > 0 else 'minus' if a.accuser_points < 0 else '' }}">{{ '+' if a.accuser_points > 0 else '' }}{{ a.accuser_points }}</span> · автору <span class="{{ 'plus' if a.author_points > 0 else 'minus' if a.author_points < 0 else '' }}">{{ '+' if a.author_points > 0 else '' }}{{ a.author_points }}</span></li>{% endfor %}</ul>
           {% else %}<p class="muted">Обвинений не было</p>{% endif %}
           {% if it.points %}
           <div class="points-wrap">

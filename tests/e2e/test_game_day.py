@@ -248,6 +248,9 @@ def test_full_game_day(server, browser_type, tmp_path):
     p1.wait_for_selector("select[name=suspect]")  # страница игрока опрашивается независимо
     suspects = p1.locator("select[name=suspect] option").all_inner_texts()
     assert suspects == [P2], suspects
+    # верное обвинение: вопрос игрока P2, подозреваемый P2 (автор)
+    q_opt = p1.locator("select[name=question] option", has_text=f"игрока {P2}")
+    p1.select_option("select[name=question]", value=q_opt.first.get_attribute("value"))
     p1.select_option("select[name=suspect]", P2)
     _shot(p1, "17-player-mole")
     p1.get_by_role("button", name="Обвинить").click()
@@ -258,6 +261,9 @@ def test_full_game_day(server, browser_type, tmp_path):
     block = page.locator("#host-mole")
     block.wait_for()
     assert block.locator("select[name=suspect] option").all_inner_texts() == [P3]
+    # неверное обвинение: тот же вопрос (автор P2), подозреваемый P3 — не автор
+    q_opt = block.locator("select[name=question] option", has_text=f"игрока {P2}")
+    page.select_option("#host-mole select[name=question]", value=q_opt.first.get_attribute("value"))
     page.select_option("#host-mole select[name=suspect]", P3)
     _shot(page, "18-host-mole", full=True)
     page.get_by_role("button", name="Обвинить").click()
@@ -294,6 +300,7 @@ def test_full_game_day(server, browser_type, tmp_path):
     _shot(tv, "22-tv-scores")
 
     # ---------- разбор и итоги ----------
+    shot_summary = False
     _click(page, "К разбору")
     _wait_phase(page, "RECAP")
     # шаг 0 — вступительный экран «А сейчас — разбор!» на ТВ, у игрока и на пульте
@@ -309,15 +316,45 @@ def test_full_game_day(server, browser_type, tmp_path):
     p1.wait_for_selector(".recap-item")
     tv.wait_for_selector(".stage.recap .recap-item")
     assert "Ответ игрока" in tv.inner_text(".recap-side .answer")  # эталон виден на ТВ
-    # шаг с автором и очками за вопрос
-    for _ in range(3):
-        if p1.locator("table.points").count():
-            break
+
+    # шаг с автором, обвинениями (верное и неверное) и очками за вопрос; страница игрока
+    # опрашивается каждые 2 с — ждём, пока она покажет тот же шаг, что и пульт
+    def _player_syncs_step():
+        head = page.inner_text(".recap-head .muted") if page.locator(".recap-head").count() else ""
+        parts = head.split()
+        if parts and parts[0] == "шаг":
+            p1.wait_for_function(
+                "(n) => document.querySelector('.recap-head .muted')?.textContent"
+                ".includes('шаг ' + n + ' ')",
+                arg=parts[1],
+            )
+
+    for _ in range(12):
         _click(page, "Дальше")
+        _player_syncs_step()
+        if p1.locator("table.points").count() and p1.locator(".accusations li").count():
+            break
     p1.wait_for_selector("table.points")
     cells = p1.locator("table.points td:first-child").all_inner_texts()
     assert cells and all("\n" in c for c in cells), cells  # «логин» и «команда» на разных строках
-    tv.wait_for_selector(".stage.recap table.points")
+    # цветовое кодирование: верное/неверное, +/−, «ответила» — зелёный/красный, текст сохранён
+    assert p1.locator(".accusations li.ok").count() == 1
+    assert p1.locator(".accusations li.bad").count() == 1
+    acc_text = p1.inner_text(".accusations")
+    assert "верно" in acc_text and "неверно" in acc_text and "+3" in acc_text and "-2" in acc_text
+    colors = p1.evaluate(
+        "() => ['.accusations li.ok', '.accusations li.bad', '.points td.plus',"
+        " '.points td.minus'].map((s) => getComputedStyle(document.querySelector(s)).color)"
+        ".concat([getComputedStyle(document.querySelector('.team-result.yes')).borderLeftColor])"
+    )
+    assert colors[0] == colors[2] == colors[4] and colors[1] == colors[3], colors
+    assert colors[0] != colors[1]
+    tv.wait_for_selector(".stage.recap .accusations li.ok")
+    tv_colors = tv.evaluate(
+        "() => ['.accusations li.ok', '.accusations li.bad']"
+        ".map((s) => getComputedStyle(document.querySelector(s)).color)"
+    )
+    assert tv_colors[0] == colors[0] and tv_colors[1] == colors[1]
     _shot(p1, "23-player-recap", full=True)
     _shot(tv, "24-tv-recap")
     _check_player_chrome(p1)
@@ -325,6 +362,11 @@ def test_full_game_day(server, browser_type, tmp_path):
         if page.get_by_role("link", name="Скачать итоги (CSV)").count():
             break
         _click(page, "Дальше")
+        if not shot_summary and page.locator(".recap-title").count():
+            tv.wait_for_selector(".recap-title")
+            assert tv.locator("table.summary td.yes").count() >= 1
+            _shot(tv, "24b-tv-recap-summary")
+            shot_summary = True
     _wait_phase(page, "TOTALS")
     assert page.get_by_role("link", name="Скачать итоги (CSV)").count() == 1
     tv.wait_for_selector(".stage.totals")
