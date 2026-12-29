@@ -10,7 +10,6 @@ from app.db import Database
 from app.game import Game, accuse, host_command, skip, submit_answer
 from app.render import build_view, templates
 from app.sanitize import text_of
-from app.service import create_event_from_questions_json
 
 T0 = 1_000_000.0
 SECRET = ("ANSWER-SECRET", "ACCEPT-SECRET", "COMMENT-SECRET")
@@ -60,7 +59,7 @@ def world(tmp_path):
     db = Database(tmp_path / "data" / "game.db")
     events = tmp_path / "events"
     write_event(events)  # u4 — игрок без вопросов, но автором не является
-    create_event_from_questions_json(db, events, "ev", min_round_size=2, seed=1)[0]
+    db.create_event("ev", "ev", seed=1, min_round_size=2, managed=True, intake_open=False)
     for i in range(1, 5):
         db.upsert_player("ev", f"u{i}", team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
     db.set_team("ev", 1, "Синие")

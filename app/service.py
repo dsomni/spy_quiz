@@ -67,7 +67,6 @@ class PublishError(Exception):
     """Картинку нельзя показать публично без метаданных автора."""
 
 
-_SVG_AUTHOR_HINTS = re.compile(r"<metadata|<title|<desc|<!--|inkscape|sodipodi|adobe|creator", re.I)
 _KEEP_INFO = (
     "transparency",
 )  # остальное (exif, icc_profile, comment, xmp) в публичную копию не попадает
@@ -87,7 +86,6 @@ IMAGE_MIME = {
     ".jpeg": "image/jpeg",
     ".gif": "image/gif",
     ".webp": "image/webp",
-    ".svg": "image/svg+xml",
 }
 
 
@@ -120,42 +118,20 @@ def clean_image_bytes(src: Path) -> tuple[bytes, str]:
 def clean_image_data(data: bytes, suffix: str) -> tuple[bytes, str]:
     """Байты картинки без метаданных автора и её расширение.
 
-    Растровые файлы перекодируются Pillow (EXIF, ICC, комментарии не переносятся).
-    Анимированный GIF и SVG копируются как есть, только если в них нет метаданных автора.
+    Всегда перекодируется Pillow в тот же формат, первый кадр: анимация не поддерживается.
     """
     from PIL import Image
 
     suffix = suffix.lower()
     if suffix == ".svg":
-        text = data.decode("utf-8", errors="replace")
-        if _SVG_AUTHOR_HINTS.search(text):
-            raise PublishError("SVG содержит metadata/title/desc — уберите метаданные автора")
-        return data, ".svg"
+        raise PublishError("SVG не поддерживается")
     with Image.open(io.BytesIO(data)) as im:
-        if getattr(im, "n_frames", 1) > 1:
-            boring = {
-                "duration",
-                "loop",
-                "transparency",
-                "background",
-                "disposal",
-                "disposal_method",
-                "version",
-                "palette",
-            }
-            suspicious = {k: v for k, v in im.info.items() if k not in boring}
-            if suspicious:
-                raise PublishError(
-                    "анимированный GIF с метаданными — пересохраните без комментариев/EXIF"
-                )
-            return data, ".gif"
         fmt = (im.format or "").upper()
         if fmt not in _RASTER:
             raise PublishError(f"формат {fmt or suffix} не поддерживается")
+        im.seek(0)
         im.load()
-        keep = {k: im.info[k] for k in _KEEP_INFO if k in im.info}
         im.info.clear()
-        im.info.update(keep)
         ext, options = _RASTER[fmt]
         if fmt == "JPEG" and im.mode not in ("RGB", "L"):
             im = im.convert("RGB")
@@ -183,6 +159,16 @@ def publish_images(
     """
     public_dir = Path(data_dir) / "public" / event_id
     map_path = public_dir / "map.json"
+    questions_path = Path(events_dir) / event_id / "questions.json"
+    mtime = questions_path.stat().st_mtime_ns if questions_path.is_file() else 0
+    cache_key = (
+        event_id,
+        mtime,
+        tuple(sorted((q.id, q.question_image or "", q.answer_image or "") for q in data.questions)),
+    )
+    cached = _IMAGES_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached[0]), [dict(w) for w in cached[1]]
     mapping: dict[str, str] = {}
     if map_path.is_file():
         try:
@@ -221,6 +207,7 @@ def publish_images(
     if changed:
         public_dir.mkdir(parents=True, exist_ok=True)
         map_path.write_text(json.dumps(mapping, ensure_ascii=False, indent=1), encoding="utf-8")
+    _IMAGES_CACHE[cache_key] = (dict(mapping), [dict(w) for w in warnings])
     return mapping, warnings
 
 
@@ -270,6 +257,14 @@ def build_rounds(
 
 
 _CACHE: dict[tuple[str, int], tuple[list[str], list[Question], list[dict]] | str] = {}
+_ROUNDS_CACHE: dict[tuple, list[list[Question]]] = {}
+_IMAGES_CACHE: dict[tuple, tuple[dict[str, str], list[dict]]] = {}
+
+
+def _clear_caches() -> None:
+    _CACHE.clear()
+    _ROUNDS_CACHE.clear()
+    _IMAGES_CACHE.clear()
 
 
 def read_questions(events_dir: Path, event_id: str) -> tuple[list[str], list[Question], list[dict]]:
@@ -298,95 +293,20 @@ def read_questions(events_dir: Path, event_id: str) -> tuple[list[str], list[Que
 
 
 def event_data(events_dir: Path, event: dict) -> EventData:
-    """Авторы, вопросы в порядке показа и раунды, собранные по seed мероприятия."""
+    """Авторы, вопросы и раунды; раунды кэшируются по mtime questions.json и настройкам."""
     authors, questions, warnings = read_questions(events_dir, event["id"])
-    rounds = build_rounds(
-        [replace(q) for q in questions], int(event["seed"]), int(event["min_round_size"])
-    )
-    return EventData(authors, [q for rnd in rounds for q in rnd], rounds, warnings)
-
-
-def migrate_open_events(settings, db: Database) -> int:
-    """Переводит старые open-мероприятия в accounts с источником файла (Д2).
-
-    Для авторов questions.json и игроков создаются users со случайным паролем (хранится только
-    хэш) и memberships. pending-игроки удаляются. Идемпотентно.
-    """
-    converted = 0
-    for ev in db.list_events():
-        if ev.get("access_mode") != "open":
-            continue
-        try:
-            data = event_data(settings.events_dir, ev)
-        except RuleError as e:
-            log.warning("open-мероприятие %s не переведено: %s", ev["id"], e)
-            continue
-        logins = set(data.authors)
-        logins.update(p["login"] for p in db.list_players(ev["id"]))
-        for login in logins:
-            if db.get_user(login) is None:
-                db.create_user(login, A.hash_password(A.generate_password()))
-            if db.get_membership(ev["id"], login) is None:
-                count = sum(1 for q in data.questions if q.author == login)
-                db.add_membership(ev["id"], login, 0, max(10, count))
-        for player in db.list_players(ev["id"]):
-            if player["status"] == "pending":
-                db.delete_player(ev["id"], player["login"])
-        db.update_event(
-            ev["id"],
-            access_mode="accounts",
-            questions_source="file",
-            intake_open=0,
+    path = event_dir(events_dir, event["id"]) / "questions.json"
+    mtime = path.stat().st_mtime_ns if path.is_file() else 0
+    key = (event["id"], mtime, int(event["seed"]), int(event["min_round_size"]))
+    cached = _ROUNDS_CACHE.get(key)
+    if cached is None:
+        rounds = build_rounds(
+            [replace(q) for q in questions], int(event["seed"]), int(event["min_round_size"])
         )
-        converted += 1
-    if converted:
-        log.info("переведено мероприятий: %d", converted)
-    return converted
-
-
-def create_event_from_questions_json(
-    db: Database,
-    events_dir: Path,
-    event_id: str,
-    name: str | None = None,
-    min_round_size: int = 4,
-    seed: int | None = None,
-) -> tuple[dict, list[tuple[str, str | None]]]:
-    """Мероприятие accounts из готовой папки questions.json.
-
-    Возвращает (event, [(login, пароль)]): пароль None, если логин уже существовал.
-    """
-    if db.get_event(event_id):
-        raise RuleError("мероприятие уже существует")
-    folder = event_dir(events_dir, event_id)
-    probe = loader.load_event(folder)
-    if not probe.ok:
-        raise RuleError(
-            "questions.json: "
-            + "; ".join(f"{e['id'] or '-'}: {e['problem']}" for e in probe.errors)
-        )
-    created: list[tuple[str, str | None]] = []
-    for author in probe.authors:
-        password = None
-        if db.get_user(author) is None:
-            password = A.generate_password()
-            db.create_user(author, A.hash_password(password))
-        count = sum(1 for q in probe.questions if q.author == author)
-        db.add_membership(event_id, author, 0, max(10, count))
-        created.append((author, password))
-    ev = db.create_event(
-        event_id,
-        name or event_id,
-        host_slug=secrets.token_urlsafe(24),
-        seed=int(seed if seed is not None else secrets.randbits(31)),
-        min_round_size=int(min_round_size),
-        managed=True,
-        access_mode="accounts",
-        intake_open=False,
-        questions_source="file",
-    )
-    _CACHE.clear()
-    return ev, created
+        _ROUNDS_CACHE[key] = rounds
+    else:
+        rounds = [[replace(q) for q in rnd] for rnd in cached]
+    return EventData(list(authors), [q for rnd in rounds for q in rnd], rounds, list(warnings))
 
 
 def create_accounts_event(
@@ -395,7 +315,6 @@ def create_accounts_event(
     event_id: str,
     name: str | None = None,
     min_round_size: int = 4,
-    intake_deadline_ts: float | None = None,
     seed: int | None = None,
 ) -> dict:
     """Мероприятие accounts: папка, правила и запись БД; questions.json появится при закрытии."""
@@ -409,14 +328,96 @@ def create_accounts_event(
     return db.create_event(
         event_id,
         name or event_id,
-        host_slug=secrets.token_urlsafe(24),
         seed=int(seed if seed is not None else secrets.randbits(31)),
         min_round_size=int(min_round_size),
         managed=True,
-        access_mode="accounts",
         intake_open=True,
-        intake_deadline_ts=intake_deadline_ts,
     )
+
+
+def create_mock_event(
+    db: Database,
+    events_dir: Path,
+    event_id: str = "mock",
+    players: int = 4,
+    authors: int = 4,
+    per_author: int = 2,
+    name: str = "Моковое мероприятие",
+) -> dict:
+    """Демо-мероприятие: вопросы в БД, сборка questions.json, игроки и команды."""
+    from types import SimpleNamespace
+
+    from . import mock
+
+    if players < authors:
+        raise RuleError("авторов не может быть больше, чем игроков")
+    folder = event_dir(events_dir, event_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "rules.md").write_text(DEFAULT_RULES, encoding="utf-8")
+    if db.get_event(event_id) is None:
+        db.create_event(
+            event_id,
+            name,
+            seed=mock.MOCK_SEED,
+            min_round_size=mock.MOCK_MIN_ROUND_SIZE,
+            is_mock=True,
+            managed=True,
+            intake_open=False,
+        )
+    else:
+        db.clear_game(event_id)
+        db.delete_questions(event_id)
+        db.update_event(
+            event_id,
+            name=name,
+            seed=mock.MOCK_SEED,
+            is_mock=True,
+            min_round_size=mock.MOCK_MIN_ROUND_SIZE,
+            managed=True,
+            intake_open=False,
+        )
+        db.conn.execute("DELETE FROM teams WHERE event_id=?", (event_id,))
+        db.conn.commit()
+    for row in mock.question_rows(players, authors, per_author):
+        db.upsert_question(
+            event_id,
+            row["author"],
+            row["idx"],
+            question_md=row["question_md"],
+            answer_md=row["answer_md"],
+            accepted_md=row["accepted_md"],
+            comment_md=row["comment_md"],
+            time_sec=row["time_sec"],
+        )
+    for i in range(1, players + 1):
+        login = f"u{i}"
+        if db.get_user(login) is None:
+            db.create_user(login, A.hash_password("1234"))
+        if db.get_membership(event_id, login) is None:
+            db.add_membership(event_id, login, 0, 10)
+        db.upsert_player(event_id, login, team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
+    db.set_team(event_id, 1, mock.MOCK_TEAM_NAMES[0])
+    db.set_team(event_id, 2, mock.MOCK_TEAM_NAMES[1])
+    _clear_caches()
+    settings = SimpleNamespace(events_dir=events_dir, data_dir=events_dir.parent / "data")
+    report = build_questions_from_db(settings, db, event_id)
+    if not report["ok"]:
+        raise RuleError("; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"]))
+    ev = db.get_event(event_id)
+    assert ev is not None
+    return ev
+
+
+def setup_demo_event(
+    settings, db: Database, event_id: str, players: int, authors: int, per_author: int
+) -> dict:
+    """Демо-мероприятие с managed-меткой и резервным комплектом."""
+    ev = create_mock_event(db, settings.events_dir, event_id, players, authors, per_author)
+    db.update_event(event_id, managed=1)
+    from .fallback import ensure_fallback
+
+    ensure_fallback(settings, ev, db)
+    return ev
 
 
 def delete_event(
@@ -426,8 +427,12 @@ def delete_event(
     ev = db.get_event(event_id)
     if ev is None:
         raise RuleError("мероприятие не найдено")
+    mock_logins = [m["login"] for m in db.list_memberships(event_id)] if ev.get("is_mock") else []
     db.delete_event(event_id)
-    _CACHE.clear()
+    for login in mock_logins:
+        if not db.list_user_memberships(login):
+            db.delete_user(login)
+    _clear_caches()
     if data_dir is not None:
         shutil.rmtree(Path(data_dir) / "public" / event_id, ignore_errors=True)
         shutil.rmtree(Path(data_dir) / "uploads" / event_id, ignore_errors=True)
@@ -579,7 +584,7 @@ def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
             "warnings": warnings,
         }
     shutil.rmtree(Path(settings.data_dir) / "public" / event_id, ignore_errors=True)
-    _CACHE.clear()
+    _clear_caches()
     from .fallback import ensure_fallback
 
     try:
@@ -601,80 +606,3 @@ def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
 def rules_text(events_dir: Path, event_id: str) -> str:
     path = event_dir(events_dir, event_id) / "rules.md"
     return path.read_text(encoding="utf-8") if path.is_file() else DEFAULT_RULES
-
-
-def create_mock_event(
-    db: Database,
-    events_dir: Path,
-    event_id: str = "mock",
-    players: int = 4,
-    authors: int = 4,
-    per_author: int = 2,
-    name: str = "Моковое мероприятие",
-) -> dict:
-    """Создаёт (или пересоздаёт) мок: файлы, мероприятие, игроки и команды — как в разделе 9."""
-    from . import mock
-
-    if players < authors:
-        raise RuleError("авторов не может быть больше, чем игроков")
-    folder = event_dir(events_dir, event_id)
-    mock.build(folder, players=players, authors=authors, per_author=per_author)
-    (folder / "rules.md").write_text(DEFAULT_RULES, encoding="utf-8")
-    if db.get_event(event_id) is None:
-        db.create_event(
-            event_id,
-            name,
-            host_slug=secrets.token_urlsafe(24),
-            seed=mock.MOCK_SEED,
-            min_round_size=mock.MOCK_MIN_ROUND_SIZE,
-            is_mock=True,
-            managed=True,
-            access_mode="accounts",
-            intake_open=False,
-            questions_source="file",
-        )
-    else:
-        db.clear_game(event_id)
-        db.update_event(
-            event_id,
-            name=name,
-            seed=mock.MOCK_SEED,
-            is_mock=True,
-            min_round_size=mock.MOCK_MIN_ROUND_SIZE,
-            managed=True,
-            access_mode="accounts",
-            intake_open=False,
-            questions_source="file",
-        )
-        db.conn.execute("DELETE FROM teams WHERE event_id=?", (event_id,))
-        db.conn.commit()
-    _CACHE.clear()
-    read_questions(events_dir, event_id)  # проверка
-    for i in range(1, players + 1):
-        login = f"u{i}"
-        if db.get_user(login) is None:
-            db.create_user(login, A.hash_password("1234"))
-        db.add_membership(event_id, login, 0, 10)
-        db.upsert_player(event_id, login, team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
-    db.set_team(event_id, 1, mock.MOCK_TEAM_NAMES[0])
-    db.set_team(event_id, 2, mock.MOCK_TEAM_NAMES[1])
-    ev = db.get_event(event_id)
-    assert ev is not None  # только что создан или обновлён
-    return ev
-
-
-def setup_demo_event(
-    settings,
-    db: Database,
-    event_id: str,
-    players: int,
-    authors: int,
-    per_author: int,
-) -> dict:
-    """Демо-мероприятие: мок + managed-метка + резервный комплект."""
-    ev = create_mock_event(db, settings.events_dir, event_id, players, authors, per_author)
-    db.update_event(event_id, managed=1)
-    from .fallback import ensure_fallback
-
-    ensure_fallback(settings, ev, db)
-    return ev

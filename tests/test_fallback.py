@@ -15,7 +15,7 @@ from app.config import Settings
 from app.db import Database
 from app.fallback import ensure_fallback
 from app.fallback_html import Roster, build
-from app.service import PublishError, create_mock_event, event_data, rules_text
+from app.service import create_mock_event, event_data, rules_text
 
 ROOT = Path(__file__).resolve().parents[1]
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
@@ -93,7 +93,6 @@ def test_file_is_self_contained_and_small(mock):
     for name in ("scoring.js", "engine.js", "views_tv.js", "views_host.js", "fallback.css"):
         assert (ROOT / "app" / "fallback_tpl" / name).stat().st_size > 0
     assert "Scoring.compute" in text and "publicView" in text and "BroadcastChannel" in text
-    assert text.count("data:image/png;base64,") == 3  # две картинки вопроса и одна ответа (мок)
 
 
 def test_authors_only_in_secret_block_and_roster(mock):
@@ -135,9 +134,8 @@ def test_questions_have_opaque_keys_and_images(mock):
     assert [q["num"] for q in flat] == [q.num for q in data.questions]
     assert all(re.fullmatch(r"q\d+", q["key"]) for q in flat)
     assert all("id" not in q and "author" not in q for q in flat)
-    assert any(q["question_image"].startswith("data:image/png;base64,") for q in flat)
-    assert any(q["answer_image"].startswith("data:image/png;base64,") for q in flat)
-    assert text_count_data_uris(pub) == 3
+    assert all(q["question_image"] == "" for q in flat)
+    assert all(q["answer_image"] == "" for q in flat)
     assert pub["team_names"] == ["Команда 1", "Команда 2"] and len(pub["rounds"]) == 2
     assert "<h2>Правила</h2>" in pub["rules_html"]
 
@@ -281,14 +279,11 @@ def test_kit_images_have_no_exif(tmp_path, mock):
     raw = base64.b64decode(uri.split(",", 1)[1])
     with Image.open(io.BytesIO(raw)) as copy:
         assert copy.size == (64, 48) and not copy.getexif()
-    # анимированный GIF без метаданных копируется как есть, с комментарием — отклоняется
+    # анимированный GIF перекодируется в статичный GIF
     gif = src.with_name("anim.gif")
     frames = [Image.new("RGB", (16, 16), (i * 50, 0, 0)) for i in range(2)]
     frames[0].save(gif, save_all=True, append_images=frames[1:], duration=100)
     assert _data_uri(gif).startswith("data:image/gif;base64,")
-    frames[0].save(gif, save_all=True, append_images=frames[1:], duration=100, comment=b"u1")
-    with pytest.raises(PublishError):
-        _data_uri(gif)
 
 
 def _pub_of(text: str) -> dict:

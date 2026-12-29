@@ -6,20 +6,16 @@ from pathlib import Path
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, name TEXT NOT NULL,
-  host_slug TEXT NOT NULL,  -- устарело: не используется
-  seed INTEGER NOT NULL,
-  min_per_author INTEGER NOT NULL DEFAULT 5,  -- устарело: не используется
-  min_round_size INTEGER NOT NULL DEFAULT 4, is_mock INTEGER NOT NULL DEFAULT 0,
-  managed INTEGER NOT NULL DEFAULT 0,
-  access_mode TEXT NOT NULL DEFAULT 'accounts',  -- устарело: все мероприятия accounts
-  questions_source TEXT NOT NULL DEFAULT 'form');  -- form | file
+  seed INTEGER NOT NULL, min_round_size INTEGER NOT NULL DEFAULT 4,
+  is_mock INTEGER NOT NULL DEFAULT 0, managed INTEGER NOT NULL DEFAULT 0,
+  questions_source TEXT NOT NULL DEFAULT 'form');  -- устарело: не используется
 CREATE TABLE IF NOT EXISTS players(event_id TEXT, login TEXT, team INTEGER,
-  is_captain INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',  -- active | pending
+  is_captain INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
   PRIMARY KEY(event_id, login));
 CREATE TABLE IF NOT EXISTS teams(event_id TEXT, idx INTEGER, name TEXT, PRIMARY KEY(event_id, idx));
 CREATE TABLE IF NOT EXISTS game(event_id TEXT PRIMARY KEY, phase TEXT NOT NULL, round INTEGER,
   pos INTEGER, step INTEGER, deadline_ts REAL, paused_left REAL, auto_step_ts REAL,
-  host_qr_visible INTEGER NOT NULL DEFAULT 1, version INTEGER NOT NULL DEFAULT 0);
+  version INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS answers(event_id TEXT, question_id TEXT, team INTEGER, text TEXT,
   PRIMARY KEY(event_id, question_id, team));
 CREATE TABLE IF NOT EXISTS marks(event_id TEXT, question_id TEXT, team INTEGER,
@@ -87,13 +83,8 @@ class Database:
             self.conn.execute("ALTER TABLE events ADD COLUMN managed INTEGER NOT NULL DEFAULT 0")
         # миграция режима аккаунтов (ТЗ 3.2): существующие базы остаются в режиме open
         for name, ddl in (
-            (
-                "access_mode",
-                "ALTER TABLE events ADD COLUMN access_mode TEXT NOT NULL DEFAULT 'open'",
-            ),
             ("host_login", "ALTER TABLE events ADD COLUMN host_login TEXT"),
             ("intake_open", "ALTER TABLE events ADD COLUMN intake_open INTEGER NOT NULL DEFAULT 0"),
-            ("intake_deadline_ts", "ALTER TABLE events ADD COLUMN intake_deadline_ts REAL"),
             (
                 "questions_source",
                 "ALTER TABLE events ADD COLUMN questions_source TEXT NOT NULL DEFAULT 'form'",
@@ -124,37 +115,55 @@ class Database:
         self,
         event_id: str,
         name: str,
-        host_slug: str,
         seed: int,
         min_round_size: int = 4,
         is_mock: bool = False,
         managed: bool = False,
-        access_mode: str = "open",
         host_login: str | None = None,
         intake_open: bool = False,
-        intake_deadline_ts: float | None = None,
-        questions_source: str = "form",
+        commit: bool = True,
     ) -> dict:
-        self.conn.execute(
-            "INSERT INTO events(id, name, host_slug, seed, min_round_size, is_mock, managed,"
-            " access_mode, host_login, intake_open, intake_deadline_ts, questions_source)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-            (
-                event_id,
-                name,
-                host_slug,
-                int(seed),
-                int(min_round_size),
-                int(is_mock),
-                int(managed),
-                access_mode,
-                host_login,
-                int(bool(intake_open)),
-                intake_deadline_ts,
-                questions_source,
-            ),
-        )
-        self.conn.commit()
+        cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(events)")}
+        if {"host_slug", "access_mode", "min_per_author"} <= cols:
+            # старые базы: колонки NOT NULL, пишем значения по умолчанию
+            self.conn.execute(
+                "INSERT INTO events(id, name, host_slug, seed, min_per_author, min_round_size,"
+                " is_mock, managed, access_mode, host_login, intake_open, questions_source)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    event_id,
+                    name,
+                    "",
+                    int(seed),
+                    5,
+                    int(min_round_size),
+                    int(is_mock),
+                    int(managed),
+                    "accounts",
+                    host_login,
+                    int(bool(intake_open)),
+                    "form",
+                ),
+            )
+        else:
+            self.conn.execute(
+                "INSERT INTO events(id, name, seed, min_round_size, is_mock, managed,"
+                " host_login, intake_open, questions_source)"
+                " VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    event_id,
+                    name,
+                    int(seed),
+                    int(min_round_size),
+                    int(is_mock),
+                    int(managed),
+                    host_login,
+                    int(bool(intake_open)),
+                    "form",
+                ),
+            )
+        if commit:
+            self.conn.commit()
         ev = self.get_event(event_id)
         assert ev is not None  # строка только что вставлена
         return ev
@@ -162,16 +171,12 @@ class Database:
     def update_event(self, event_id: str, **fields) -> None:
         allowed = {
             "name",
-            "host_slug",
             "seed",
             "min_round_size",
             "is_mock",
             "managed",
-            "access_mode",
             "host_login",
             "intake_open",
-            "intake_deadline_ts",
-            "questions_source",
         }
         if not fields or set(fields) - allowed:
             raise ValueError("bad event fields")
@@ -314,6 +319,9 @@ class Database:
         self.conn.commit()
 
     # ---- users / memberships / questions (режим accounts) ----
+    def list_users(self) -> list[dict]:
+        return self._rows("SELECT * FROM users ORDER BY login")
+
     def get_user(self, login: str) -> dict | None:
         return self._one("SELECT * FROM users WHERE login=?", (login,))
 
@@ -322,6 +330,10 @@ class Database:
             "INSERT INTO users(login, password_hash, created_at) VALUES(?,?,?)",
             (login, password_hash, time.time()),
         )
+        self.conn.commit()
+
+    def delete_user(self, login: str) -> None:
+        self.conn.execute("DELETE FROM users WHERE login=?", (login,))
         self.conn.commit()
 
     def update_user_password(self, login: str, password_hash: str) -> None:

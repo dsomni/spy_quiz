@@ -158,3 +158,36 @@ def build(
         json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     return data
+
+
+def question_rows(
+    players: int = MOCK_PLAYERS,
+    authors: int = MOCK_AUTHORS,
+    per_author: int = MOCK_PER_AUTHOR,
+) -> list[dict]:
+    """Строки для таблицы questions (текстовые вопросы, без картинок)."""
+    from .sanitize import text_of
+
+    logins = [f"u{i}" for i in range(1, players + 1)]
+    rows = []
+    for a in logins[:authors]:
+        num = int(a[1:])
+        for i in range(1, per_author + 1):
+            spec = _MOCK.get((num, i)) or {
+                "q": f"<p>Вопрос {a}-{i}: сколько будет <b>{i}+{i}</b>?</p>",
+                "a": f"<p><b>{2 * i}</b></p>",
+                "acc": "",
+                "c": "<p>Это моковый вопрос.</p>",
+            }
+            rows.append(
+                {
+                    "author": a,
+                    "idx": i,
+                    "question_md": text_of(spec["q"]),
+                    "answer_md": text_of(spec["a"]),
+                    "accepted_md": text_of(spec.get("acc", "")),
+                    "comment_md": text_of(spec.get("c", "")),
+                    "time_sec": spec.get("time", 60),
+                }
+            )
+    return rows

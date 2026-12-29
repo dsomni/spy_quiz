@@ -14,7 +14,7 @@ from app.db import Database
 from app.game import Game, host_command
 from app.main import app
 from app.render import build_view, templates
-from app.service import PublishError, _publish_copy, create_event_from_questions_json
+from app.service import PublishError, _publish_copy
 
 TOKEN_RE = re.compile(r"^/public/ev/[0-9a-f]{16}\.(jpg|png|gif|webp)$")
 T0 = 1_000_000.0
@@ -71,7 +71,7 @@ def world(tmp_path):
     data_dir, events = tmp_path / "data", tmp_path / "events"
     write_event(events)
     db = Database(data_dir / "game.db")
-    create_event_from_questions_json(db, events, "ev", min_round_size=2, seed=1)[0]
+    db.create_event("ev", "ev", seed=1, min_round_size=2, managed=True, intake_open=False)
     for i in range(1, 5):
         db.upsert_player("ev", f"u{i}", team=1 if i % 2 else 2, is_captain=(i in (1, 2)))
     db.set_team("ev", 1, "Синие")
@@ -92,6 +92,7 @@ def test_public_copies_tokens_exif_and_stability(world):
     assert urls and all(TOKEN_RE.match(u) for u in urls.values()), urls
     expected = {f"assets/u{a}-{i}-a.png" for a in (1, 2) for i in (1, 2)}
     expected |= {f"assets/u{a}-{i}-q.jpg" for a in (1, 2) for i in (1, 2)} - {"assets/u2-1-q.jpg"}
+    expected.add("assets/u2-1-q.gif")
     assert set(urls) == expected, urls
     # исходник с EXIF, публичная копия — без него
     with Image.open(events / "ev" / "assets" / "u1-1-q.jpg") as src:
@@ -103,10 +104,9 @@ def test_public_copies_tokens_exif_and_stability(world):
         assert copy.size == (64, 48)
     map1 = (public / "map.json").read_text(encoding="utf-8")
     assert json.loads(map1) == urls
-    # анимированный GIF с комментарием отклонён с предупреждением
-    assert "assets/u2-1-q.gif" not in urls
-    assert any("u2-1-q.gif" in w["problem"] for w in g.data.warnings), g.data.warnings
-    assert not list(public.glob("*.gif"))
+    # анимированный GIF перекодирован в статичный GIF
+    assert "assets/u2-1-q.gif" in urls
+    assert list(public.glob("*.gif"))
     # токены стабильны между загрузками
     g2 = Game.load(db, events, "ev")
     assert g2.public_images == urls
@@ -154,11 +154,8 @@ def test_public_route_serves_files_and_old_routes_gone(world, monkeypatch):
         assert client.get("/public/ev/map.json").status_code == 200  # карта адресов публична
 
 
-def test_svg_with_metadata_is_rejected(tmp_path):
+def test_svg_is_not_supported(tmp_path):
     clean = tmp_path / "clean.svg"
     clean.write_text('<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>')
-    assert _publish_copy(clean, tmp_path / "pub", "a" * 16) == "a" * 16 + ".svg"
-    dirty = tmp_path / "dirty.svg"
-    dirty.write_text('<svg xmlns="http://www.w3.org/2000/svg"><metadata>u1</metadata></svg>')
-    with pytest.raises(PublishError):
-        _publish_copy(dirty, tmp_path / "pub", "b" * 16)
+    with pytest.raises(PublishError, match="SVG"):
+        _publish_copy(clean, tmp_path / "pub", "a" * 16)
