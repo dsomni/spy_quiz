@@ -1,5 +1,5 @@
-{# Общая навигация: слева «На главную» (иконка домика) и «назад», справа — переключатель
-   «Играть» ↔ «Пульт», пользователь, «В админку» (только настоящий админ) и «Выйти». #}
+{# Общая навигация: слева «На главную» (иконка домика) и «назад», справа — пользователь,
+   «В админку» (только админ) и «Выйти». #}
 {% macro home_icon() -%}
 <a class="btn btn-secondary btn-icon nav-home" href="/" aria-label="На главную" title="На главную">
   <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>
@@ -13,10 +13,8 @@
 </div>
 {%- endmacro %}
 
-{% macro nav_right(v, event_id=none, is_host=false, is_member=false, role='') -%}
+{% macro nav_right(v) -%}
 <div class="nav-right">
-  {% if event_id and role == 'host' and is_member %}<a class="btn btn-secondary" href="/e/{{ event_id }}/play">Играть</a>{% endif %}
-  {% if event_id and role == 'player' and is_host %}<a class="btn btn-secondary" href="/e/{{ event_id }}/host">Пульт</a>{% endif %}
   <span class="nav-user" title="Вы вошли как {{ v.user }}">{{ v.user }}</span>
   {% if v.is_admin %}<a class="btn btn-secondary" href="/admin">В админку</a>{% endif %}
   <form method="post" action="/logout" class="inline-form nav-logout">
@@ -26,19 +24,18 @@
 </div>
 {%- endmacro %}
 
-{% macro nav(v, event_id=none, is_host=false, is_member=false, role='', back=none) -%}
+{% macro nav(v, back=none) -%}
 <nav class="nav" aria-label="Навигация">
   {{ nav_left(back) }}
-  {{ nav_right(v, event_id, is_host, is_member, role) }}
+  {{ nav_right(v) }}
 </nav>
 {%- endmacro %}
 
 {% macro host_header(v) -%}
 <header class="hhead-app">
-  {% set info = v.nav if v.nav is defined else {} %}
   <nav class="nav" aria-label="Навигация">
     {{ nav_left() }}
-    {{ nav_right(v, v.event_id, true, info.get('is_member', false), 'host') }}
+    {{ nav_right(v) }}
   </nav>
   <div class="hhead-app-title">
     <h1>{{ v.event_name }}</h1>
@@ -50,8 +47,7 @@
 
 {% macro player_header(v) -%}
 <header class="phead">
-  {% set info = v.nav if v.nav is defined else {} %}
-  {{ nav(v, event_id=v.event_id, is_host=info.get('is_host', false), is_member=true, role='player') }}
+  {{ nav(v) }}
   <div class="phead-event">
     <div class="phead-status" role="status" aria-live="polite">
       {% if v.me.team %}

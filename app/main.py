@@ -393,20 +393,12 @@ def create_app() -> FastAPI:
             return True
         return is_admin(request)
 
-    def nav_context(request: Request, event_id: str | None) -> dict:
-        """Данные шапки и навигации: кто вошёл, настоящий ли админ, ведущий/участник мероприятия."""
-        user = current_user(request)
-        host = member = False
-        if event_id:
-            with G.LOCK:
-                ev = db().get_event(event_id) or {}
-                member = bool(user) and db().get_membership(event_id, user) is not None
-            host = is_host(request, ev)
+    def nav_context(request: Request) -> dict:
+        """Данные шапки: кто вошёл, CSRF, админ ли (ссылка «В админку»)."""
         return {
-            "user": user,
+            "user": current_user(request),
             "csrf": csrf_token(request),
             "is_admin": is_admin(request),
-            "nav": {"is_host": host, "is_member": member},
         }
 
     def csrf_token(request: Request) -> str:
@@ -1831,7 +1823,7 @@ def create_app() -> FastAPI:
                 return collecting_page(event_id)
             g = load_ticked(event_id)
             view = host_view(g, current_user(request), event_id)
-            view.update(nav_context(request, event_id))
+            view.update(nav_context(request))
             return page("host.html", view)
 
     @app.get("/e/{event_id}/host/frag")
@@ -1847,7 +1839,7 @@ def create_app() -> FastAPI:
                 return Response(status_code=304)
             g = load_ticked(event_id)
             view = host_view(g, current_user(request), event_id)
-            view.update(nav_context(request, event_id))
+            view.update(nav_context(request))
             return fragment(view, "_app_host.html", v)
 
     @app.post("/e/{event_id}/host/cmd/{cmd}")
@@ -1856,7 +1848,7 @@ def create_app() -> FastAPI:
         form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
         check_csrf(request, str(form.get("_csrf", "")))
         try:
-            ctx = nav_context(request, event_id)
+            ctx = nav_context(request)
             return await run_in_threadpool(do_host_core, event_id, cmd, form, v, ctx)
         except service.RuleError as e:
             if questions_missing(event_id):
@@ -1903,7 +1895,7 @@ def create_app() -> FastAPI:
                     error = f"Комплект не пересоздан: {e}"
                 g = load_ticked(event_id)
                 view = host_view(g, current_user(request), event_id, error)
-                view.update(nav_context(request, event_id))
+                view.update(nav_context(request))
                 return fragment(view, "_app_host.html", None)  # без 304: результат действия
         with G.LOCK:
             exports.regenerate_fallback(settings(), db(), event(event_id))
@@ -1939,7 +1931,7 @@ def create_app() -> FastAPI:
                 frag_url=f"/e/{event_id}/play/frag",
                 cmd_url=f"/e/{event_id}/play",
             )
-            view.update(nav_context(request, event_id))
+            view.update(nav_context(request))
             return page("player.html", view)
 
     @app.get("/e/{event_id}/play/frag")
@@ -1964,7 +1956,7 @@ def create_app() -> FastAPI:
                 frag_url=f"/e/{event_id}/play/frag",
                 cmd_url=f"/e/{event_id}/play",
             )
-            view.update(nav_context(request, event_id))
+            view.update(nav_context(request))
             return fragment(view, "_app_player.html", v)
 
     @app.post("/e/{event_id}/play/answer")
@@ -1972,7 +1964,7 @@ def create_app() -> FastAPI:
         _, user = require_member(request, event_id)
         form = await request.form()
         check_csrf(request, str(form.get("_csrf", "")))
-        ctx = nav_context(request, event_id)
+        ctx = nav_context(request)
         return await run_in_threadpool(do_player, event_id, user, "answer", dict(form), v, ctx)
 
     @app.post("/e/{event_id}/play/accuse")
@@ -1980,14 +1972,14 @@ def create_app() -> FastAPI:
         _, user = require_member(request, event_id)
         form = await request.form()
         check_csrf(request, str(form.get("_csrf", "")))
-        ctx = nav_context(request, event_id)
+        ctx = nav_context(request)
         return await run_in_threadpool(do_player, event_id, user, "accuse", dict(form), v, ctx)
 
     @app.post("/e/{event_id}/play/skip")
     def play_skip(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         check_csrf(request)
-        return do_player(event_id, user, "skip", {}, v, nav_context(request, event_id))
+        return do_player(event_id, user, "skip", {}, v, nav_context(request))
 
     # ---------- форма вопросов участника (ТЗ 7) ----------
     @app.get("/e/{event_id}/questions", response_class=HTMLResponse)

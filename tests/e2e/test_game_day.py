@@ -169,7 +169,7 @@ def test_full_game_day(server, browser_type, tmp_path):
     page.goto(base + "/")
     card = page.locator(".event-card", has_text="День игры")
     assert card.get_by_role("link", name="Ведущий").count() == 1
-    assert card.get_by_role("link", name="Играть").count() == 1
+    assert card.get_by_role("link", name="Играть").count() == 0  # ведущему — только пульт и ТВ
     _shot(page, "09-home")
     card.get_by_role("link", name="Ведущий").click()
     page.wait_for_url(f"{base}/e/{EVENT}/host")

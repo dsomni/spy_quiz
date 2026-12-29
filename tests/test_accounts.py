@@ -492,7 +492,8 @@ def test_appointed_host_sees_host_button_but_not_admin(world):
     login_user(alice, "alice", "1234")
     page = alice.get("/")
     assert 'href="/e/acct/host">Ведущий' in page.text and "В админку" not in page.text
-    assert 'href="/e/acct/play"' in page.text  # ведущий, который играет, видит и «Играть»
+    assert 'href="/e/acct/play"' not in page.text  # ведущему экран игрока не нужен
+    assert 'href="/e/acct/tv"' in page.text and "tv-link" in page.text  # зато ТВ
     bob = TestClient(app)
     login_user(bob, "bob", "1234")
     page = bob.get("/")
