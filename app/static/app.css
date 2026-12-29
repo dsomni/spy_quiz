@@ -135,7 +135,15 @@ h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .tv .stage.review .answer-box .answer { font-size: 3.4cqw; font-weight: 800; }
 .tv .stage.review .accepted, .tv .stage.review .comment { font-size: 1.8cqw; }
 .tv .stage.review .review-question .qimg,
-.tv .stage.review .answer-box .qimg { flex: 1 1 0; min-height: 0; max-height: 100%; object-fit: contain; }
+.tv .stage.review .answer-box .qimg { flex: 1 1 0; min-height: 14cqh; max-height: 100%; object-fit: contain; }
+/* картинка не должна схлопываться в полоску: минимум 14 % высоты экрана, текст ужмёт fitStage */
+/* проверка с картинкой ответа — две колонки: вопрос + картинка слева, эталон + картинка ответа справа */
+.tv .stage.review:has(.answer-box .qimg) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; column-gap: 1.5cqw; }
+.tv .stage.review:has(.answer-box .qimg) .qhead { grid-column: 1 / -1; grid-row: 1; }
+.tv .stage.review:has(.answer-box .qimg) .review-question { grid-column: 1; grid-row: 2; display: flex; }
+.tv .stage.review:has(.answer-box .qimg) .answer-box { grid-column: 2; grid-row: 2; align-self: stretch; }
+.tv .stage.review:has(.answer-box .qimg) .teams-answers { grid-column: 1 / -1; grid-row: 3; }
+.tv .stage.review:has(.answer-box .qimg) .qimg { min-height: 0; }
 .tv .stage.review .teams-answers { flex: 0 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 1cqw; }
 .tv .stage.review .team-answer { font-size: 2.4cqw; }
 .tv .stage.recap { display: flex; flex-direction: column; gap: 1cqh; min-height: 0; overflow: hidden; }
@@ -341,8 +349,8 @@ dialog article h2 { margin-top: 0.8em; }
 .tv .stage.recap .recap-question, .tv .stage.recap .recap-side { overflow:hidden; }
 .tv .stage.recap .recap-question:has(.qimg) { display:grid; grid-template-rows:auto minmax(0,1fr); }
 .tv .stage.recap .recap-question .qtext { min-height:0; }
-/* в разборе картинка ответа занимает остаток высоты блока, текст эталона не сжимается */
-.tv .recap-side .answer-box .qimg { flex: 1 1 0; min-height: 0; max-height: 100%; object-fit: contain; }
+/* в разборе картинка ответа занимает остаток высоты блока (минимум 12 % экрана), текст не сжимается */
+.tv .recap-side .answer-box .qimg { flex: 1 1 0; min-height: 16cqh; max-height: 100%; object-fit: contain; }
 
 /* лобби: капитаны на ТВ и у игроков, ошибки пульта */
 .lobby-teams .player.captain { color: var(--accent); font-weight: 700; }

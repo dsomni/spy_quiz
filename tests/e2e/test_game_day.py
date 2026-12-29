@@ -134,9 +134,8 @@ def test_full_game_day(server, browser_type, tmp_path):
         p.fill("textarea[name=accepted_md]", f"зачётный {login}")
         p.fill("textarea[name=comment_md]", f"Комментарий {login}")
         p.fill("input[name=time_sec]", "15")
-        if login == P1:
-            p.set_input_files("input[name=question_image]", str(image))
-            p.set_input_files("input[name=answer_image]", str(image))
+        p.set_input_files("input[name=question_image]", str(image))
+        p.set_input_files("input[name=answer_image]", str(image))
         if login == P1:
             _shot(p, "06-question-form", full=True)
             p.click("#preview-btn")
@@ -274,6 +273,16 @@ def test_full_game_day(server, browser_type, tmp_path):
     assert p1.evaluate("() => document.documentElement.scrollHeight") <= 2 * 844 + 1
     _shot(p1, "19-player-review", full=True)
     _shot(page, "20-host-review", full=True)
+    tv.wait_for_selector(".stage.review img.qimg")
+    tv.wait_for_function(
+        "() => [...document.querySelectorAll('.stage.review img.qimg')].every((i) => i.complete)"
+    )
+    tv.wait_for_timeout(300)
+    tv_imgs = tv.locator(".stage.review img.qimg")
+    assert tv_imgs.count() == 2  # картинка вопроса и картинка ответа — на ТВ
+    for i in range(tv_imgs.count()):
+        box = tv_imgs.nth(i).bounding_box()
+        assert box and box["height"] > 20, (i, box)
     _shot(tv, "21-tv-review")
     for _ in range(4):
         for btn in page.locator(".team-mark").get_by_role("button", name="Верно", exact=True).all():
