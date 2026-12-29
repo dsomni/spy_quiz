@@ -65,8 +65,12 @@
   {{ cmd('К проверке', 'to_review') }}
 {% elif v.phase == 'REVIEW' %}
   {% set r = v.review %}
-  <div class="qhead"><span class="qnum">№{{ r.num }}</span><span class="muted">{{ r.title }}</span></div>
-  <div class="answer-box"><b>Эталон:</b> {{ r.answer_html|safe }} {% if r.comment_html|striptags|trim %}<div class="comment">{{ r.comment_html|safe }}</div>{% endif %}</div>
+  <div class="host-question">
+    <div class="qhead"><span class="qnum">№{{ r.num }}</span><span class="muted">{{ r.title }}</span></div>
+    <div class="review-question"><div class="qtext">{{ r.html|safe }}</div>{% if r.image %}<img class="qimg" src="{{ r.image }}" alt="Картинка вопроса">{% endif %}</div>
+    <div class="answer-box"><b>Эталон:</b> {{ r.answer_html|safe }} {% if r.comment_html|striptags|trim %}<div class="comment">{{ r.comment_html|safe }}</div>{% endif %}
+      {% if r.answer_image %}<img class="qimg" src="{{ r.answer_image }}" alt="Картинка ответа">{% endif %}</div>
+  </div>
   {% set incomplete = r.teams|selectattr('correct', 'none')|list %}
   {% if incomplete %}
   <p class="warn-inline" role="status">Очки по вопросу не засчитываются, пока не отмечены обе команды{% if incomplete|length == 1 %}: не отмечена команда {{ incomplete[0].name }}{% endif %}.</p>

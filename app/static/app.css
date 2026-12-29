@@ -65,6 +65,26 @@ h1, h2 { line-height: 1.15; margin: 0 0 0.4em; }
 .qtext ul, .qtext ol { margin: 0 0 0.5em 1.1em; padding: 0; }
 .qimg { display: block; width: 100%; height: auto; max-height: 65dvh; object-fit: contain; margin: 0 auto; border-radius: 10px; }
 .tv .stage.question .qimg { flex: 1; min-height: 0; max-height: none; }
+/* телефон: картинка проверки/разбора — не больше трети экрана, целиком видна по тапу в <dialog> */
+.player .stage.review .qimg, .player .stage.recap .qimg { max-height: min(34dvh, 70vw); width: auto; max-width: 100%; object-fit: contain; cursor: zoom-in; }
+/* экран проверки на телефоне — не длиннее двух экранов: компактные отступы и шрифт */
+.player .stage.review { gap: 10px; }
+.player .stage.review .qtext { font-size: 1.05rem; line-height: 1.35; }
+.player .stage.review .answer-box { padding: 10px 12px; }
+.player .stage.review .answer { font-size: 1.15rem; }
+.player .stage.review .accepted, .player .stage.review .comment { margin-top: 0.3em; }
+.player .stage.review .teams-answers { gap: 8px; }
+.player .stage.review .team-answer { padding: 8px 44px 8px 12px; min-height: 44px; font-size: 1.05rem; }
+.player .stage.review .mark { top: 6px; right: 12px; font-size: 1.4rem; }
+.player .stage.question .qimg { cursor: zoom-in; }
+.img-dialog { background: #000; color: #fff; max-width: 100vw; width: 100vw; max-height: 100dvh; height: 100dvh; padding: 0; border: 0; border-radius: 0; margin: 0; }
+.img-dialog::backdrop { background: #000; }
+.img-dialog img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.img-dialog .img-close { position: absolute; top: max(8px, env(safe-area-inset-top, 0px)); right: 8px; background: #000a; color: #fff; border: 1px solid #444; border-radius: 999px; min-height: 44px; padding: 6px 16px; }
+/* пульт: картинки проверки — миниатюры, по тапу открываются крупно */
+.host-question .review-question { margin: 8px 0; }
+.host-question .review-question .qtext { font-size: 1.1rem; }
+.host-question .qimg { max-height: 180px; width: auto; max-width: 100%; cursor: zoom-in; }
 
 /* таймер: число ≥ 96 px на ТВ */
 .timer { margin: 0; text-align: right; }
@@ -203,7 +223,7 @@ button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
 .ok { color: var(--ok); font-weight: 700; }
 
 /* телефон: шапка (обновляется опросом — лежит внутри #app) и форма ответа капитана */
-.player .app { padding: 0 0 120px; }
+.player .app { padding: 0 0 100px; }
 .player #app > .stage, .player #app > .error { margin-left: auto; margin-right: auto; padding-left: 16px; padding-right: 16px; }
 .phead { display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); position: sticky; top: 0; z-index: 5; min-height: 56px; border-bottom: 1px solid var(--line); }
 .nav { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: auto; }
@@ -212,6 +232,11 @@ button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
 .player-team { font-weight: 700; color: var(--text); }
 .player-wait { margin: 0; padding: 6px 12px; }
 .rules-btn { background: var(--panel-2); color: var(--text); min-height: 44px; padding: 6px 14px; }
+@media (max-width: 480px) {
+  .phead { padding: 6px 12px; gap: 6px 8px; }
+  .phead .btn, .phead .rules-btn { min-height: 40px; padding: 5px 11px; font-size: .95rem; }
+  .nav { gap: 6px; }
+}
 .hhead-app { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
 .hhead-app-title { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
 .hhead-app-title h1 { font-size: 1.25rem; margin: 0; overflow-wrap: anywhere; }

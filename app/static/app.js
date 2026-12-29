@@ -176,6 +176,28 @@
     visualViewport.addEventListener('scroll', keyboardOffset);
   }
 
+  // Картинка проверки/разбора/вопроса: тап открывает её на весь экран в <dialog>
+  let imgDialog = null;
+  function openImage(src, alt) {
+    if (!imgDialog) {
+      imgDialog = document.createElement('dialog');
+      imgDialog.className = 'img-dialog';
+      imgDialog.innerHTML = '<img alt=""><button type="button" class="img-close">Закрыть</button>';
+      imgDialog.addEventListener('click', function (e) {
+        if (e.target === imgDialog || e.target.closest('.img-close')) imgDialog.close();
+      });
+      document.body.appendChild(imgDialog);
+    }
+    const img = imgDialog.querySelector('img');
+    img.src = src;
+    img.alt = alt || '';
+    if (!imgDialog.open) imgDialog.showModal();
+  }
+  document.body.addEventListener('click', function (e) {
+    const img = e.target.closest('.stage.review .qimg, .stage.recap .qimg, .stage.question .qimg, .host-question .qimg');
+    if (img && img.src) openImage(img.currentSrc || img.src, img.alt);
+  });
+
   CommonUI.requestWakeLock();
 
   window.addEventListener('resize', () => { CommonUI.fitQuestionText(); CommonUI.fitReviewText(); CommonUI.fitRecapText(); });
