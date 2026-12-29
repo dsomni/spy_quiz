@@ -17,7 +17,7 @@ from . import loader
 from .db import Database
 from .loader import Question
 from .sanitize import sanitize_html, text_of
-from .textutil import md_to_html
+from .textutil import lines_to_list_html, md_to_html
 
 log = logging.getLogger("spy_quiz")
 
@@ -452,7 +452,7 @@ def _question_from_row(row: dict) -> dict:
         "index": int(row["idx"]),
         "question_html": sanitize_html(md_to_html(row["question_md"] or "")),
         "answer_html": sanitize_html(md_to_html(row["answer_md"] or "")),
-        "accepted_html": sanitize_html(md_to_html(row["accepted_md"] or "")),
+        "accepted_html": sanitize_html(lines_to_list_html(row["accepted_md"] or "")),
         "comment_html": sanitize_html(md_to_html(row["comment_md"] or "")),
         "question_image": None,
         "answer_image": None,

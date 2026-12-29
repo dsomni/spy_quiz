@@ -31,7 +31,7 @@ from .fallback import ensure_fallback
 from .render import build_view, render_fragment, templates
 from .sanitize import sanitize_html
 from .snapshot import write_snapshot
-from .textutil import md_to_html
+from .textutil import lines_to_list_html, md_to_html
 
 STATIC_DIR = Path(__file__).resolve().with_name("static")
 log = logging.getLogger("spy_quiz")  # /frag: phase+version; LOG_LEVEL=DEBUG — каждый опрос
@@ -2255,7 +2255,7 @@ def create_app() -> FastAPI:
             )
         q_html = sanitize_html(md_to_html(question_md or ""))
         answer_html = sanitize_html(md_to_html(answer_md or ""))
-        accepted_html = sanitize_html(md_to_html(accepted_md or ""))
+        accepted_html = sanitize_html(lines_to_list_html(accepted_md or ""))  # как на ТВ — списком
         comment_html = sanitize_html(md_to_html(comment_md or ""))
         title = re.sub(r"<[^>]+>", " ", q_html)
         title = re.sub(r"\s+", " ", title).strip() or "Вопрос"

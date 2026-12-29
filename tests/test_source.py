@@ -102,3 +102,21 @@ def test_rounds_cache_returns_copies(world):
     second = service.event_data(settings.events_dir, ev)
     assert first.questions[0] is not second.questions[0]
     assert first.questions[0].id == second.questions[0].id
+
+
+def test_accepted_answers_are_list_per_line(world):
+    """Зачётные ответы: каждая непустая строка — пункт списка (на ТВ, у игроков и в превью)."""
+    row = {
+        "author": "alice",
+        "idx": 1,
+        "question_md": "Вопрос",
+        "answer_md": "Ответ",
+        "accepted_md": "Оттава\nOttawa\n",
+        "comment_md": "",
+        "time_sec": 60,
+    }
+    q = service._question_from_row(row)
+    assert q["accepted_html"] == "<ul>\n<li>Оттава</li>\n<li>Ottawa</li>\n</ul>"
+    assert "<p>" not in q["accepted_html"]
+    row["accepted_md"] = ""
+    assert service._question_from_row(row)["accepted_html"] == ""
