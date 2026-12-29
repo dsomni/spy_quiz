@@ -7,6 +7,7 @@ page.clock, синхронизация двух окон, полная игра 
 import json
 import random
 import re
+from types import SimpleNamespace
 
 import pytest
 
@@ -46,7 +47,8 @@ ALL_PHASES = {
 def mock(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("kit")
     db = Database(tmp / "g.db")
-    ev = create_mock_event(db, tmp / "events")
+    settings = SimpleNamespace(events_dir=tmp / "events", data_dir=tmp / "data")
+    ev = create_mock_event(settings, db)
     data = event_data(tmp / "events", ev)
     return ev, data, rules_text(tmp / "events", "mock"), tmp, db
 

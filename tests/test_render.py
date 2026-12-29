@@ -414,3 +414,14 @@ def test_tv_totals_are_transposed_players_as_columns(world):
     for role, tpl, login in (("host", "_app_host.html", None), ("player", "player.html", "u1")):
         html = render(g, settings, role, tpl, login=login)
         assert "<th>Игрок</th><th>Команда</th>" in html and "--cols" not in html
+
+
+def test_host_warns_about_authors_without_team(world):
+    db, events, settings = world
+    g = load(world)
+    g.player("u1").team = None
+    html = render(g, settings, "host", "_app_host.html")
+    assert "Авторы без команды" in html and "<b>u1</b>" in html
+    g.player("u1").team = 1
+    html = render(g, settings, "host", "_app_host.html")
+    assert "Авторы без команды" not in html or "<b>u1</b>" not in html

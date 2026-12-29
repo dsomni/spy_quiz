@@ -41,16 +41,12 @@ class Roster:
         teams = db.list_teams(event_id) if db is not None else {}
         return cls(players, teams, list(data.authors))
 
-    @staticmethod
-    def _is_active(p: dict) -> bool:
-        return p.get("status", "active") == "active"
-
     def names(self) -> list[str]:
         return [self.teams.get(1) or "Команда 1", self.teams.get(2) or "Команда 2"]
 
     def rows(self) -> list[dict]:
-        """Активные игроки."""
-        players = [p for p in self.players if self._is_active(p)]
+        """Все игроки."""
+        players = list(self.players)
         if not players:
             return [{"login": a, "team": None, "captain": False} for a in self.authors]
         return [

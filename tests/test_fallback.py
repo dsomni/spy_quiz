@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -41,7 +42,8 @@ def admin_csrf(client):
 @pytest.fixture
 def mock(tmp_path):
     db = Database(tmp_path / "g.db")
-    ev = create_mock_event(db, tmp_path / "events")
+    settings = SimpleNamespace(events_dir=tmp_path / "events", data_dir=tmp_path / "data")
+    ev = create_mock_event(settings, db)
     data = event_data(tmp_path / "events", ev)
     return ev, data, rules_text(tmp_path / "events", "mock"), tmp_path, db
 
@@ -134,8 +136,10 @@ def test_questions_have_opaque_keys_and_images(mock):
     assert [q["num"] for q in flat] == [q.num for q in data.questions]
     assert all(re.fullmatch(r"q\d+", q["key"]) for q in flat)
     assert all("id" not in q and "author" not in q for q in flat)
-    assert all(q["question_image"] == "" for q in flat)
-    assert all(q["answer_image"] == "" for q in flat)
+    images = [q["question_image"] for q in flat if q["question_image"]]
+    images += [q["answer_image"] for q in flat if q["answer_image"]]
+    assert len(images) == 3
+    assert all(uri.startswith("data:image/png;base64,") for uri in images)
     assert pub["team_names"] == ["Команда 1", "Команда 2"] and len(pub["rounds"]) == 2
     assert "<h2>Правила</h2>" in pub["rules_html"]
 
@@ -169,7 +173,7 @@ def test_kit_via_app_and_downloads(tmp_path, monkeypatch):
         assert "Резервный комплект (HTML)" in host and "game.html" in host
         # повторная генерация берёт состав из БД
         db = app.state.db
-        db.upsert_player("mock", "u5", team=2, is_captain=False, status="active")
+        db.upsert_player("mock", "u5", team=2, is_captain=False)
         db.set_team("mock", 1, "Синие")
         token = admin_csrf(client)
         r = client.post(
@@ -215,7 +219,7 @@ def test_ensure_fallback_creates_only_html(tmp_path):
         public_url="http://t",
     )
     db = Database(settings.data_dir / "game.db")
-    ev = create_mock_event(db, settings.events_dir)
+    ev = create_mock_event(settings, db)
     path = ensure_fallback(settings, ev, db)
     assert path.is_file() and path.name == "mock_game.html"
     assert [p.name for p in path.parent.iterdir()] == ["mock_game.html"]
@@ -224,7 +228,7 @@ def test_ensure_fallback_creates_only_html(tmp_path):
 def test_make_fallback_script(tmp_path):
     events, data_dir = tmp_path / "events", tmp_path / "data"
     db = Database(data_dir / "game.db")
-    create_mock_event(db, events)
+    create_mock_event(SimpleNamespace(events_dir=events, data_dir=tmp_path / "data"), db)
     db.close()
     env = {"EVENTS_DIR": str(events), "DATA_DIR": str(data_dir), "PATH": "/usr/bin:/bin"}
     import os
@@ -322,15 +326,15 @@ def test_download_rebuilds_kit_with_current_roster(tmp_path, monkeypatch):
             "u4": 2,
         }
         assert pub["generated_at"]
-        db.upsert_player("mock", "u3", team=2, is_captain=False, status="active")  # смена команды
+        db.upsert_player("mock", "u3", team=2, is_captain=False)  # смена команды
         db.set_team("mock", 1, "Синие")
         second = client.get("/e/mock/host/fallback/game.html").text
         pub2 = _pub_of(second)
         assert {p["login"]: p["team"] for p in pub2["roster"]}["u3"] == 2
         assert pub2["team_names"][0] == "Синие" and "Синие" in second
-        # pending-игрок в ростер не попадает
-        db.upsert_player("mock", "u5", team=None, is_captain=False, status="pending")
+        # игрок без команды тоже входит в ростер
+        db.upsert_player("mock", "u5", team=None, is_captain=False)
         third = client.get("/admin/events/mock/fallback/game.html").text
         roster = _pub_of(third)["roster"]
-        assert "u5" not in {p["login"] for p in roster} and len(roster) == 4
+        assert "u5" in {p["login"] for p in roster} and len(roster) == 5
         assert "Сгенерирован:" in third

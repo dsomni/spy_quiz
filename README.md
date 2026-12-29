@@ -219,8 +219,6 @@ uv run python scripts/make_fallback.py <id>   # комплект всегда п
 
 - `test_scoring`, `test_loader`, `test_game` (переходы, tick с подменой времени, пауза, ±30 с,
   жетон на раунд, пропуск, права капитана);
-- `test_importer` (импорт `<login>.pptx`: форматирование, списки, картинки, ошибки по слайду,
-  совпадение с `loader.load_event`, консольный скрипт), `test_template`;
 - `test_render` (в HTML нет автора, эталона и чужих обвинений до разрешённой фазы), `test_flow`
   (мок целиком через HTTP, 304 при неизменной версии, ответ капитана не вкладывает #app),
   `test_public_images` (токены картинок, пустой EXIF, стабильность), `test_accounts`,

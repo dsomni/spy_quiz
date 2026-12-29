@@ -7,8 +7,8 @@ from pathlib import Path
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events(id TEXT PRIMARY KEY, name TEXT NOT NULL,
   seed INTEGER NOT NULL, min_round_size INTEGER NOT NULL DEFAULT 4,
-  is_mock INTEGER NOT NULL DEFAULT 0, managed INTEGER NOT NULL DEFAULT 0,
-  questions_source TEXT NOT NULL DEFAULT 'form');  -- устарело: не используется
+  is_mock INTEGER NOT NULL DEFAULT 0, managed INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS players(event_id TEXT, login TEXT, team INTEGER,
   is_captain INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active',
   PRIMARY KEY(event_id, login));
@@ -81,14 +81,10 @@ class Database:
             )
         if "managed" not in cols:
             self.conn.execute("ALTER TABLE events ADD COLUMN managed INTEGER NOT NULL DEFAULT 0")
-        # миграция режима аккаунтов (ТЗ 3.2): существующие базы остаются в режиме open
+        # миграция старых баз: добавляем недостающие колонки
         for name, ddl in (
             ("host_login", "ALTER TABLE events ADD COLUMN host_login TEXT"),
             ("intake_open", "ALTER TABLE events ADD COLUMN intake_open INTEGER NOT NULL DEFAULT 0"),
-            (
-                "questions_source",
-                "ALTER TABLE events ADD COLUMN questions_source TEXT NOT NULL DEFAULT 'form'",
-            ),
         ):
             if name not in cols:
                 self.conn.execute(ddl)
@@ -128,8 +124,8 @@ class Database:
             # старые базы: колонки NOT NULL, пишем значения по умолчанию
             self.conn.execute(
                 "INSERT INTO events(id, name, host_slug, seed, min_per_author, min_round_size,"
-                " is_mock, managed, access_mode, host_login, intake_open, questions_source)"
-                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                " is_mock, managed, access_mode, host_login, intake_open)"
+                " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     event_id,
                     name,
@@ -142,14 +138,13 @@ class Database:
                     "accounts",
                     host_login,
                     int(bool(intake_open)),
-                    "form",
                 ),
             )
         else:
             self.conn.execute(
                 "INSERT INTO events(id, name, seed, min_round_size, is_mock, managed,"
-                " host_login, intake_open, questions_source)"
-                " VALUES(?,?,?,?,?,?,?,?,?)",
+                " host_login, intake_open)"
+                " VALUES(?,?,?,?,?,?,?,?)",
                 (
                     event_id,
                     name,
@@ -159,7 +154,6 @@ class Database:
                     int(managed),
                     host_login,
                     int(bool(intake_open)),
-                    "form",
                 ),
             )
         if commit:
@@ -210,12 +204,10 @@ class Database:
         login: str,
         team: int | None = None,
         is_captain: bool = False,
-        status: str = "active",
     ) -> None:
         self.conn.execute(
-            "INSERT OR REPLACE INTO players(event_id, login, team, is_captain, status)"
-            " VALUES(?,?,?,?,?)",
-            (event_id, login, team, int(is_captain), status),
+            "INSERT OR REPLACE INTO players(event_id, login, team, is_captain) VALUES(?,?,?,?)",
+            (event_id, login, team, int(is_captain)),
         )
         self.conn.commit()
 

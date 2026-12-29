@@ -1,5 +1,7 @@
 """Автомат игры: переходы, tick с подменой времени, пауза и ±30 с, жетон, пропуск, капитан."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from app.db import Database
@@ -21,7 +23,8 @@ class Clock:
 def world(tmp_path):
     db = Database(tmp_path / "data" / "game.db")
     events = tmp_path / "events"
-    ev = create_mock_event(db, events)
+    settings = SimpleNamespace(events_dir=events, data_dir=tmp_path / "data")
+    ev = create_mock_event(settings, db)
     return db, events, ev
 
 
@@ -160,7 +163,7 @@ def test_mole_token_per_round_and_skip(world):
         accuse(db, g, "u1", q_num, "u2")
     with pytest.raises(RuleError, match="не из этого раунда"):
         accuse(db, g, "u1", 5, "u3")  # №5 — второй раунд
-    g.players.append(Player("u9", team=1, status="active"))  # игрок без вопросов
+    g.players.append(Player("u9", team=1))  # игрок без вопросов
     with pytest.raises(RuleError, match="не писал вопросы"):
         accuse(db, g, "u1", q_num, "u9")
     accuse(db, g, "u1", q_num, "u3")
@@ -291,8 +294,8 @@ def test_delete_managed_event_removes_whole_folder(world):
     assert db.get_event("mock") is None
 
 
-def test_delete_non_mock_event_keeps_manual_files(world):
-    """У вручную созданной папки удаляется только fallback; исходники остаются."""
+def test_delete_event_removes_folder(world):
+    """Все мероприятия managed: при удалении удаляется вся папка."""
     db, events, ev = world
     db.conn.execute("UPDATE events SET is_mock=0, managed=0 WHERE id='mock'")
     db.conn.commit()
@@ -307,12 +310,10 @@ def test_delete_non_mock_event_keeps_manual_files(world):
     )
     source = events / "mock" / "source"
     source.mkdir()
-    (source / "u1.pptx").write_bytes(b"pptx")
+    (source / "u1.txt").write_bytes(b"legacy")
     assert questions.is_file() and rules.is_file() and assets.is_dir()
     delete_event(db, events, "mock")
-    assert rules.is_file() and (events / "mock").is_dir()  # папка и правила остаются
-    assert questions.is_file() and assets.is_dir() and source.is_dir()
-    assert not fallback.exists()
+    assert not (events / "mock").exists()
     assert db.get_event("mock") is None
     with pytest.raises(RuleError):
         delete_event(db, events, "../x")

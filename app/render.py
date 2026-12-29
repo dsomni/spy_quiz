@@ -2,7 +2,6 @@
 
 import hashlib
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +9,7 @@ from fastapi.templating import Jinja2Templates
 
 from . import scoring
 from .game import ANSWER_WINDOW, Game
+from .service import html_with_images
 from .textutil import md_to_html
 
 templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates")))
@@ -17,16 +17,6 @@ templates = Jinja2Templates(directory=str(Path(__file__).with_name("templates"))
 
 templates.env.filters["md"] = md_to_html
 
-
-def format_ts(value) -> str:
-    """Метка времени UTC в человекочитаемый вид для шаблонов (срок приёма)."""
-    try:
-        return datetime.fromtimestamp(float(value), UTC).strftime("%d.%m.%Y %H:%M UTC")
-    except (TypeError, ValueError, OSError):
-        return "—"
-
-
-templates.env.filters["dt"] = format_ts
 
 PHASE_LABELS = {
     "SETUP": "Подготовка",
@@ -66,12 +56,6 @@ def image_urls(g: Game) -> dict[str, str]:
     return dict(g.public_images or {})
 
 
-def html_with_images(g: Game, html: str, urls: dict[str, str]) -> str:
-    from .service import html_with_images as _html_with_images
-
-    return _html_with_images(html, urls)
-
-
 def _timer_view(v: dict, now: float) -> None:
     """Начальное значение таймера считает сервер: в HTML никогда не бывает «--»."""
     if not (v["deadline_ts"] or v["paused"]):
@@ -88,7 +72,7 @@ def _question_view(g: Game, q, urls: dict[str, str]) -> dict:
         "round": q.round,
         "pos": q.pos,
         "title": g.question_title(q),
-        "html": html_with_images(g, q.question_html, urls),
+        "html": html_with_images(q.question_html, urls),
         "image": urls.get(q.question_image or ""),
         "time_sec": q.time_sec,
     }
@@ -98,9 +82,9 @@ def _answer_view(g: Game, q, urls: dict[str, str]) -> dict:
     """Вопрос + эталон, зачётные, комментарий и картинка ответа."""
     return {
         **_question_view(g, q, urls),
-        "answer_html": html_with_images(g, q.answer_html, urls),
-        "accepted_html": html_with_images(g, q.accepted_html, urls),
-        "comment_html": html_with_images(g, q.comment_html, urls),
+        "answer_html": html_with_images(q.answer_html, urls),
+        "accepted_html": html_with_images(q.accepted_html, urls),
+        "comment_html": html_with_images(q.comment_html, urls),
         "answer_image": urls.get(q.answer_image or ""),
     }
 
@@ -343,6 +327,11 @@ def build_view(
         v["totals"] = _totals_view(g)
     if role == "host":
         v["host"] = {
+            "missing_authors": [
+                a
+                for a in g.data.authors
+                if not any(p.login == a and p.team is not None for p in g.players)
+            ],
             "without_team": [p.login for p in g.active_players() if p.team is None],
             "warnings": g.data.warnings,
             "is_mock": bool(g.event["is_mock"]),
@@ -360,7 +349,6 @@ def build_view(
             "team": None,
             "team_name": "",
             "is_captain": False,
-            "status": None,
             "draft": "",
             "submitted": False,
         }
@@ -369,7 +357,6 @@ def build_view(
                 team=p.team,
                 team_name=g.teams.get(p.team or 0, ""),
                 is_captain=p.is_captain,
-                status=p.status,
             )
             current = g.current_question()
             if p.team is not None and g.phase in ("Q_DISCUSS", "Q_ANSWER") and current is not None:

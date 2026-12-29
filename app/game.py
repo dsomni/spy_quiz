@@ -30,7 +30,6 @@ class Player:
     login: str
     team: int | None = None
     is_captain: bool = False
-    status: str = "active"
 
 
 @dataclass
@@ -79,8 +78,7 @@ class Game:
         g.data.warnings.extend(image_warnings)
         g.teams = db.list_teams(event_id)
         g.players = [
-            Player(p["login"], p["team"], bool(p["is_captain"]), p["status"])
-            for p in db.list_players(event_id)
+            Player(p["login"], p["team"], bool(p["is_captain"])) for p in db.list_players(event_id)
         ]
         g.answers = db.list_answers(event_id)
         g.marks = db.list_marks(event_id)
@@ -136,7 +134,7 @@ class Game:
         return login in self.data.authors
 
     def active_players(self) -> list[Player]:
-        return [p for p in self.players if p.status == "active"]
+        return list(self.players)
 
     def team_players(self, idx: int) -> list[Player]:
         return [p for p in self.active_players() if p.team == idx]
@@ -285,8 +283,8 @@ def _login(args: dict, key: str = "login") -> str:
 
 def _require_active(g: Game, login: str) -> Player:
     p = g.player(login)
-    if p is None or p.status != "active":
-        raise RuleError("игрок не найден или не подтверждён")
+    if p is None:
+        raise RuleError("игрок не найден")
     return p
 
 
@@ -313,7 +311,7 @@ def _assign_team(db: Database, g: Game, args: dict, now: float) -> None:
     p.team = team
     if team is None:
         p.is_captain = False
-    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain, p.status)
+    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain)
 
 
 def _set_captain(db: Database, g: Game, args: dict, now: float) -> None:
@@ -326,9 +324,9 @@ def _set_captain(db: Database, g: Game, args: dict, now: float) -> None:
         for other in g.players:
             if other.team == p.team and other.is_captain and other.login != p.login:
                 other.is_captain = False  # капитан в команде один
-                db.upsert_player(g.event["id"], other.login, other.team, False, other.status)
+                db.upsert_player(g.event["id"], other.login, other.team, False)
         p.is_captain = True
-    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain, p.status)
+    db.upsert_player(g.event["id"], p.login, p.team, p.is_captain)
 
 
 def _draw_teams(db: Database, g: Game, args: dict, now: float) -> None:
@@ -344,7 +342,7 @@ def _draw_teams(db: Database, g: Game, args: dict, now: float) -> None:
     for i, p in enumerate(players):
         p.team = 1 if i < half else 2
         p.is_captain = False
-        db.upsert_player(g.event["id"], p.login, p.team, False, p.status)
+        db.upsert_player(g.event["id"], p.login, p.team, False)
 
 
 def _start_game(db: Database, g: Game, args: dict, now: float) -> None:
@@ -527,7 +525,7 @@ def submit_answer(db: Database, g: Game, login: str, text: str, now: float | Non
     """Ответ капитана: в Q_DISCUSS и Q_ANSWER, не позже deadline_ts + 2 с. Версию не меняет."""
     now = g.clock() if now is None else now
     p = g.player(login)
-    if p is None or p.status != "active" or not p.is_captain or p.team is None:
+    if p is None or not p.is_captain or p.team is None:
         raise RuleError("ответ сдаёт капитан команды")
     if g.phase not in ("Q_DISCUSS", "Q_ANSWER"):
         raise RuleError("сейчас нельзя сдать ответ")
@@ -547,7 +545,7 @@ def submit_answer(db: Database, g: Game, login: str, text: str, now: float | Non
 
 def accuse(db: Database, g: Game, login: str, question_num: int, suspect: str) -> None:
     p = g.player(login)
-    if p is None or p.status != "active" or p.team is None:
+    if p is None or p.team is None:
         raise RuleError("вы не в игре")
     if g.phase != "MOLE":
         raise RuleError("выбор крота закрыт")
@@ -556,7 +554,7 @@ def accuse(db: Database, g: Game, login: str, question_num: int, suspect: str) -
     if g.skipped_this_round(login):
         raise RuleError("вы уже пропустили")
     s = g.player((suspect or "").strip().lower())
-    if s is None or s.status != "active":
+    if s is None:
         raise RuleError("подозреваемый не найден")
     if s.login == login:
         raise RuleError("нельзя обвинить себя")
@@ -577,7 +575,7 @@ def accuse(db: Database, g: Game, login: str, question_num: int, suspect: str) -
 
 def skip(db: Database, g: Game, login: str) -> None:
     p = g.player(login)
-    if p is None or p.status != "active" or p.team is None:
+    if p is None or p.team is None:
         raise RuleError("вы не в игре")
     if g.phase != "MOLE":
         raise RuleError("выбор крота закрыт")
