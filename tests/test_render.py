@@ -377,11 +377,15 @@ def test_question_hidden_during_answer_entry_and_wait(world):
     assert visible("tv", "_app_tv.html") == (False, False)
     assert visible("player", "player.html", login="u3") == (False, False)
     assert "Запись ответа" in render(g, settings, "tv", "_app_tv.html")
-    assert visible("host", "_app_host.html") == (True, False)  # ведущий видит вопрос
+    assert visible("host", "_app_host.html") == (False, False)  # ведущий, как игроки, не видит
+    host = render(g, settings, "host", "_app_host.html")
+    assert "Капитаны записывают ответ на листок" in host
     g.tick(T0 + q.time_sec + 10 + 2)  # + запас автоотправки
     assert g.phase == "Q_WAIT"
     assert visible("tv", "_app_tv.html") == (False, False)
     assert visible("player", "player.html", login="u1") == (False, False)
+    host = render(g, settings, "host", "_app_host.html")
+    assert text_of(q.question_html) not in host and "Ответы приняты" in host
     assert "Ответы приняты" in render(g, settings, "tv", "_app_tv.html")
 
 

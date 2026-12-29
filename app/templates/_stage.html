@@ -23,8 +23,8 @@
       {% if v.phase == 'Q_WAIT' %}<span class="tag">Ответы приняты</span>{% endif %}
     </div>
     {% include '_timer.html' %}
-    {% if v.phase == 'Q_DISCUSS' or v.role == 'host' %}
-    {# текст и картинка вопроса — только во время обсуждения (ведущему видны всегда) #}
+    {% if v.phase == 'Q_DISCUSS' %}
+    {# текст и картинка вопроса — только во время обсуждения; у ведущего и ТВ в Q_ANSWER/Q_WAIT их нет #}
     <div class="qbody">
       <div class="qtext">{{ v.question.html|safe }}</div>
       {% if v.question.image %}<img class="qimg" src="{{ v.question.image }}" alt="">{% endif %}
