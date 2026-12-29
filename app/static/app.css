@@ -240,8 +240,7 @@ button.big { font-size: 1.35rem; padding: 0.7em 2em; width: 100%; }
 .nav { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; flex: 1 1 100%; min-width: 0; }
 .nav-left, .nav-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
 .nav-right { margin-left: auto; justify-content: flex-end; }
-.nav-home { padding: 9px 11px; }
-.nav-home svg { display: block; }
+
 /* длинные страницы (форма и список вопросов): шапка не липнет и не съедает экран телефона */
 .form-page .phead { position: static; }
 .nav-user { font-weight: 800; padding: 0 4px; overflow-wrap: anywhere; }

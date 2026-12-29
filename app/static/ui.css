@@ -18,6 +18,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .btn-sm { min-height: 38px; padding: 6px 12px; font-size: .92rem; }
 .btn:disabled { opacity: .45; cursor: not-allowed; filter: none; transform: none; }
 button.primary { background: var(--accent); color: var(--accent-ink); }
+.btn-icon { padding: 9px 11px; }  /* кнопка-иконка (домик, монитор): квадратная, в один ряд с текстовыми */
+.btn-icon svg { display: block; }
 
 .inline-form { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0; }
 .actions, .admin-actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }

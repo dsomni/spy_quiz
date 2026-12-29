@@ -671,3 +671,28 @@ def test_add_me_and_lists_agree_on_admin_limits_and_phase(world):
     db.save_game("acct", phase="READY", round=1, pos=None, step=0, version=1)
     r = _member_post(client, path, "add", login="admin")
     assert "Участников можно добавлять только до начала игры" in r.text
+
+
+def test_home_tv_button_for_host_and_admin_only(world):
+    """Кнопка «Открыть ТВ» (иконка монитора, новая вкладка) — ведущему и админу, не игроку."""
+    client, db, settings = world
+    add_member(db, "alice", "1234")
+    add_member(db, "bob", "1234")
+    db.update_event("acct", host_login="alice")
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    page = alice.get("/").text
+    tv_link = re.search(r'<a class="btn btn-secondary btn-icon tv-link"[^>]*>', page)
+    assert tv_link, page[:500]
+    attrs = tv_link.group(0)
+    assert 'href="/e/acct/tv"' in attrs and 'target="_blank"' in attrs
+    assert 'rel="noopener"' in attrs and 'aria-label="Открыть ТВ"' in attrs
+    assert 'aria-hidden="true"' in page[tv_link.end() : tv_link.end() + 200]  # svg
+    bob = TestClient(app)
+    login_user(bob, "bob", "1234")
+    assert "tv-link" not in bob.get("/").text
+    # настоящий админ (login-as-me) видит кнопку на каждом мероприятии
+    path = "/admin/events/acct?tab=members"
+    client.post("/admin/events/acct/members/add-me", data={"_csrf": csrf_of(client, path)})
+    client.post("/admin/events/acct/members/login-as-me", data={"_csrf": csrf_of(client, path)})
+    assert "tv-link" in client.get("/").text
