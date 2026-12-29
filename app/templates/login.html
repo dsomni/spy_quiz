@@ -16,8 +16,5 @@
     <input id="password" name="password" type="password" required autocomplete="current-password">
     <button type="submit" class="primary">Войти</button>
   </form>
-  {% if v.is_admin %}
-  <div class="notice admin-entry"><span>Вы вошли как администратор.</span><a class="btn btn-secondary" href="/admin">В админку</a></div>
-  {% endif %}
 </main>
 {% endblock %}

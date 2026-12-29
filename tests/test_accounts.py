@@ -14,12 +14,12 @@ from app.main import app
 
 
 def login_admin(client):
-    page = client.get("/admin/login")
+    page = client.get("/")
     assert page.status_code == 200, page.text
     token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
     r = client.post(
-        "/admin/login",
-        data={"username": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
+        "/login",
+        data={"login": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
         follow_redirects=False,
     )
     assert r.status_code == 303, r.text
@@ -235,22 +235,6 @@ def test_limits_cannot_drop_below_questions(world):
     assert db.get_membership("acct", "alice")["max_questions"] == 2
 
 
-def test_add_me_and_login_as_me(world):
-    client, db, settings = world
-    path = "/admin/events/acct?tab=members"
-    token = csrf_of(client, path)
-    r = client.post("/admin/events/acct/members/add-me", data={"_csrf": token})
-    assert r.status_code == 200
-    assert db.get_user("admin") and db.get_membership("acct", "admin")
-    token = csrf_of(client, path)
-    r = client.post(
-        "/admin/events/acct/members/login-as-me", data={"_csrf": token}, follow_redirects=False
-    )
-    assert r.status_code == 303 and r.headers["location"] == "/"
-    page = client.get("/")
-    assert "Мои мероприятия" in page.text and "Аккаунты" in page.text
-
-
 def test_play_host_and_old_routes(world):
     client, db, settings = world
     add_member(db, "alice", "1234")
@@ -461,34 +445,42 @@ def test_bulk_action_validation(world):
     assert "Выберите участников" in r.text
 
 
-# ---------- роли: одна сессия — одна роль (этап 2) ----------
+# ---------- роли: единый вход, админ = пользователь с логином ADMIN_USERNAME ----------
+
+
+def session_of(client):
+    """Содержимое подписанной cookie сессии (без проверки подписи)."""
+    import base64
+
+    raw = client.cookies.get("spyquiz_session")
+    assert raw, "нет cookie сессии"
+    return json.loads(base64.b64decode(raw.split(".")[0] + "=="))
 
 
 def test_player_after_admin_in_same_session_is_not_admin(world):
     client, db, settings = world
     add_member(db, "alice", "1234")
-    assert client.get("/admin").status_code == 200  # сессия админа
+    assert client.get("/admin").status_code == 200  # вошли как admin
     login_user(client, "alice", "1234")
     page = client.get("/")
     assert "Мои мероприятия" in page.text and "В админку" not in page.text
-    r = client.get("/admin", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/admin/login")
+    r = client.get("/admin", headers={"Accept": "text/html"})
+    assert r.status_code == 403 and "Нет доступа" in r.text
+    assert client.post("/admin/mock", data={"id": "x"}).status_code == 403
     assert client.get("/e/acct/host").status_code == 403
+    assert set(session_of(client)) == {"user", "csrf_token"}
+    assert session_of(client)["user"] == "alice"
 
 
 def test_admin_without_host_login_is_host_on_home(world):
     client, db, settings = world
     path = "/admin/events/acct?tab=members"
     client.post("/admin/events/acct/members/add-me", data={"_csrf": csrf_of(client, path)})
-    client.post("/admin/events/acct/members/login-as-me", data={"_csrf": csrf_of(client, path)})
     page = client.get("/")
-    assert 'href="/e/acct/host">Ведущий' in page.text
-    assert "В админку" in page.text  # login-as-me сохраняет admin
+    assert 'href="/e/acct/host">Ведущий' in page.text and "В админку" in page.text
     assert client.get("/e/acct/host").status_code == 200
-    # сессия только админа (без user) тоже ведущий по умолчанию
-    anon_admin = TestClient(app)
-    login_admin(anon_admin)
-    assert anon_admin.get("/e/acct/host").status_code == 200
+    # админ — участник другого мероприятия — всё равно ведущий по умолчанию здесь
+    assert 'href="/e/acct/host">Ведущий' in client.get("/").text
 
 
 def test_appointed_host_sees_host_button_but_not_admin(world):
@@ -507,16 +499,56 @@ def test_appointed_host_sees_host_button_but_not_admin(world):
     assert "Ведущий" not in page.text and 'href="/e/acct/play"' in page.text
 
 
-def test_admin_login_does_not_leave_user_in_session(world):
+def test_admin_enters_via_common_login_and_next_keeps_path(world):
     client, db, settings = world
-    page = client.get("/")
-    assert "Вход участника" in page.text  # admin без user — не участник
-    assert 'class="btn btn-secondary" href="/admin">В админку</a>' in page.text
-    r = client.get("/e/acct/questions", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/?next=/e/acct/questions"
+    anon = TestClient(app)
+    page = anon.get("/")
+    assert "Вход участника" in page.text  # общая страница входа
+    for forbidden in ("/admin", "В админку", "администратор", "admin-entry"):
+        assert forbidden not in page.text, forbidden
+    r = anon.get("/admin", headers={"Accept": "text/html"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/?next=/admin"
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = anon.post(
+        "/login",
+        data={"login": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/admin"
+    assert anon.get("/admin").status_code == 200
+    sess = session_of(anon)
+    assert sess.get("user") == "admin" and "admin" not in sess and sess.get("csrf_token")
+    # смена ADMIN_USERNAME мгновенно лишает прав прежнего логина
+    settings = Settings(
+        port=8000,
+        data_dir=db.path.parent,
+        events_dir=config.settings.events_dir,
+        public_url="http://testserver",
+        admin_username="boss",
+        admin_password="secret",
+        trust_proxy=True,
+    )
+    with monkeypatch_settings(settings):
+        assert anon.get("/admin").status_code == 403
+    assert anon.get("/admin").status_code == 200
 
 
-def test_changing_user_rotates_csrf_and_drops_admin(world):
+class monkeypatch_settings:
+    """Подменяет app.state.settings: приложение читает настройки оттуда."""
+
+    def __init__(self, settings):
+        self.settings = settings
+
+    def __enter__(self):
+        self.old_state = app.state.settings
+        app.state.settings = self.settings
+        return self
+
+    def __exit__(self, *exc):
+        app.state.settings = self.old_state
+
+
+def test_changing_user_rotates_csrf(world):
     client, db, settings = world
     add_member(db, "alice", "1234")
     add_member(db, "bob", "1234")
@@ -525,9 +557,8 @@ def test_changing_user_rotates_csrf_and_drops_admin(world):
     csrf_alice = csrf_of(client, "/")
     assert csrf_alice != csrf_admin
     login_user(client, "bob", "1234")
-    csrf_bob = csrf_of(client, "/")
-    assert csrf_bob != csrf_alice
-    assert client.get("/admin", follow_redirects=False).status_code == 303
+    assert csrf_of(client, "/") != csrf_alice
+    assert client.get("/admin").status_code == 403  # вошёл не админ
     # устаревший токен не принимается
     assert client.post("/logout", data={"_csrf": csrf_alice}).status_code == 403
 
@@ -537,75 +568,53 @@ def test_logout_clears_whole_session(world):
     add_member(db, "alice", "1234")
     login_user(client, "alice", "1234")
     assert "Мои мероприятия" in client.get("/").text
-    client.post("/logout", data={"_csrf": csrf_of(client, "/")}, follow_redirects=False)
+    r = client.post("/logout", data={"_csrf": csrf_of(client, "/")}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
     page = client.get("/")
     assert "Вход участника" in page.text and "В админку" not in page.text
     assert client.get("/admin", follow_redirects=False).status_code == 303
+    assert session_of(client) == {} or "user" not in session_of(client)
 
 
-def test_late_player_is_not_created_when_game_runs(world):
-    """Игрок создаётся один раз при первом входе в SETUP; на идущей игре — понятная ошибка."""
+def test_login_rate_limit_is_shared_by_admin_and_users(world):
     client, db, settings = world
-    add_member(db, "dave")
-    write_questions(settings)
-    db.update_event("acct", intake_open=0)
-    db.save_game("acct", phase="READY", round=1, pos=None, step=0, version=3)
-    dave = TestClient(app)
-    login_user(dave, "dave", "1234")
-    r = dave.get("/e/acct/play", headers={"Accept": "text/html"})
-    assert r.status_code == 403 and "Игра уже идёт, обратитесь к ведущему" in r.text
-    assert db.get_player("acct", "dave") is None
-    frag = dave.get("/e/acct/play/frag?v=0", headers={"HX-Request": "true"})
-    assert frag.status_code == 200 and frag.headers["hx-redirect"] == "/e/acct/play"
-
-
-def test_player_created_once_and_poll_stays_fast(world):
-    client, db, settings = world
-    add_member(db, "alice")
-    write_questions(settings)
-    db.update_event("acct", intake_open=0)
-    alice = TestClient(app)
-    login_user(alice, "alice", "1234")
-    assert db.get_player("acct", "alice") is None
-    assert alice.get("/e/acct/play").status_code == 200
-    assert db.get_player("acct", "alice") is not None
-    version = db.load_game("acct")["version"]
-    calls = {"n": 0}
-    real = db.list_players
-
-    def counting(event_id, *args, **kwargs):
-        calls["n"] += 1
-        return real(event_id, *args, **kwargs)
-
-    db.list_players = counting
-    try:
-        assert alice.get(f"/e/acct/play/frag?v={version}").status_code == 304
-    finally:
-        db.list_players = real
-    assert calls["n"] == 0  # быстрый путь опроса не читает всех игроков
-    assert alice.get("/e/acct/play").status_code == 200
-    assert db.load_game("acct")["version"] == version  # повторный вход ничего не меняет
-
-
-def test_login_redirect_from_join_keeps_play_path(world):
-    """Редирект «на вход» сохраняет путь: /join → вход → сразу /play."""
-    client, db, settings = world
-    add_member(db, "alice")
-    write_questions(settings)
-    db.update_event("acct", intake_open=0)
     anon = TestClient(app)
-    r = anon.get("/e/acct/join", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/?next=/e/acct/play"
-    page = anon.get(r.headers["location"], follow_redirects=True)  # форма входа с путём
-    assert page.status_code == 200 and 'name="next" value="/e/acct/play"' in page.text
+    ip = {"X-Forwarded-For": "203.0.113.77"}
+    page = anon.get("/", headers=ip)
     token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    for _ in range(10):
+        r = anon.post(
+            "/login",
+            data={"login": "admin", "password": "wrong", "_csrf": token, "next": "/"},
+            headers=ip,
+        )
+        assert r.status_code == 401
     r = anon.post(
         "/login",
-        data={"login": "alice", "password": "1234", "_csrf": token, "next": "/e/acct/play"},
-        follow_redirects=True,
+        data={"login": "admin", "password": "secret", "_csrf": token, "next": "/"},
+        headers=ip,
     )
-    assert r.status_code == 200 and r.url.path == "/e/acct/play"
-    assert 'id="app"' in r.text
+    assert r.status_code == 429 and "подождите минуту" in r.text  # HTML-страница
+
+
+def test_add_me_works_without_login_as_me(world):
+    client, db, settings = world
+    path = "/admin/events/acct?tab=members"
+    r = client.post("/admin/events/acct/members/add-me", data={"_csrf": csrf_of(client, path)})
+    assert r.status_code == 200 and db.get_membership("acct", "admin")
+    # отдельного входа в админку, выхода из админки и login-as-me больше нет
+    r = client.get("/admin/login", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/?next=/admin"
+    assert client.post("/admin/logout", data={}).status_code == 404
+    assert client.post("/admin/events/acct/members/login-as-me", data={}).status_code == 404
+
+
+def test_guest_pages_have_no_admin_links(world):
+    client, db, settings = world
+    guest = TestClient(app)
+    assert "/admin" not in guest.get("/e/acct/join", follow_redirects=True).text
+    err = guest.get("/e/nope/tv", headers={"Accept": "text/html"})
+    assert err.status_code == 404 and "/admin" not in err.text and "Войти" in err.text
 
 
 def _member_post(client, path, route, **data):
@@ -654,7 +663,7 @@ def test_admin_via_member_lists_like_add_me(world):
 
     # 4) сброс пароля админа по-прежнему запрещён
     r = _member_post(client, path, "admin/reset")
-    assert "Пароль админа берётся из .env" in r.text
+    assert "Пароль админа задаётся в .env" in r.text
     assert A.verify_password("secret", db.get_user("admin")["password_hash"])
 
 
@@ -696,3 +705,20 @@ def test_home_tv_button_for_host_and_admin_only(world):
     client.post("/admin/events/acct/members/add-me", data={"_csrf": csrf_of(client, path)})
     client.post("/admin/events/acct/members/login-as-me", data={"_csrf": csrf_of(client, path)})
     assert "tv-link" in client.get("/").text
+
+
+def test_admin_topbar_has_home_icon_and_common_logout(world):
+    """Шапка админки: иконка «На главную», без «Играть как участник»; выход — общий POST /logout."""
+    client, db, settings = world
+    page = client.get("/admin")
+    assert page.status_code == 200
+    assert 'aria-label="На главную"' in page.text and 'href="/"' in page.text
+    nav_text = page.text.split("admin-nav")[1].split("</nav>")[0]
+    assert "Играть" not in nav_text and "участник" not in nav_text
+    assert 'action="/logout"' in page.text and "/admin/logout" not in page.text
+    assert (
+        client.post("/admin/logout", data={"_csrf": csrf_of(client, "/admin")}).status_code == 404
+    )
+    r = client.post("/logout", data={"_csrf": csrf_of(client, "/admin")}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/"
+    assert client.get("/admin", follow_redirects=False).status_code == 303

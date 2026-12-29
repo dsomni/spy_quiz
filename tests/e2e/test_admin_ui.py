@@ -13,7 +13,7 @@ def test_admin_login_and_members_tab(server):
         context = browser.new_context(viewport={"width": 1366, "height": 900})
         page = context.new_page()
         try:
-            page.goto(f"{server['base']}/admin/login")
+            page.goto(f"{server['base']}/?next=/admin")
             page.get_by_label("Логин").fill("admin")
             page.get_by_label("Пароль").fill("secret")
             page.get_by_role("button", name="Войти").click()

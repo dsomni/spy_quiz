@@ -195,9 +195,9 @@ def test_phone_review_images_fit_and_open_in_dialog(server, browser_type):
     # пульт: миниатюры ≤ 180px, по тапу — dialog
     actx = browser_type.new_context(viewport={"width": 1366, "height": 900})
     ap = actx.new_page()
-    ap.goto(f"{base}/admin/login")
-    ap.fill("input[name=username]", "admin")
-    ap.fill("input[name=password]", "secret")
+    ap.goto(f"{base}/?next=/admin")
+    ap.fill("#login", "admin")
+    ap.fill("#password", "secret")
     ap.get_by_role("button", name="Войти").click()
     ap.wait_for_url(f"{base}/admin")
     ap.goto(f"{base}/e/{EVENT}/host")

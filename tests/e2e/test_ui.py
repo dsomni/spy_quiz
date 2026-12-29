@@ -108,12 +108,12 @@ def test_admin_pages_use_shared_ui_css(server, browser_type):
     base = server["base"]
     ctx = browser_type.new_context(viewport={"width": 1366, "height": 900})
     page = ctx.new_page()
-    page.goto(f"{base}/admin/login")
+    page.goto(f"{base}/?next=/admin")
     css = page.evaluate("() => Array.from(document.styleSheets).map((s) => s.href)")
     assert any(str(h).endswith("/static/ui.css") for h in css), css
     assert _style(page, ".btn-primary", "backgroundColor") != TRANSPARENT
-    page.fill("input[name=username]", "admin")
-    page.fill("input[name=password]", "secret")
+    page.fill("#login", "admin")
+    page.fill("#password", "secret")
     page.get_by_role("button", name="Войти").click()
     page.wait_for_url(f"{base}/admin")
     page.goto(f"{base}/admin/events/mock?tab=members")

@@ -11,16 +11,16 @@
 <script src="/static/admin.js" defer></script>
 </head>
 <body class="admin-body" hx-headers='{"X-CSRF-Token": "{{ v.csrf }}"}'>
+{% from '_nav.html' import home_icon %}
 <a class="skip-link" href="#admin-main">К содержанию</a>
 <header class="admin-topbar">
-  <a class="admin-brand" href="/admin">ЧГК с кротами <span>админка</span></a>
+  <div class="admin-brand-row">{{ home_icon() }}<a class="admin-brand" href="/admin">ЧГК с кротами <span>админка</span></a></div>
   <nav class="admin-nav">
     <a href="/admin">Мероприятия</a>
-    <a href="/">Играть как участник</a>
   </nav>
   <div class="admin-topbar-right">
     <span class="admin-user">{{ v.admin_username }}</span>
-    <form method="post" action="/admin/logout">
+    <form method="post" action="/logout">
       <input type="hidden" name="_csrf" value="{{ v.csrf }}">
       <button class="btn btn-secondary btn-sm" type="submit">Выйти</button>
     </form>

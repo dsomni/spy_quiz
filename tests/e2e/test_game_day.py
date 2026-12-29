@@ -67,9 +67,9 @@ def test_full_game_day(server, browser_type, tmp_path):
     admin = browser_type.new_context(viewport=DESK)
     page = admin.new_page()
     page.set_default_timeout(15000)
-    page.goto(f"{base}/admin/login")
-    page.fill("input[name=username]", "admin")
-    page.fill("input[name=password]", "secret")
+    page.goto(f"{base}/?next=/admin")
+    page.fill("#login", "admin")
+    page.fill("#password", "secret")
     page.get_by_role("button", name="Войти").click()
     page.wait_for_url(f"{base}/admin")
     page.goto(f"{base}/admin")
@@ -103,8 +103,6 @@ def test_full_game_day(server, browser_type, tmp_path):
     page.get_by_role("button", name="Добавить меня участником").click()
     page.wait_for_load_state()
     _shot(page, "03-admin-members", full=True)
-    page.get_by_role("button", name="Войти как участник").click()
-    page.wait_for_url(f"{base}/")
 
     # ---------- игроки: вопросы ----------
     image = tmp_path / "q.png"

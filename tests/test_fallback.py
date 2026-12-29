@@ -23,11 +23,11 @@ ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
 
 
 def admin_login(client):
-    page = client.get("/admin/login")
+    page = client.get("/")
     token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
     r = client.post(
-        "/admin/login",
-        data={"username": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
+        "/login",
+        data={"login": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
         follow_redirects=False,
     )
     assert r.status_code == 303, r.text

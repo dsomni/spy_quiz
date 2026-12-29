@@ -28,11 +28,11 @@ def world(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(config, "settings", settings)
     with TestClient(app) as client:
-        page = client.get("/admin/login")
+        page = client.get("/")
         token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
         r = client.post(
-            "/admin/login",
-            data={"username": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
+            "/login",
+            data={"login": "admin", "password": "secret", "_csrf": token, "next": "/admin"},
             follow_redirects=False,
         )
         assert r.status_code == 303

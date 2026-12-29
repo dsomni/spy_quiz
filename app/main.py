@@ -332,32 +332,21 @@ def create_app() -> FastAPI:
                 ),
                 status_code=429,
             )
-        admin_login = (settings().admin_username or "").lower()
-        admin_password = settings().admin_password or ""
+        # Единый вход: админ — обычный пользователь с логином ADMIN_USERNAME; его пароль
+        # сверяется с ADMIN_PASSWORD из .env (хэш в users синхронизируется), остальные — по БД.
+        admin_login = admin_login_name()
         if admin_login and login_norm == admin_login:
-            if not secrets.compare_digest(password.encode(), admin_password.encode()):
-                login_failed(key)
-                return page(
-                    "login.html",
-                    user_view(
-                        request,
-                        error="Неверный логин или пароль.",
-                        next=safe_user_next(next),
-                    ),
-                    status_code=401,
-                )
+            ok = settings().admin_configured and secrets.compare_digest(
+                password.encode(), (settings().admin_password or "").encode()
+            )
+            if ok:
+                with G.LOCK:
+                    A.ensure_admin_user(db(), login_norm, settings().admin_password or "")
+        else:
             with G.LOCK:
-                A.ensure_admin_user(db(), login_norm, admin_password)
-            login_ok(key)
-            # Админ входит как участник: admin-флаг здесь не ставится. Уже открытая админская
-            # сессия сохраняется (это тот же человек), иначе сессия подменяется на «только user».
-            if not request.session.get("admin"):
-                rotate_session(request)
-            request.session["user"] = login_norm
-            return RedirectResponse(safe_user_next(next), status_code=303)
-        with G.LOCK:
-            user = db().get_user(login_norm)
-        if not A.verify_password(password, user["password_hash"] if user else None):
+                user = db().get_user(login_norm)
+            ok = A.verify_password(password, user["password_hash"] if user else None)
+        if not ok:
             login_failed(key)
             return page(
                 "login.html",
@@ -365,12 +354,7 @@ def create_app() -> FastAPI:
                 status_code=401,
             )
         login_ok(key)
-        if request.session.get("admin"):
-            # сессия админа, который входит другим логином: идентичность меняется — админа снимаем
-            request.session.clear()
-            request.session["csrf_token"] = secrets.token_urlsafe(32)
-        else:
-            rotate_session(request)
+        rotate_session(request)  # смена идентичности: сессия очищается, CSRF перевыпускается
         request.session["user"] = login_norm
         return RedirectResponse(safe_user_next(next), status_code=303)
 
@@ -380,17 +364,7 @@ def create_app() -> FastAPI:
         request.session.clear()
         return RedirectResponse("/", status_code=303)
 
-    # ---------- админка ----------
-    class AdminLoginRequired(Exception):
-        def __init__(self, next_url: str):
-            self.next_url = next_url
-
-    @app.exception_handler(AdminLoginRequired)
-    async def _admin_login_required(request: Request, exc: AdminLoginRequired):
-        return RedirectResponse(
-            f"/admin/login?next={quote(exc.next_url, safe='/')}", status_code=303
-        )
-
+    # ---------- общие проверки ----------
     class UserLoginRequired(Exception):
         def __init__(self, next_url: str):
             self.next_url = next_url
@@ -407,19 +381,17 @@ def create_app() -> FastAPI:
         request.session.clear()
         request.session["csrf_token"] = secrets.token_urlsafe(32)
 
-    def is_real_admin(request: Request) -> bool:
-        """Флаг admin действителен, только пока в сессии нет чужого пользователя."""
-        if not request.session.get("admin"):
-            return False
-        user = current_user(request)
-        return not user or user == admin_login_name()
+    def is_admin(request: Request) -> bool:
+        """Админ — вошедший пользователь с логином ADMIN_USERNAME (права вычисляются на запрос:
+        смена ADMIN_USERNAME в .env сразу лишает прав прежнего логина)."""
+        return bool(settings().admin_configured) and current_user(request) == admin_login_name()
 
     def is_host(request: Request, ev: dict) -> bool:
-        """Ведущий мероприятия: назначенный host_login или настоящий админ (по умолчанию)."""
+        """Ведущий мероприятия: назначенный host_login или админ (по умолчанию)."""
         user = current_user(request)
         if ev.get("host_login") and user and user == ev["host_login"]:
             return True
-        return is_real_admin(request)
+        return is_admin(request)
 
     def nav_context(request: Request, event_id: str | None) -> dict:
         """Данные шапки и навигации: кто вошёл, настоящий ли админ, ведущий/участник мероприятия."""
@@ -433,7 +405,7 @@ def create_app() -> FastAPI:
         return {
             "user": user,
             "csrf": csrf_token(request),
-            "is_admin": is_real_admin(request),
+            "is_admin": is_admin(request),
             "nav": {"is_host": host, "is_member": member},
         }
 
@@ -444,17 +416,8 @@ def create_app() -> FastAPI:
             request.session["csrf_token"] = token
         return token
 
-    def check_csrf(request: Request, token: str | None) -> None:
-        expected = request.session.get("csrf_token") or ""
-        if (
-            not expected
-            or not token
-            or not secrets.compare_digest(token.encode(), expected.encode())
-        ):
-            raise HTTPException(403, "неверный CSRF-токен")
-
-    def check_session_csrf(request: Request, token: str | None = None) -> None:
-        """CSRF для сессионных POST: заголовок X-CSRF-Token или поле _csrf."""
+    def check_csrf(request: Request, token: str | None = None) -> None:
+        """Единый CSRF для всех POST: заголовок X-CSRF-Token или поле _csrf."""
         expected = request.session.get("csrf_token") or ""
         provided = request.headers.get("x-csrf-token") or (token or "")
         if (
@@ -482,7 +445,7 @@ def create_app() -> FastAPI:
         v = dict(kwargs)
         v["csrf"] = csrf_token(request)
         v["user"] = current_user(request)
-        v["is_admin"] = is_real_admin(request)
+        v["is_admin"] = is_admin(request)
         v["admin_username"] = settings().admin_username or ""
         v["flash"] = request.session.pop("_flash", [])
         return v
@@ -539,7 +502,7 @@ def create_app() -> FastAPI:
                 "user": current_user(request),
                 "next": request_target(request) if status_code in (401, 403) else "",
                 "csrf": csrf_token(request),
-                "is_admin": is_real_admin(request),
+                "is_admin": is_admin(request),
             },
             status_code=status_code,
         )
@@ -882,22 +845,17 @@ def create_app() -> FastAPI:
         return RedirectResponse(f"/e/{ev['id']}/questions", status_code=303)
 
     def require_admin(request: Request) -> None:
+        """Админка: гость идёт на вход (с путём), вошедший не-админ получает 403 «Нет доступа»."""
         if not settings().admin_configured:
             raise HTTPException(
                 503, "Админка не настроена: задайте ADMIN_USERNAME и ADMIN_PASSWORD."
             )
-        if not is_real_admin(request):
-            next_url = request.url.path
+        if not current_user(request):
             if request.headers.get("HX-Request") == "true":
-                raise HTTPException(
-                    401,
-                    "Требуется вход",
-                    headers={"HX-Redirect": f"/admin/login?next={quote(next_url, safe='/')}"},
-                )
-            raise AdminLoginRequired(next_url)
-
-    def safe_next(value: str) -> str:
-        return value if value.startswith("/admin") and not value.startswith("//") else "/admin"
+                raise login_redirect(request)
+            raise UserLoginRequired(request_target(request))
+        if not is_admin(request):
+            raise HTTPException(403, "Нет доступа: требуется учётная запись администратора")
 
     throttle = A.LoginThrottle()
 
@@ -918,71 +876,9 @@ def create_app() -> FastAPI:
         throttle.ok(key)
 
     @app.get("/admin/login", response_class=HTMLResponse)
-    def admin_login_page(request: Request, next: str = "/admin", error: str = ""):
-        if not settings().admin_configured:
-            return page(
-                "admin_login.html",
-                admin_view(
-                    request,
-                    error="Админка не настроена: задайте ADMIN_USERNAME и ADMIN_PASSWORD.",
-                    next="/admin",
-                    disabled=True,
-                ),
-                status_code=503,
-            )
-        if is_real_admin(request):
-            return RedirectResponse(safe_next(next), status_code=303)
-        return page("admin_login.html", admin_view(request, error=error, next=next, disabled=False))
-
-    @app.post("/admin/login")
-    def admin_login(
-        request: Request,
-        username: str = Form(""),
-        password: str = Form(""),
-        csrf: str = Form("", alias="_csrf"),
-        next: str = Form("/admin"),
-    ):
-        if not settings().admin_configured:
-            raise HTTPException(503, "Админка не настроена")
-        check_csrf(request, csrf)
-        ip = client_ip(request)
-        key = f"admin:{ip}"
-        if login_blocked(key):
-            return page(
-                "admin_login.html",
-                admin_view(
-                    request,
-                    error="Слишком много попыток, подождите минуту",
-                    next=next,
-                    disabled=False,
-                ),
-                status_code=429,
-            )
-        ok_user = secrets.compare_digest(
-            username.encode(), (settings().admin_username or "").encode()
-        )
-        ok_pass = secrets.compare_digest(
-            password.encode(), (settings().admin_password or "").encode()
-        )
-        if not (ok_user and ok_pass):
-            login_failed(key)
-            return page(
-                "admin_login.html",
-                admin_view(request, error="Неверный логин или пароль.", next=next, disabled=False),
-                status_code=401,
-            )
-        login_ok(key)
-        request.session.clear()
-        request.session["admin"] = True
-        request.session["csrf_token"] = secrets.token_urlsafe(32)
-        request.session["preview_unlocked"] = 0
-        return RedirectResponse(safe_next(next), status_code=303)
-
-    @app.post("/admin/logout")
-    def admin_logout(request: Request, csrf: str = Form("", alias="_csrf")):
-        check_csrf(request, csrf)
-        request.session.clear()
-        return RedirectResponse("/admin/login", status_code=303)
+    def admin_login_legacy():
+        """Отдельного входа в админку нет: админ входит на "/" — редирект для старых закладок."""
+        return RedirectResponse("/?next=/admin", status_code=303)
 
     @app.get("/admin", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
     def admin_events(request: Request):
@@ -1476,7 +1372,7 @@ def create_app() -> FastAPI:
                     if db().get_membership(event_id, login_norm) is None:
                         continue
                     if login_norm == (settings().admin_username or "").lower():
-                        flash(request, "Пароль админа берётся из .env и не сбрасывается", "bad")
+                        flash(request, "Пароль админа задаётся в .env и не сбрасывается", "bad")
                         continue
                     password = A.generate_password()
                     if db().get_user(login_norm) is None:
@@ -1567,7 +1463,7 @@ def create_app() -> FastAPI:
             if db().get_membership(event_id, login_norm) is None:
                 raise HTTPException(404, "участник не найден")
             if login_norm == (settings().admin_username or "").lower():
-                flash(request, "Пароль админа берётся из .env и не сбрасывается", "bad")
+                flash(request, "Пароль админа задаётся в .env и не сбрасывается", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
             password = A.generate_password()
             if db().get_user(login_norm) is None:
@@ -1598,7 +1494,7 @@ def create_app() -> FastAPI:
                 if db().get_membership(event_id, login_norm) is None:
                     continue
                 if login_norm == (settings().admin_username or "").lower():
-                    flash(request, "Пароль админа берётся из .env и не сбрасывается", "bad")
+                    flash(request, "Пароль админа задаётся в .env и не сбрасывается", "bad")
                     continue
                 password = A.generate_password()
                 if db().get_user(login_norm) is None:
@@ -1657,23 +1553,6 @@ def create_app() -> FastAPI:
             _add_member(ev, admin_login, 0, 10, 4, "digits")  # та же логика, что и в списках
             flash(request, "Вы добавлены участником. Пароль — из .env.", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-
-    @app.post("/admin/events/{event_id}/members/login-as-me")
-    def admin_member_login_as_me(
-        request: Request, event_id: str, csrf: str = Form("", alias="_csrf")
-    ):
-        require_admin(request)
-        check_csrf(request, csrf)
-        admin_login = (settings().admin_username or "").lower()
-        if not admin_login:
-            raise HTTPException(503, "Админка не настроена")
-        with G.LOCK:
-            event(event_id)
-            if db().get_membership(event_id, admin_login) is None:
-                flash(request, "Сначала добавьте себя участником", "bad")
-                return RedirectResponse(f"/admin/events/{event_id}?tab=members", status_code=303)
-        request.session["user"] = admin_login
-        return RedirectResponse("/", status_code=303)
 
     @app.post("/admin/events/{event_id}/host")
     def admin_set_host(
@@ -1893,7 +1772,7 @@ def create_app() -> FastAPI:
     # ---------- экраны ----------
     def require_host_session(request: Request, event_id: str) -> dict:
         """Ведущий accounts-мероприятия: host_login или настоящий админ (ТЗ 10)."""
-        if not current_user(request) and not request.session.get("admin"):
+        if not current_user(request):
             if request.headers.get("HX-Request") == "true":
                 raise login_redirect(request)
             raise UserLoginRequired(request_target(request))
@@ -1959,7 +1838,7 @@ def create_app() -> FastAPI:
     async def host_session_cmd(event_id: str, cmd: str, request: Request, v: int = -1):
         require_host_session(request, event_id)
         form = {k: val for k, val in (await request.form()).items() if val not in (None, "")}
-        check_session_csrf(request, str(form.get("_csrf", "")))
+        check_csrf(request, str(form.get("_csrf", "")))
         try:
             ctx = nav_context(request, event_id)
             return await run_in_threadpool(do_host_core, event_id, cmd, form, v, ctx)
@@ -1998,7 +1877,7 @@ def create_app() -> FastAPI:
     @app.post("/e/{event_id}/host/fallback")
     def host_session_fallback_regen(event_id: str, request: Request):
         require_host_session(request, event_id)
-        check_session_csrf(request)
+        check_csrf(request)
         if request.headers.get("HX-Request") == "true":
             with G.LOCK:
                 error = None
@@ -2076,7 +1955,7 @@ def create_app() -> FastAPI:
     async def play_answer(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         form = await request.form()
-        check_session_csrf(request, str(form.get("_csrf", "")))
+        check_csrf(request, str(form.get("_csrf", "")))
         ctx = nav_context(request, event_id)
         return await run_in_threadpool(do_player, event_id, user, "answer", dict(form), v, ctx)
 
@@ -2084,14 +1963,14 @@ def create_app() -> FastAPI:
     async def play_accuse(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
         form = await request.form()
-        check_session_csrf(request, str(form.get("_csrf", "")))
+        check_csrf(request, str(form.get("_csrf", "")))
         ctx = nav_context(request, event_id)
         return await run_in_threadpool(do_player, event_id, user, "accuse", dict(form), v, ctx)
 
     @app.post("/e/{event_id}/play/skip")
     def play_skip(event_id: str, request: Request, v: int = -1):
         _, user = require_member(request, event_id)
-        check_session_csrf(request)
+        check_csrf(request)
         return do_player(event_id, user, "skip", {}, v, nav_context(request, event_id))
 
     # ---------- форма вопросов участника (ТЗ 7) ----------

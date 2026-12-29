@@ -160,7 +160,7 @@
 
 <section class="panel">
   <h2>Ведущий</h2>
-  <p class="muted">Ведущий видит ответы обеих команд и сам их отмечает.</p>
+  <p class="muted">Ведущий видит ответы обеих команд и сам их отмечает. По умолчанию ведущий — администратор.</p>
   <form method="post" action="/admin/events/{{ v.event.id }}/host" class="inline-form">
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <select name="host_login" aria-label="Ведущий">
@@ -171,7 +171,7 @@
   </form>
   <div class="admin-actions">
     <form method="post" action="/admin/events/{{ v.event.id }}/members/add-me" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Добавить меня участником</button></form>
-    <form method="post" action="/admin/events/{{ v.event.id }}/members/login-as-me" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-secondary" type="submit">Войти как участник</button></form>
+    <span class="muted">Пароль админа — из .env; вход общий, на главной.</span>
   </div>
 </section>
 

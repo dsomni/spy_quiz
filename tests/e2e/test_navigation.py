@@ -41,9 +41,9 @@ def test_host_header_and_play_host_switch(server, browser_type):
     ctx = browser_type.new_context(viewport={"width": 1366, "height": 900})
     page = ctx.new_page()
     page.set_default_timeout(12000)
-    page.goto(f"{base}/admin/login")
-    page.fill("input[name=username]", "admin")
-    page.fill("input[name=password]", "secret")
+    page.goto(f"{base}/?next=/admin")
+    page.fill("#login", "admin")
+    page.fill("#password", "secret")
     page.get_by_role("button", name="Войти").click()
     page.wait_for_url(f"{base}/admin")
     page.goto(f"{base}/e/mock/host")
@@ -59,8 +59,7 @@ def test_host_header_and_play_host_switch(server, browser_type):
     page.goto(f"{base}/admin/events/mock?tab=members")
     page.get_by_role("button", name="Добавить меня участником").click()
     page.wait_for_load_state()
-    page.get_by_role("button", name="Войти как участник").click()
-    page.wait_for_url(f"{base}/")
+    page.goto(base + "/")
     cards = page.locator(".event-card", has_text="Моковое")
     assert cards.get_by_role("link", name="Ведущий").count() == 1
     assert cards.get_by_role("link", name="Играть").count() == 1

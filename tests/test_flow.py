@@ -15,12 +15,12 @@ SECRET_ANSWERS = ("3600", "Меркурий", "Оттава", "Кленовый 
 
 
 def login(client, username="admin", password="secret"):
-    page = client.get("/admin/login")
+    page = client.get("/")
     assert page.status_code == 200, page.text
     token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
     r = client.post(
-        "/admin/login",
-        data={"username": username, "password": password, "_csrf": token, "next": "/admin"},
+        "/login",
+        data={"login": username, "password": password, "_csrf": token, "next": "/admin"},
         follow_redirects=False,
     )
     assert r.status_code == 303, r.text
@@ -43,14 +43,15 @@ def login_user(client, login_name, password="1234"):
     assert r.status_code == 303, r.text
 
 
-def session_csrf(client, path="/e/mock/play"):
+def session_csrf(client, path="/e/mock/host"):
+    """CSRF из страницы: по умолчанию пульт (ведущий), для игроков передавайте /e/mock/play."""
     page = client.get(path)
     assert page.status_code == 200, page.text
     return re.findall(r'name="csrf-token" content="([^"]+)"', page.text)[0]
 
 
-def csrf_header(client):
-    return {"X-CSRF-Token": session_csrf(client)}
+def csrf_header(client, path="/e/mock/host"):
+    return {"X-CSRF-Token": session_csrf(client, path)}
 
 
 def user_client(login_name):
@@ -80,6 +81,9 @@ def world(tmp_path, monkeypatch):
         # одна сессия — одна роль: client — только админ (ведущий по умолчанию);
         # игроки — отдельные клиенты
         yield client, app.state.db
+
+
+PLAY = "/e/mock/play"
 
 
 def host_cmd(client, cmd, **data):
@@ -117,12 +121,12 @@ def play_question(client):
 
 def test_admin_requires_login_for_browser_and_htmx(world):
     client, db = world
-    client.post("/admin/logout", data={"_csrf": csrf(client)}, follow_redirects=False)
+    client.post("/logout", data={"_csrf": csrf(client)}, follow_redirects=False)
     for path in ("/admin", "/admin/events/mock", "/admin/events/mock/fallback/game.html"):
         r = client.get(path, follow_redirects=False)
-        assert r.status_code == 303 and r.headers["location"].startswith("/admin/login"), path
+        assert r.status_code == 303 and r.headers["location"] == f"/?next={path}", path
     r = client.get("/admin", headers={"HX-Request": "true"}, follow_redirects=False)
-    assert r.status_code == 401 and r.headers["HX-Redirect"].startswith("/admin/login")
+    assert r.status_code == 401 and r.headers["HX-Redirect"] == "/?next=/admin"
 
 
 def test_admin_post_requires_csrf(world):
@@ -132,21 +136,21 @@ def test_admin_post_requires_csrf(world):
 
 def test_admin_login_rate_limit(world):
     client, db = world
-    client.post("/admin/logout", data={"_csrf": csrf(client)}, follow_redirects=False)
+    client.post("/logout", data={"_csrf": csrf(client)}, follow_redirects=False)
     ip = "203.0.113.9"
-    page = client.get("/admin/login", headers={"X-Forwarded-For": ip})
+    page = client.get("/", headers={"X-Forwarded-For": ip})
     token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
     for _ in range(10):
         r = client.post(
-            "/admin/login",
-            data={"username": "admin", "password": "wrong", "_csrf": token, "next": "/admin"},
+            "/login",
+            data={"login": "admin", "password": "wrong", "_csrf": token, "next": "/admin"},
             headers={"X-Forwarded-For": ip},
             follow_redirects=False,
         )
         assert r.status_code == 401
     r = client.post(
-        "/admin/login",
-        data={"username": "admin", "password": "wrong", "_csrf": token, "next": "/admin"},
+        "/login",
+        data={"login": "admin", "password": "wrong", "_csrf": token, "next": "/admin"},
         headers={"X-Forwarded-For": ip},
         follow_redirects=False,
     )
@@ -208,16 +212,18 @@ def test_admin_disabled_returns_503(tmp_path, monkeypatch):
     from app.main import create_app
 
     with TestClient(create_app()) as client:
-        r = client.get("/admin/login")
+        r = client.get("/admin", headers={"Accept": "text/html"})
         assert r.status_code == 503 and "ADMIN_USERNAME" in r.text
+        r = client.get("/", headers={"Accept": "text/html"})
+        assert r.status_code == 200 and "Вход участника" in r.text  # вход работает и без админа
 
 
 def test_non_ascii_wrong_login_is_safe(world):
     client, db = world
     token = csrf(client)
     r = client.post(
-        "/admin/login",
-        data={"username": "Админ", "password": "Пароль", "_csrf": token, "next": "/admin"},
+        "/login",
+        data={"login": "Админ", "password": "Пароль", "_csrf": token, "next": "/admin"},
         follow_redirects=False,
     )
     assert r.status_code == 401
@@ -240,7 +246,7 @@ def test_full_mock_game_over_http(world):
     host_cmd(client, "start_round")
     assert phase_of(client) == "Q_DISCUSS"
     for c in (u1, u2):
-        r = c.post("/e/mock/play/answer", data={"text": "ответ"}, headers=csrf_header(c))
+        r = c.post("/e/mock/play/answer", data={"text": "ответ"}, headers=csrf_header(c, PLAY))
         assert r.status_code == 200, r.text
     host_cmd(client, "skip_question")
     assert phase_of(client) == "Q_WAIT"
@@ -255,10 +261,10 @@ def test_full_mock_game_over_http(world):
     r = u1.post(
         "/e/mock/play/accuse",
         data={"question": q_m.group(1), "suspect": "u3"},
-        headers=csrf_header(u1),
+        headers=csrf_header(u1, PLAY),
     )
     assert "Принято" in r.text, r.text
-    u2.post("/e/mock/play/skip", headers=csrf_header(u2))
+    u2.post("/e/mock/play/skip", headers=csrf_header(u2, PLAY))
     host_cmd(client, "to_review")
     assert phase_of(client) == "REVIEW"
     for _ in range(4):
@@ -315,12 +321,12 @@ def test_answer_grace_after_deadline_over_http(world):
     r = u1.post(
         "/e/mock/play/answer",
         data={"text": "перед сиреной"},
-        headers=csrf_header(u1),
+        headers=csrf_header(u1, PLAY),
     )
     assert r.status_code == 200 and "Сохранено" in r.text, r.text
     assert phase_of(client) == "Q_ANSWER"
     db.save_game("mock", **{**row, "phase": "Q_ANSWER", "deadline_ts": time.time() - 2.5})
-    r = u1.post("/e/mock/play/answer", data={"text": "поздно"}, headers=csrf_header(u1))
+    r = u1.post("/e/mock/play/answer", data={"text": "поздно"}, headers=csrf_header(u1, PLAY))
     assert "сейчас нельзя" in r.text and phase_of(client) == "Q_WAIT"
 
 
@@ -394,7 +400,7 @@ def test_state_snapshot_written_after_commands_and_served(world):
     r = u1.post(
         "/e/mock/play/accuse",
         data={"question": 1, "suspect": "u3"},
-        headers=csrf_header(u1),
+        headers=csrf_header(u1, PLAY),
     )
     assert "Принято" in r.text
     assert json.loads(path.read_text(encoding="utf-8"))["slips"] == {

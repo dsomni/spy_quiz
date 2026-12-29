@@ -28,13 +28,13 @@ def _free_port() -> int:
 
 
 def _login(client) -> None:
-    html = client.get("/admin/login").text
+    html = client.get("/").text  # единый вход: админ входит на "/"
     m = re.search(r'name="_csrf" value="([^"]+)"', html)
     assert m is not None, html[:200]
     r = client.post(
-        "/admin/login",
+        "/login",
         data={
-            "username": ADMIN_USER,
+            "login": ADMIN_USER,
             "password": ADMIN_PASS,
             "_csrf": m.group(1),
             "next": "/admin",

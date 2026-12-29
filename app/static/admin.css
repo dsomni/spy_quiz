@@ -32,6 +32,7 @@ code { background: var(--admin-panel-2); padding: .1em .35em; border-radius: 5px
   gap: 16px; padding: 12px clamp(16px, 3vw, 32px); background: #0f1726ee; backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--admin-line);
 }
+.admin-brand-row { display: flex; align-items: center; gap: 10px; }
 .admin-brand { color: var(--admin-text); text-decoration: none; font-weight: 800; font-size: 1.1rem; letter-spacing: .01em; }
 .admin-brand span { color: var(--admin-accent); font-weight: 600; }
 .admin-topbar-right { display: flex; align-items: center; gap: 12px; }

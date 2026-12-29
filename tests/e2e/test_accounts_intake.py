@@ -43,9 +43,9 @@ def test_accounts_intake_end_to_end(server, browser_type, tmp_path):
     _shot(page, "01-login")
 
     # --- админ: вход и создание accounts-мероприятия ---
-    page.goto(base + "/admin/login")
-    page.fill("input[name=username]", "admin")
-    page.fill("input[name=password]", "secret")
+    page.goto(base + "/?next=/admin")
+    page.fill("#login", "admin")
+    page.fill("#password", "secret")
     page.get_by_role("button", name="Войти").click()
     page.wait_for_url(base + "/admin")
     page.goto(base + "/admin/new")
@@ -208,14 +208,14 @@ def _admin_client(base):
     import httpx
 
     client = httpx.Client(base_url=base, follow_redirects=False, timeout=20)
-    html = client.get("/admin/login").text
+    html = client.get("/").text
     match = re.search(r'name="_csrf" value="([^"]+)"', html)
     assert match is not None, html[:200]
     token = match.group(1)
     r = client.post(
-        "/admin/login",
+        "/login",
         data={
-            "username": "admin",
+            "login": "admin",
             "password": "secret",
             "_csrf": token,
             "next": "/admin",

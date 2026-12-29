@@ -14,9 +14,9 @@ def _login_user(page, base, login, password):
 
 
 def _login_admin(page, base):
-    page.goto(f"{base}/admin/login")
-    page.fill("input[name=username]", "admin")
-    page.fill("input[name=password]", "secret")
+    page.goto(f"{base}/?next=/admin")
+    page.fill("#login", "admin")
+    page.fill("#password", "secret")
     page.get_by_role("button", name="Войти").click()
     page.wait_for_url(f"{base}/admin")
 

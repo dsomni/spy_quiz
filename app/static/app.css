@@ -290,7 +290,6 @@ dialog article h2 { margin-top: 0.8em; }
 .join-form { display: grid; gap: 10px; width: min(100%, 360px); margin-top: 16px; text-align: left; }
 .join-form label { font-weight: 600; }
 .join-form input { width: 100%; font-size: 1.1rem; }
-.admin-entry { display: flex; gap: 10px 14px; align-items: center; justify-content: space-between; flex-wrap: wrap; width: min(100%, 360px); margin: 16px 0 0; }
 
 /* пульт ведущего */
 .host-app { padding: 0 16px 16px; max-width: 1200px; margin: 0 auto; }

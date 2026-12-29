@@ -58,13 +58,13 @@ def world(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(config, "settings", settings)
     with TestClient(app) as client:
-        page = client.get("/admin/login")
+        page = client.get("/")
         token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
         assert (
             client.post(
-                "/admin/login",
+                "/login",
                 data={
-                    "username": "admin",
+                    "login": "admin",
                     "password": "secret",
                     "_csrf": token,
                     "next": "/admin",
@@ -82,10 +82,12 @@ def world(tmp_path, monkeypatch):
 
 def test_html_error_page_for_browser_and_json_for_htmx(world):
     client, db, settings = world
-    r = client.get("/e/nope/tv", headers=HTML)
+    anon = TestClient(app)
+    r = anon.get("/e/nope/tv", headers=HTML)
     assert r.status_code == 404 and "text/html" in r.headers["content-type"]
     assert "Не найдено" in r.text and "На главную" in r.text and "Войти" in r.text
     assert "мероприятие не найдено" in r.text
+    assert "/admin" not in r.text  # страница ошибки гостя не знает про админку
     r = client.get("/e/nope/tv", headers={"HX-Request": "true"})
     assert r.status_code == 404 and r.json() == {"detail": "мероприятие не найдено"}
     r = client.get("/e/nope/tv/frag", headers=HTML)  # опрос — всегда без HTML-страницы
