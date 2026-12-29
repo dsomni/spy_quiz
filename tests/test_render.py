@@ -344,7 +344,10 @@ def test_recap_shows_one_question_per_screen_and_summary_as_own_step(world):
         assert q2.answer_html in page and q1.answer_html not in page
         g.step = total - 1  # последний вопрос — всё ещё без сводки
         page = html(role, tpl, login)
-        assert page.count('<article class="recap-grid recap-item">') == 1 and "Сводка обвинений" not in page
+        assert (
+            page.count('<article class="recap-grid recap-item">') == 1
+            and "Сводка обвинений" not in page
+        )
         g.step = total  # сводка — отдельный экран
         page = html(role, tpl, login)
         assert page.count('<article class="recap-grid recap-item">') == 0 and "Эталон" not in page

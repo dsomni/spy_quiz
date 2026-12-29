@@ -66,7 +66,7 @@ def test_question_points_components_and_invariant():
     # q1: команда 2 ответила -> +1 игрокам 3,4,5; автор 1 не ответил, соперник ответил -> +2;
     # u2 верно обвинил автора 1: +3 u2, -2 u1
     assert p1 == {1: 0, 2: 3, 3: 1, 4: 1, 5: 1}
-    sums = {p.id: 0 for p in PLAYERS}
+    sums: dict[int, float] = {p.id: 0 for p in PLAYERS}
     for q in qs:
         for pid, points in question_points(PLAYERS, qs, marks, acc, q).items():
             sums[pid] += points

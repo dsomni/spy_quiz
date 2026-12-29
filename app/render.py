@@ -113,9 +113,7 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
         if p.team in (1, 2)
     ]
     by_login = {p.login: i for i, p in enumerate(g.active_players(), start=1) if p.team in (1, 2)}
-    questions = [
-        scoring.Question(q.id, by_login.get(q.author), q.round) for q in g.data.questions
-    ]
+    questions = [scoring.Question(q.id, by_login.get(q.author), q.round) for q in g.data.questions]
     accusations = [
         scoring.Accusation(a.round, a.question_id, by_login[a.accuser], by_login[a.suspect])
         for a in g.accusations
@@ -151,7 +149,12 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
                     bool(g.marks.get((q.id, author.team))),
                     bool(g.marks.get((q.id, 2 if author.team == 1 else 1))),
                 )
-                if author and author.team in (1, 2) and (q.id, 1) in g.marks and (q.id, 2) in g.marks
+                if (
+                    author
+                    and author.team in (1, 2)
+                    and (q.id, 1) in g.marks
+                    and (q.id, 2) in g.marks
+                )
                 else 0
             )
             points = scoring.question_points(players, questions, g.marks, accusations, sq)
@@ -160,7 +163,9 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
                     {
                         "login": login,
                         "points": int(points[i]),
-                        "team": next((p.team for p in g.active_players() if p.login == login), None),
+                        "team": next(
+                            (p.team for p in g.active_players() if p.login == login), None
+                        ),
                         "team_name": g.teams.get(
                             next((p.team for p in g.active_players() if p.login == login), 0), ""
                         ),
@@ -168,7 +173,7 @@ def _recap_view(g: Game, urls: dict[str, str]) -> dict:
                     for login, i in by_login.items()
                     if points.get(i, 0) != 0
                 ),
-                key=lambda r: (-r["points"], r["login"]),
+                key=lambda r: (-int(r["points"] or 0), str(r["login"])),
             )
             rows = []
             for a in g.accusations:

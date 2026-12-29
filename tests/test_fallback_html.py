@@ -1178,7 +1178,10 @@ def _overflow(page, selector):
                 return {top: r.top, left: r.left, bottom: r.bottom, right: r.right,
                         w: r.width, h: r.height, vw: innerWidth, vh: innerHeight};
             });
-            return {sh: el.scrollHeight, ch: el.clientHeight, sw: el.scrollWidth, cw: el.clientWidth, imgs};
+            return {
+                sh: el.scrollHeight, ch: el.clientHeight,
+                sw: el.scrollWidth, cw: el.clientWidth, imgs
+            };
         }""",
         selector,
     )
