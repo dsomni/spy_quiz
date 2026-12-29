@@ -14,9 +14,11 @@ from urllib.parse import quote
 
 import segno
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.sessions import SessionMiddleware
 
 from . import accounts as A
@@ -177,6 +179,13 @@ def create_app() -> FastAPI:
                 g.version,
             )
         return g
+
+    def load_ticked_ready(event_id: str) -> G.Game:
+        """Игра для скачиваемых ответов (CSV/state.json): без questions.json — 409, а не 500."""
+        try:
+            return load_ticked(event_id)
+        except service.RuleError as e:
+            raise HTTPException(409, "Вопросы ещё собираются") from e
 
     def do_host_core(
         event_id: str, cmd: str, args: dict, v_param: int | None, ctx: dict
@@ -465,6 +474,89 @@ def create_app() -> FastAPI:
         v["flash"] = request.session.pop("_flash", [])
         return v
 
+    def wants_html_error(request: Request) -> bool:
+        """Страница ошибки вместо JSON: браузерный запрос (не htmx/fetch, не опрос /frag)."""
+        if request.headers.get("hx-request") == "true":
+            return False
+        if request.headers.get("x-requested-with") == "fetch":
+            return False
+        if request.url.path.endswith("/frag"):
+            return False
+        return "text/html" in request.headers.get("accept", "")
+
+    ERROR_TITLES = {
+        400: "Некорректный запрос",
+        401: "Нужен вход",
+        403: "Доступ запрещён",
+        404: "Не найдено",
+        405: "Не поддерживается",
+        409: "Сейчас нельзя",
+        413: "Файл слишком большой",
+        422: "Некорректные данные",
+        429: "Слишком много попыток",
+        500: "Ошибка сервера",
+        503: "Недоступно",
+    }
+
+    def error_message(request: Request, detail: str) -> str:
+        """Человеческие тексты для типовых ошибок (остальные — как есть)."""
+        event_id = request.path_params.get("event_id", "")
+        detail = detail or ""
+        if "приём вопросов ещё открыт" in detail:
+            link = f"/e/{event_id}/questions" if event_id else "/"
+            return f'Приём вопросов ещё идёт, заполните вопросы: <a href="{link}">к вопросам</a>.'
+        if "вы не участник" in detail:
+            return "Вас нет в списке участников этого мероприятия. Обратитесь к организатору."
+        if "итоги ещё не подведены" in detail:
+            return "Итоги ещё не готовы."
+        if "вы не ведущий" in detail:
+            return "Пульт доступен ведущему мероприятия и администратору."
+        return escape(detail)
+
+    def error_page(request: Request, status_code: int, detail: str) -> HTMLResponse:
+        message = error_message(request, detail)
+        if status_code == 422:
+            message = "Проверьте поля формы: некоторые данные заполнены неверно."
+        return page(
+            "error.html",
+            {
+                "title": ERROR_TITLES.get(status_code, f"Ошибка {status_code}"),
+                "status_code": status_code,
+                "message": message,
+                "user": current_user(request),
+                "next": request_target(request) if status_code in (401, 403) else "",
+                "csrf": csrf_token(request),
+                "is_admin": is_real_admin(request),
+            },
+            status_code=status_code,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_error(request: Request, exc: StarletteHTTPException):
+        if wants_html_error(request) and exc.status_code not in (301, 302, 303, 304):
+            return error_page(request, exc.status_code, str(exc.detail))
+        return JSONResponse(
+            {"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_error(request: Request, exc: RequestValidationError):
+        if wants_html_error(request):
+            return error_page(request, 422, "")
+        return JSONResponse({"detail": exc.errors()}, status_code=422)
+
+    def login_redirect(request: Request) -> HTTPException:
+        """Для htmx: 401 с HX-Redirect на вход (целая страница, а не фрагмент в #app)."""
+        # после входа человек попадает на страницу, а не на URL опроса
+        path = (
+            request.url.path[: -len("/frag")]
+            if request.url.path.endswith("/frag")
+            else request.url.path
+        )
+        return HTTPException(
+            401, "Требуется вход", headers={"HX-Redirect": f"/?next={quote(path, safe='/')}"}
+        )
+
     def safe_user_next(value: str) -> str:
         """Только относительный путь без // и обратных слешей (защита от открытого редиректа)."""
         if not value or not value.startswith("/") or value.startswith("//"):
@@ -486,6 +578,16 @@ def create_app() -> FastAPI:
             {"event_name": ev["name"], "event_id": event_id, "title": "Вопросы ещё собираются"},
         )
 
+    def questions_not_ready(event_id: str) -> bool:
+        """questions.json нет или не читается: экраны показывают «Вопросы ещё собираются»."""
+        if questions_missing(event_id):
+            return True
+        try:
+            service.event_data(settings().events_dir, db().get_event(event_id) or {})
+        except service.RuleError:
+            return True
+        return False
+
     def request_target(request: Request) -> str:
         query = request.url.query
         return request.url.path + (f"?{query}" if query else "")
@@ -494,6 +596,9 @@ def create_app() -> FastAPI:
         """Участник accounts-мероприятия: сессия + запись в memberships."""
         user = current_user(request)
         if not user:
+            if request.headers.get("HX-Request") == "true":
+                # опрос не должен подставлять страницу входа внутрь #app — редирект целиком
+                raise login_redirect(request)
             raise UserLoginRequired(request_target(request))
         with G.LOCK:
             ev = event(event_id)
@@ -1041,7 +1146,7 @@ def create_app() -> FastAPI:
     def admin_totals_csv(event_id: str):
         with G.LOCK:
             event(event_id)
-            g = load_ticked(event_id)
+            g = load_ticked_ready(event_id)
             if g.phase != "TOTALS":
                 raise HTTPException(409, "итоги ещё не подведены")
             data = exports.totals_csv(g)
@@ -1055,7 +1160,7 @@ def create_app() -> FastAPI:
     def admin_state_json(event_id: str):
         with G.LOCK:
             event(event_id)
-            load_ticked(event_id)
+            load_ticked_ready(event_id)
             return exports.state_response(settings(), event_id)
 
     @app.get("/admin/new", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
@@ -1744,6 +1849,8 @@ def create_app() -> FastAPI:
     def require_host_session(request: Request, event_id: str) -> dict:
         """Ведущий accounts-мероприятия: host_login или настоящий админ (ТЗ 10)."""
         if not current_user(request) and not request.session.get("admin"):
+            if request.headers.get("HX-Request") == "true":
+                raise login_redirect(request)
             raise UserLoginRequired(request_target(request))
         with G.LOCK:
             ev = event(event_id)
@@ -1755,7 +1862,7 @@ def create_app() -> FastAPI:
     def tv(event_id: str):
         with G.LOCK:
             event(event_id)
-            if questions_missing(event_id):
+            if questions_not_ready(event_id):
                 return collecting_page(event_id)
             g = load_ticked(event_id)
             v = build_view(g, "tv", settings())
@@ -1765,6 +1872,11 @@ def create_app() -> FastAPI:
     def tv_frag(event_id: str, v: int = -1):
         with G.LOCK:
             event(event_id)
+            if questions_not_ready(event_id):
+                return HTMLResponse(
+                    '<div class="notice">Вопросы ещё собираются</div>',
+                    headers={"Cache-Control": "no-store"},
+                )
             if unchanged(event_id, v):
                 return Response(status_code=304)
             g = load_ticked(event_id)
@@ -1775,7 +1887,7 @@ def create_app() -> FastAPI:
     def host_session_page(event_id: str, request: Request):
         require_host_session(request, event_id)
         with G.LOCK:
-            if questions_missing(event_id):
+            if questions_not_ready(event_id):
                 return collecting_page(event_id)
             g = load_ticked(event_id)
             view = build_view(
@@ -1794,7 +1906,7 @@ def create_app() -> FastAPI:
     def host_session_frag(event_id: str, request: Request, v: int = -1):
         require_host_session(request, event_id)
         with G.LOCK:
-            if questions_missing(event_id):
+            if questions_not_ready(event_id):
                 return HTMLResponse(
                     '<div class="notice">Вопросы ещё собираются</div>',
                     headers={"Cache-Control": "no-store"},
@@ -1831,7 +1943,7 @@ def create_app() -> FastAPI:
     def host_session_totals_csv(event_id: str, request: Request):
         require_host_session(request, event_id)
         with G.LOCK:
-            g = load_ticked(event_id)
+            g = load_ticked_ready(event_id)
             if g.phase != "TOTALS":
                 raise HTTPException(409, "итоги ещё не подведены")
             data = exports.totals_csv(g)
@@ -1851,13 +1963,33 @@ def create_app() -> FastAPI:
     def host_session_state(event_id: str, request: Request):
         require_host_session(request, event_id)
         with G.LOCK:
-            load_ticked(event_id)
+            load_ticked_ready(event_id)
             return exports.state_response(settings(), event_id)
 
     @app.post("/e/{event_id}/host/fallback")
     def host_session_fallback_regen(event_id: str, request: Request):
         require_host_session(request, event_id)
         check_session_csrf(request)
+        if request.headers.get("HX-Request") == "true":
+            with G.LOCK:
+                error = None
+                try:
+                    exports.regenerate_fallback(settings(), db(), event(event_id))
+                except service.RuleError as e:  # noqa: PERF203
+                    error = f"Комплект не пересоздан: {e}"
+                g = load_ticked(event_id)
+                view = build_view(
+                    g,
+                    "host",
+                    settings(),
+                    login=current_user(request),
+                    error=error,
+                    base=f"/e/{event_id}/host",
+                    frag_url=f"/e/{event_id}/host/frag",
+                    cmd_url=f"/e/{event_id}/host/cmd",
+                )
+                view.update(nav_context(request, event_id))
+                return fragment(view, "_app_host.html", None)  # без 304: результат действия
         with G.LOCK:
             exports.regenerate_fallback(settings(), db(), event(event_id))
         return RedirectResponse(f"/e/{event_id}/host", status_code=303)
@@ -1878,7 +2010,8 @@ def create_app() -> FastAPI:
         ev, user = require_member(request, event_id)
         with G.LOCK:
             if ev.get("intake_open"):
-                raise HTTPException(403, "приём вопросов ещё открыт")
+                flash(request, "Игра ещё не началась: сначала заполните вопросы", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
             activate_member(event_id, user)
             g = load_ticked(event_id)
             view = build_view(
@@ -1898,7 +2031,8 @@ def create_app() -> FastAPI:
         ev, user = require_member(request, event_id)
         with G.LOCK:
             if ev.get("intake_open"):
-                raise HTTPException(403, "приём вопросов ещё открыт")
+                # приём открыли снова: опрос не должен молча умирать — уходим на вопросы
+                return HTMLResponse("", headers={"HX-Redirect": f"/e/{event_id}/questions"})
             activate_member(event_id, user)
             if unchanged(event_id, v):
                 return Response(status_code=304)

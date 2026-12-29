@@ -284,9 +284,13 @@ def test_play_host_and_old_routes(world):
     login_user(bob, "bob", "1234")
     assert bob.get("/e/acct/host").status_code == 403
     assert client.get("/e/acct/host").status_code == 200  # админ
-    # пока приём открыт играть нельзя
+    # пока приём открыт играть нельзя: редирект на вопросы с подсказкой, опрос — HX-Redirect
     db.update_event("acct", intake_open=1)
-    assert alice.get("/e/acct/play").status_code == 403
+    r = alice.get("/e/acct/play", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/e/acct/questions"
+    assert "сначала заполните вопросы" in alice.get("/e/acct/questions").text
+    r = alice.get("/e/acct/play/frag?v=0", follow_redirects=False)
+    assert r.status_code == 200 and r.headers["hx-redirect"] == "/e/acct/questions"
 
 
 def test_admin_tabs_visibility(world):
