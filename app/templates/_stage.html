@@ -57,9 +57,11 @@
       {% if v.review.image %}<img class="qimg" src="{{ v.review.image }}" alt="">{% endif %}
     </div>
     <div class="answer-box">
-      <h2>Эталон</h2><div class="answer">{{ v.review.answer_html|safe }}</div>
-      {% if v.review.accepted_html|striptags|trim %}<div class="accepted">Допустимо: {{ v.review.accepted_html|safe }}</div>{% endif %}
-      {% if v.review.comment_html|striptags|trim %}<div class="comment">{{ v.review.comment_html|safe }}</div>{% endif %}
+      <div class="qtext-col">
+        <h2>Эталон</h2><div class="answer">{{ v.review.answer_html|safe }}</div>
+        {% if v.review.accepted_html|striptags|trim %}<div class="accepted">Допустимо: {{ v.review.accepted_html|safe }}</div>{% endif %}
+        {% if v.review.comment_html|striptags|trim %}<div class="comment">{{ v.review.comment_html|safe }}</div>{% endif %}
+      </div>
       {% if v.review.answer_image %}<img class="qimg" src="{{ v.review.answer_image }}" alt="">{% endif %}
     </div>
     <div class="teams-answers">
@@ -92,8 +94,10 @@
         {% if it.image %}<img class="qimg" src="{{ it.image }}" alt="">{% endif %}
       </div>
       <div class="recap-side">
-        <div class="answer-box"><h2>Эталон</h2><div class="answer">{{ it.answer_html|safe }}</div>
-          {% if it.comment_html|striptags|trim %}<div class="comment">{{ it.comment_html|safe }}</div>{% endif %}
+        <div class="answer-box">
+          <div class="qtext-col"><h2>Эталон</h2><div class="answer">{{ it.answer_html|safe }}</div>
+            {% if it.comment_html|striptags|trim %}<div class="comment">{{ it.comment_html|safe }}</div>{% endif %}
+          </div>
           {% if it.answer_image %}<img class="qimg" src="{{ it.answer_image }}" alt="">{% endif %}
         </div>
         <div class="result-teams">

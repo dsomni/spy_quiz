@@ -9,6 +9,19 @@
   const status = document.getElementById('preview-status');
   if (!form || !btn || !frame || !wrap) return;
   const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // как intake.MAX_IMAGE_BYTES на сервере
+  const LONG_TEXT_WITH_IMAGE = 600; // символов текста вопроса, после которого картинка усложняет чтение
+  const hint = document.getElementById('long-text-hint');
+  const mdField = form.querySelector('[name="question_md"]');
+  const imageField = form.querySelector('[name="question_image"]');
+
+  function updateLongTextHint() {
+    if (!hint || !mdField || !imageField) return;
+    const hasImage = imageField.files && imageField.files.length > 0;
+    hint.hidden = !(hasImage && mdField.value.length > LONG_TEXT_WITH_IMAGE);
+  }
+  if (mdField) mdField.addEventListener('input', updateLongTextHint);
+  if (imageField) imageField.addEventListener('change', updateLongTextHint);
+  updateLongTextHint();
 
   function fit() {
     const scale = wrap.clientWidth / 1920;

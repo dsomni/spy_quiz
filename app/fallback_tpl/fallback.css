@@ -69,7 +69,6 @@ body.mode-tv .stage.center, body.mode-tv .stage.mole, body.mode-tv .stage.scores
 body.mode-tv .stage.rules { overflow:hidden; justify-content:flex-start; }
 body.mode-tv .stage.rules .rules-body { flex:1 1 auto; min-height:0; overflow:hidden; column-count:2; column-gap:3cqw; }
 body.mode-tv .qtext { font-size:max(40px,4.3cqw); font-weight:500; line-height:1.25; }
-body.mode-tv .qbody:has(.qimg) .qtext { font-size:max(32px,3.6cqw); line-height:1.2; }
 body.mode-tv .timer-num { font-size:max(96px,9cqw); }
 body.mode-tv .timer-note { font-size:1.6cqw; }
 body.mode-tv .big { max-width:60ch; font-size:2.6cqw; }
@@ -86,7 +85,6 @@ body.mode-tv table.scores .sub { font-size:.45em; }
 .stage.question .timer-bar { grid-column:1 / -1; grid-row:2; margin-top:1cqh; }
 .stage.question .timer-note { grid-column:1; grid-row:1; align-self:end; }
 .stage.question .qbody { grid-column:1 / -1; grid-row:3; align-self:stretch; min-height:0; overflow:hidden; }
-.stage.question .qimg { flex:1; min-height:0; max-height:none; }
 body.mode-tv .stage.question .timer-num { font-size:max(96px,9cqw); }
 
 /* REVIEW: одна вертикальная раскладка для #tv и миниатюры */
@@ -97,8 +95,6 @@ body.mode-tv .stage.question .timer-num { font-size:max(96px,9cqw); }
 .stage.review .review-question .qtext { font-size:3.2cqw; line-height:1.25; }
 .stage.review .answer-box .answer { font-size:3.4cqw; font-weight:800; }
 .stage.review .accepted, .stage.review .comment { font-size:1.8cqw; }
-.stage.review .review-question .qimg,
-.stage.review .answer-box .qimg { flex:1 1 0; min-height:0; max-height:100%; object-fit:contain; }
 .stage.review .teams-answers { flex:0 0 auto; display:grid; grid-template-columns:1fr 1fr; gap:1cqw; }
 .stage.review .team-answer { font-size:2.4cqw; }
 
@@ -109,12 +105,10 @@ body.mode-tv .stage.question .timer-num { font-size:max(96px,9cqw); }
 .recap-grid { flex:1 1 0; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1.5cqw; }
 .recap-question { min-height:0; display:flex; flex-direction:column; }
 .recap-question .qtext { font-size:3cqw; line-height:1.25; }
-.recap-question .qimg { flex:1 1 0; min-height:0; max-height:100%; object-fit:contain; }
 .recap-side { min-height:0; display:flex; flex-direction:column; gap:1cqh; }
 .recap-side .answer-box { flex:0 1 auto; min-height:0; display:flex; flex-direction:column; }
 .recap-side .answer { font-size:3cqw; }
 .recap-side .accepted, .recap-side .comment { font-size:1.8cqw; }
-.recap-side .answer-box .qimg { flex:1 1 0; min-height:0; max-height:100%; object-fit:contain; }
 .result-teams { display:grid; grid-template-columns:1fr 1fr; gap:1cqw; }
 .team-result { background:var(--panel); border-radius:var(--radius); padding:1cqh 1.2cqw; font-size:3cqw; display:flex; flex-direction:column; }
 .team-result span { font-size:.62em; }
@@ -218,7 +212,8 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-w
 .problem-list { margin: 8px 0 0; padding-left: 1.2em; }
 .review-data { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
 .review-question, .answer-box { background: var(--panel-2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
-.review-question .qimg { max-height: 180px; width: auto; max-width: 100%; }
+.review-data .review-question .qimg, .review-data .answer-box .qimg { max-height: 180px; height: auto; width: auto; max-width: 100%; }
+.review-data .answer-box:has(> .qimg), .review-data .review-question:has(> .qimg) { display: block; }
 .marks-panel { display: grid; gap: 10px; margin-top: 12px; }
 .mark-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; background: var(--panel-2); padding: 10px 12px; border-radius: 12px; }
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 11px; overflow: hidden; }
@@ -304,12 +299,34 @@ body.mode-tv .stage.center .muted + .muted { margin-top: .2em; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
-.stage.review .review-question:has(.qimg),
-.stage.review .answer-box:has(.qimg) { display:grid; grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
-.stage.review .review-question .qtext,
-.stage.review .answer-box .answer { min-height:0; overflow:hidden; }
+.stage.review .review-question .qtext { min-height:0; }
 .stage.recap .recap-question, .stage.recap .recap-side { overflow:hidden; }
 .stage.recap .recap-side .answer { min-height:0; overflow:hidden; }
-.stage.recap .recap-question:has(.qimg) { display:grid; grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
-.stage.recap .recap-question .qtext { min-height:0; overflow:hidden; }
-.stage.recap .recap-side .answer-box:has(.qimg) { display:grid; grid-template-rows:minmax(0,1fr) minmax(0,1fr); }
+.stage.recap .recap-question .qtext { min-height:0; }
+
+/* ========== картинка + длинный текст: как в приложении — резерв под картинку, grid ==========
+   Контейнеры — #tv и миниатюра пульта (.mini-inner). Узкий режим: текст сверху, картинка снизу
+   в зоне var(--img-zone, 40) % высоты; широкий (>= 4/3): текст 55% | картинка 45%. */
+:root { --img-zone: 40; }
+.qtext-col { min-width:0; min-height:0; }
+.qtext-col > * { min-width:0; }
+.qbody > .qimg, .review-question > .qimg, .answer-box > .qimg, .recap-question > .qimg { width:100%; height:100%; max-height:none; min-width:0; min-height:0; object-fit:contain; margin:0; }
+.qbody:has(> .qimg), .review-question:has(> .qimg), .answer-box:has(> .qimg), .recap-question:has(> .qimg) { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr) calc(var(--img-zone, 40) * 1%); gap:1cqh; align-items:stretch; }
+.qbody:has(> .qimg) > .qtext, .review-question:has(> .qimg) > .qtext, .recap-question:has(> .qimg) > .qtext,
+.answer-box:has(> .qimg) > .qtext-col { grid-column:1; grid-row:1; min-height:0; overflow:hidden; }
+.qbody:has(> .qimg) > .qimg, .review-question:has(> .qimg) > .qimg, .answer-box:has(> .qimg) > .qimg, .recap-question:has(> .qimg) > .qimg { grid-column:1; grid-row:2; }
+body.mode-tv .stage .review-question:has(> .qimg), body.mode-tv .stage .answer-box:has(> .qimg),
+.mini-inner .review-question:has(> .qimg), .mini-inner .answer-box:has(> .qimg),
+body.mode-tv .recap-question:has(> .qimg), body.mode-tv .recap-side .answer-box:has(> .qimg),
+.mini-inner .recap-question:has(> .qimg), .mini-inner .recap-side .answer-box:has(> .qimg) { display:grid; overflow:hidden; }
+.recap-side .answer-box:has(> .qimg) { flex:1 1 0; min-height:40%; }
+.recap-side > :not(.answer-box) { flex:0 0 auto; }
+@container (min-aspect-ratio: 4/3) {
+  .stage.question .qbody:has(> .qimg) { grid-template-columns:minmax(0,55fr) minmax(0,45fr); grid-template-rows:minmax(0,1fr); gap:1.5cqw; }
+  .stage.question .qbody:has(> .qimg) > .qimg { grid-column:2; grid-row:1; }
+}
+/* картинка на весь экран по клику (пульт); ТВ-экран — без интерактива */
+.img-dialog { background:#000; color:#fff; max-width:100vw; width:100vw; max-height:100dvh; height:100dvh; padding:0; border:0; border-radius:0; margin:0; }
+.img-dialog::backdrop { background:#000; }
+.img-dialog img { display:block; width:100%; height:100%; object-fit:contain; }
+.img-dialog .img-close { position:absolute; top:max(8px, env(safe-area-inset-top, 0px)); right:8px; background:#000a; color:#fff; border:1px solid #444; border-radius:999px; min-height:44px; padding:6px 16px; }

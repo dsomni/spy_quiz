@@ -15,6 +15,7 @@
       <span class="hint">Markdown: <code># Заголовок</code>, <code>## Подзаголовок</code>, <code>**жирный**</code>, <code>- пункт</code>, <code>1. пункт</code></span>
     </label>
     <label>Картинка к вопросу (PNG/JPEG/GIF/WebP, до 5 МБ)<input type="file" name="question_image" accept=".png,.jpg,.jpeg,.gif,.webp"></label>
+    <p class="hint long-text-hint" id="long-text-hint" hidden>Длинный текст вместе с картинкой: на экране шрифт будет мельче; лучше сократить текст.</p>
     {% if v.q_image_url %}
     <img class="qimg form-image" src="{{ v.q_image_url }}" alt="Картинка вопроса">
     <label class="checkbox"><input type="checkbox" name="remove_question_image" value="1"> удалить картинку вопроса</label>

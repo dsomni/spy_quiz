@@ -110,10 +110,10 @@
         return '<section class="stage review">' + qhead(v, 'Ответ на №' + r.num) +
           '<div class="review-question"><div class="qtext">' + (r.html || '') + '</div>' +
           (r.image ? '<img class="qimg" src="' + r.image + '" alt="">' : '') + '</div>' +
-          '<div class="answer-box"><h2>Эталон</h2><div class="answer">' + (r.answerHtml || '') + '</div>' +
+          '<div class="answer-box"><div class="qtext-col"><h2>Эталон</h2><div class="answer">' + (r.answerHtml || '') + '</div>' +
           (String(r.acceptedHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="accepted">Допустимо: ' + r.acceptedHtml + '</div>' : '') +
-          (r.answerImage ? '<img class="qimg" src="' + r.answerImage + '" alt="">' : '') +
-          (String(r.commentHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="comment">' + r.commentHtml + '</div>' : '') + '</div>' +
+          (String(r.commentHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="comment">' + r.commentHtml + '</div>' : '') +
+          '</div>' + (r.answerImage ? '<img class="qimg" src="' + r.answerImage + '" alt="">' : '') + '</div>' +
           '<div class="teams-answers">' + [1, 2].map((t) => '<div class="team-answer"><b>' + esc(v.teams[t]) + '</b><span class="mark ' + (marks[t] === true ? 'yes' : marks[t] === false ? 'no' : '') + '">' + (marks[t] === true ? '✓' : marks[t] === false ? '✗' : '') + '</span></div>').join('') + '</div></section>';
       }
       case 'SCORES':
@@ -140,9 +140,9 @@
           html += '<div class="qhead recap-head"><span class="qnum">Разбор · №' + it.num + '</span><span class="muted">шаг ' + rc.step + ' из ' + rc.total + '</span></div>';
           html += '<article class="recap-grid recap-item"><div class="recap-question"><div class="qtext">' + it.html + '</div>' +
             (it.image ? '<img class="qimg" src="' + it.image + '" alt="">' : '') + '</div>';
-          html += '<div class="recap-side"><div class="answer-box"><h2>Эталон</h2><div class="answer">' + it.answerHtml + '</div>' +
+          html += '<div class="recap-side"><div class="answer-box"><div class="qtext-col"><h2>Эталон</h2><div class="answer">' + it.answerHtml + '</div>' +
             (String(it.commentHtml || '').replace(/<[^>]+>/g, '').trim() ? '<div class="comment">' + it.commentHtml + '</div>' : '') +
-            (it.answerImage ? '<img class="qimg" src="' + it.answerImage + '" alt="">' : '') + '</div>';
+            '</div>' + (it.answerImage ? '<img class="qimg" src="' + it.answerImage + '" alt="">' : '') + '</div>';
           html += '<div class="result-teams">' + it.teamResults.map((r) =>
             '<div class="team-result ' + (r.correct === true ? 'yes' : r.correct === false ? 'no' : 'none') + '"><b>' + esc(r.name) + '</b><span>' +
             (r.correct === true ? 'ответила' : r.correct === false ? 'не ответила' : 'не отмечено') + '</span></div>').join('') + '</div>';

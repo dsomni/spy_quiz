@@ -1263,3 +1263,90 @@ def test_kit_recap_intro_screen_at_step_zero(browser, kit, mock):
         assert not errors, errors
     finally:
         context.close()
+
+
+def test_kit_image_text_reserve_tv_and_portrait(browser, kit):
+    """Резерв под картинку в комплекте: длинный текст + картинка на ТВ (широкий и портретный)."""
+    for width, height in ((1920, 1080), (1366, 768), (1280, 720), (1080, 1920)):
+        context, page, errors = open_page(
+            browser, kit, tv=True, viewport={"width": width, "height": height}
+        )
+        try:
+            wide = width / height >= 4 / 3
+            for phase in ("Q_DISCUSS", "REVIEW", "RECAP"):
+                _long_page(page, phase, 2)
+                selector = {
+                    "Q_DISCUSS": "#tv .stage.question",
+                    "REVIEW": "#tv .stage.review",
+                    "RECAP": "#tv .stage.recap",
+                }[phase]
+                data = _overflow(page, selector)
+                assert data and data["sh"] <= data["ch"] + 1 and data["sw"] <= data["cw"] + 1, (
+                    phase,
+                    data,
+                )
+                boxes = page.evaluate(
+                    """(sel) => {
+                        const stage = document.querySelector(sel);
+                        const sel2 = ['.qbody', '.review-question', '.answer-box',
+                            '.recap-question', '.recap-side'];
+                        return [...stage.querySelectorAll(sel2.join(','))]
+                          .filter((el) => el.scrollHeight > el.clientHeight + 1
+                            || el.scrollWidth > el.clientWidth + 1)
+                          .map((el) => el.className);
+                    }""",
+                    selector,
+                )
+                assert not boxes, (phase, width, height, boxes)
+                assert data["imgs"], phase
+                for img in data["imgs"]:
+                    assert img["top"] >= -1 and img["left"] >= -1
+                    assert img["bottom"] <= img["vh"] + 1 and img["right"] <= img["vw"] + 1, (
+                        phase,
+                        img,
+                    )
+                    assert img["h"] > 0 and img["w"] > 0, (phase, img)
+                if phase == "Q_DISCUSS":
+                    img = data["imgs"][0]
+                    stage = page.evaluate(
+                        "(s) => [document.querySelector(s).clientWidth,"
+                        " document.querySelector(s).clientHeight]",
+                        selector,
+                    )
+                    if wide:
+                        assert img["w"] >= 0.40 * stage[0] - 2, (width, height, img, stage)
+                    else:
+                        assert img["h"] >= 0.25 * stage[1] - 2, (width, height, img, stage)
+                fs = page.evaluate(
+                    "(sel) => parseFloat(getComputedStyle("
+                    "document.querySelector(sel + ' .qtext') || document.body).fontSize)",
+                    selector,
+                )
+                assert fs >= 10, (phase, fs)
+            assert not errors, errors
+        finally:
+            context.close()
+
+
+def test_kit_host_thumbnail_opens_dialog(browser, kit):
+    """Пульт комплекта: клик по картинке проверки открывает dialog, Esc закрывает."""
+    context, page, errors = open_page(browser, kit, viewport={"width": 1400, "height": 1000})
+    try:
+        _to_teams(page)
+        click = lambda name, nth=0: page.get_by_role("button", name=name).nth(nth).click()  # noqa: E731
+        click("Начать игру")
+        click("Начать раунд")
+        for _ in range(4):
+            click("Пропустить")
+        click("К проверке")
+        for _ in range(4):  # в демо картинки не у каждого вопроса
+            if page.locator(".review-data .review-question .qimg").count():
+                break
+            click("Дальше")
+        page.locator(".review-data .review-question .qimg").first.click()
+        page.locator("dialog.img-dialog[open]").wait_for()
+        page.keyboard.press("Escape")
+        assert page.locator("dialog.img-dialog[open]").count() == 0
+        assert not errors, errors
+    finally:
+        context.close()

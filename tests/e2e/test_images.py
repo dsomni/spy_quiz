@@ -181,7 +181,7 @@ def test_phone_review_images_fit_and_open_in_dialog(server, browser_type):
         "() => [...document.querySelectorAll('.stage.review img.qimg')]"
         ".map((i) => i.getBoundingClientRect().height)"
     )
-    assert heights and all(h <= 0.34 * 844 + 2 for h in heights), heights
+    assert heights and all(h <= 0.40 * 844 + 2 for h in heights), heights  # зона --img-zone ≤ 40dvh
     total = page.evaluate("() => document.documentElement.scrollHeight")
     assert total <= 2 * 844 + 1, total  # весь экран проверки — не больше двух высот экрана
     page.locator(".stage.review img.qimg").first.click()
