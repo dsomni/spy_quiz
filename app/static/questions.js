@@ -8,28 +8,50 @@
   const wrap = document.getElementById('tv-preview');
   const status = document.getElementById('preview-status');
   if (!form || !btn || !frame || !wrap) return;
+  const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // как intake.MAX_IMAGE_BYTES на сервере
 
   function fit() {
     const scale = wrap.clientWidth / 1920;
     frame.style.transform = 'scale(' + scale + ')';
   }
 
+  // Причина ошибки сервера: JSON {"detail": …} или HTML-фрагмент <p class="error">…</p>
+  async function failureReason(resp) {
+    try {
+      const text = await resp.text();
+      const m = text.match(/"detail"\s*:\s*"([^"]+)"/);
+      const plain = (m ? m[1] : text.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+      return plain || ('HTTP ' + resp.status);
+    } catch (e) {
+      return 'HTTP ' + resp.status;
+    }
+  }
+
   btn.addEventListener('click', async () => {
     if (status) status.textContent = 'Готовим превью…';
     section.hidden = false;
+    // Слишком большая картинка не отправляется на сервер: на телефоне такой запрос
+    // обрывается без понятной причины, поэтому говорим сразу.
+    for (const input of form.querySelectorAll('input[type=file]')) {
+      const file = input.files && input.files[0];
+      if (file && file.size > MAX_IMAGE_BYTES) {
+        if (status) status.textContent = 'Превью не построено: картинка больше 5 МБ (' + file.name + ')';
+        return;
+      }
+    }
     const body = new FormData(form);
     body.append('_csrf', form.querySelector('[name="_csrf"]').value);
     try {
       const resp = await fetch(form.dataset.previewUrl, {
         method: 'POST', body, headers: { 'X-Requested-With': 'fetch' }
       });
-      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      if (!resp.ok) throw new Error(await failureReason(resp));
       const html = await resp.text();
       frame.srcdoc = html;
       if (status) status.textContent = '';
       fit();
     } catch (e) {
-      if (status) status.textContent = 'Не удалось построить превью';
+      if (status) status.textContent = 'Превью не построено: ' + (e.message || 'нет связи с сервером');
     }
   });
 
