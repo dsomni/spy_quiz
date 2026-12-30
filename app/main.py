@@ -470,6 +470,11 @@ def create_app() -> FastAPI:
         """Человеческие тексты для типовых ошибок (остальные — как есть)."""
         event_id = request.path_params.get("event_id", "")
         detail = detail or ""
+        if "questions.json не найден" in detail or "questions.json:" in detail:
+            return (
+                "Вопросы ещё собираются: резервный комплект создаётся после закрытия приёма "
+                "вопросов (кнопка «Остановить приём»)."
+            )
         if "приём вопросов ещё открыт" in detail:
             link = f"/e/{event_id}/questions" if event_id else "/"
             return f'Приём вопросов ещё идёт, заполните вопросы: <a href="{link}">к вопросам</a>.'
@@ -538,13 +543,17 @@ def create_app() -> FastAPI:
             ev = db().get_event(event_id)
         return bool(ev and not (settings().events_dir / event_id / "questions.json").is_file())
 
-    def collecting_page(event_id: str) -> HTMLResponse:
+    def collecting_page(event_id: str, request: Request | None = None) -> HTMLResponse:
         with G.LOCK:
             ev = db().get_event(event_id) or {"name": event_id}
-        return page(
-            "collecting.html",
-            {"event_name": ev["name"], "event_id": event_id, "title": "Вопросы ещё собираются"},
-        )
+        v: dict = {
+            "event_name": ev["name"],
+            "event_id": event_id,
+            "title": "Вопросы ещё собираются",
+        }
+        if request is not None:
+            v["flash"] = request.session.pop("_flash", [])
+        return page("collecting.html", v)
 
     def questions_not_ready(event_id: str) -> bool:
         """questions.json нет или не читается: экраны показывают «Вопросы ещё собираются»."""
@@ -944,6 +953,7 @@ def create_app() -> FastAPI:
             fallback = (
                 settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file()
+            questions_ready = (settings().events_dir / event_id / "questions.json").is_file()
             rules = service.rules_text(settings().events_dir, event_id)
             snapshot = (
                 settings().events_dir / event_id / "fallback" / f"{event_id}_state.json"
@@ -973,6 +983,7 @@ def create_app() -> FastAPI:
                 rounds_count=len(round_sizes),
                 round_sizes=round_sizes,
                 fallback=fallback,
+                questions_ready=questions_ready,
                 rules=rules,
                 rules_html=md_to_html(rules),
                 snapshot=snapshot,
@@ -1057,7 +1068,19 @@ def create_app() -> FastAPI:
         require_admin(request)
         check_csrf(request, csrf)
         with G.LOCK:
-            exports.regenerate_fallback(settings(), db(), event(event_id))
+            ev = event(event_id)
+            if questions_missing(event_id):
+                flash(
+                    request,
+                    "Комплект не создан: вопросы ещё собираются — сначала закройте приём",
+                    "bad",
+                )
+                return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
+            try:
+                exports.regenerate_fallback(settings(), db(), ev)
+            except service.RuleError as e:
+                flash(request, f"Комплект не создан: {e}", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
         flash(request, "Резервный комплект пересоздан", "ok")
         return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
 
@@ -1820,7 +1843,7 @@ def create_app() -> FastAPI:
         require_host_session(request, event_id)
         with G.LOCK:
             if questions_not_ready(event_id):
-                return collecting_page(event_id)
+                return collecting_page(event_id, request)
             g = load_ticked(event_id)
             view = host_view(g, current_user(request), event_id)
             view.update(nav_context(request))
@@ -1889,6 +1912,13 @@ def create_app() -> FastAPI:
         if request.headers.get("HX-Request") == "true":
             with G.LOCK:
                 error = None
+                if questions_not_ready(event_id):
+                    # пульт показывает «Вопросы ещё собираются» — фрагмент пульта собрать нельзя
+                    return HTMLResponse(
+                        '<div class="error" role="alert">Комплект не создан: вопросы ещё '
+                        "собираются — сначала закройте приём</div>",
+                        headers={"Cache-Control": "no-store"},
+                    )
                 try:
                     exports.regenerate_fallback(settings(), db(), event(event_id))
                 except service.RuleError as e:  # noqa: PERF203
@@ -1898,7 +1928,11 @@ def create_app() -> FastAPI:
                 view.update(nav_context(request))
                 return fragment(view, "_app_host.html", None)  # без 304: результат действия
         with G.LOCK:
-            exports.regenerate_fallback(settings(), db(), event(event_id))
+            ev = event(event_id)
+            try:
+                exports.regenerate_fallback(settings(), db(), ev)
+            except service.RuleError as e:
+                flash(request, f"Комплект не создан: {e}", "bad")
         return RedirectResponse(f"/e/{event_id}/host", status_code=303)
 
     @app.get("/e/{event_id}/join", response_class=HTMLResponse)

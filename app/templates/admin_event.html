@@ -293,10 +293,14 @@ existingList?.addEventListener('change', updateExistingCount);
 <section class="panel">
   <h2>Резервный комплект</h2>
   <p>Статус: {{ 'готов' if v.fallback else 'не создан' }}. Скачивание всегда пересобирает комплект по текущим вопросам и составу.</p>
+  {% if not v.questions_ready %}
+  <div class="notice">Вопросы ещё собираются: комплект создаётся после закрытия приёма вопросов (вкладка «Вопросы» → «Остановить приём»).</div>
+  {% else %}
   <div class="admin-actions">
     <form method="post" action="/admin/events/{{ v.event.id }}/fallback" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-primary">{{ 'Пересоздать' if v.fallback else 'Создать' }} комплект</button></form>
     {% if v.fallback %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/fallback/game.html">Скачать HTML</a>{% endif %}
   </div>
+  {% endif %}
 </section>
 {% endif %}
 <script>

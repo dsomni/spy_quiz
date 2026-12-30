@@ -5,6 +5,7 @@
 <meta http-equiv="refresh" content="5">
 <main class="app center">
   <h1>{{ v.event_name }}</h1>
+  {% for f in v.flash|default([]) %}<div class="flash flash-{{ f.kind }}">{{ f.text }}</div>{% endfor %}
   <div class="notice">Вопросы ещё собираются. Дождитесь закрытия приёма — страница обновится автоматически.</div>
   <p><a class="btn btn-secondary" href="/">На главную</a></p>
 </main>

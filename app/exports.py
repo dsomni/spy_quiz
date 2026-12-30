@@ -37,13 +37,17 @@ def regenerate_fallback(settings, db, event: dict):
 
 
 def fallback_response(settings, db, event_id: str) -> FileResponse:
-    """Всегда пересобирает комплект перед скачиванием."""
+    """Всегда пересобирает комплект перед скачиванием; без questions.json — 409, а не 500."""
     from .fallback import ensure_fallback
+    from .service import RuleError
 
     event = db.get_event(event_id)
     if event is None:
         raise HTTPException(404, "мероприятие не найдено")
-    path = ensure_fallback(settings, event, db)
+    try:
+        path = ensure_fallback(settings, event, db)
+    except RuleError as e:
+        raise HTTPException(409, str(e)) from e
     return FileResponse(path, filename=f"{event_id}_game.html", media_type="text/html")
 
 
