@@ -27,7 +27,7 @@ from . import game as G
 from . import intake as I
 from .config import Settings, get_settings
 from .db import Database
-from .fallback import ensure_fallback
+from .fallback import ensure_fallback, read_draft_info
 from .render import build_view, render_fragment, templates
 from .sanitize import sanitize_html
 from .snapshot import write_snapshot
@@ -954,6 +954,11 @@ def create_app() -> FastAPI:
                 settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file()
             questions_ready = (settings().events_dir / event_id / "questions.json").is_file()
+            draft_info = (
+                read_draft_info(settings().events_dir, event_id)
+                if ev.get("intake_open") or not questions_ready
+                else None
+            )
             rules = service.rules_text(settings().events_dir, event_id)
             snapshot = (
                 settings().events_dir / event_id / "fallback" / f"{event_id}_state.json"
@@ -984,6 +989,7 @@ def create_app() -> FastAPI:
                 round_sizes=round_sizes,
                 fallback=fallback,
                 questions_ready=questions_ready,
+                draft_info=draft_info,
                 rules=rules,
                 rules_html=md_to_html(rules),
                 snapshot=snapshot,
@@ -1069,14 +1075,8 @@ def create_app() -> FastAPI:
         check_csrf(request, csrf)
         with G.LOCK:
             ev = event(event_id)
-            if questions_missing(event_id):
-                flash(
-                    request,
-                    "Комплект не создан: вопросы ещё собираются — сначала закройте приём",
-                    "bad",
-                )
-                return RedirectResponse(f"/admin/events/{event_id}?tab=fallback", status_code=303)
             try:
+                # во время сбора вопросов собирается черновик из готовых вопросов
                 exports.regenerate_fallback(settings(), db(), ev)
             except service.RuleError as e:
                 flash(request, f"Комплект не создан: {e}", "bad")
@@ -1912,13 +1912,6 @@ def create_app() -> FastAPI:
         if request.headers.get("HX-Request") == "true":
             with G.LOCK:
                 error = None
-                if questions_not_ready(event_id):
-                    # пульт показывает «Вопросы ещё собираются» — фрагмент пульта собрать нельзя
-                    return HTMLResponse(
-                        '<div class="error" role="alert">Комплект не создан: вопросы ещё '
-                        "собираются — сначала закройте приём</div>",
-                        headers={"Cache-Control": "no-store"},
-                    )
                 try:
                     exports.regenerate_fallback(settings(), db(), event(event_id))
                 except service.RuleError as e:  # noqa: PERF203
@@ -2422,10 +2415,13 @@ def create_app() -> FastAPI:
         row = db().load_game(event_id) or {}
         if (row.get("phase") or "SETUP") != "SETUP":
             return False, "Сначала сбросьте игру"
+        # приём закрываем до сборки: иначе ensure_fallback соберёт черновик вместо чистового
+        # комплекта; при ошибке сборки возвращаем приём обратно
+        db().update_event(event_id, intake_open=0)
         report = service.build_questions_from_db(settings(), db(), event_id)
         if not report["ok"]:
+            db().update_event(event_id, intake_open=1)
             return False, "; ".join(f"{e['id']}: {e['problem']}" for e in report["errors"])
-        db().update_event(event_id, intake_open=0)
         message = "Приём закрыт, вопросы собраны"
         warnings = report.get("warnings") or []
         if warnings:

@@ -142,7 +142,7 @@ def test_fallback_regen_returns_fragment_for_htmx(world):
         follow_redirects=False,
     )
     assert r.status_code == 200 and r.text.lstrip().startswith('<div id="app"')
-    assert "<html" not in r.text and "Пересоздать комплект" in r.text
+    assert "<html" not in r.text and "Создать комплект (черновик)" in r.text  # приём открыт
     r = client.post(
         "/e/acct/host/fallback", headers={"X-CSRF-Token": token}, follow_redirects=False
     )
@@ -173,37 +173,50 @@ def test_validation_error_page_for_html(world):
 
 
 def test_fallback_kit_routes_before_questions_exist(world):
-    """Мероприятие с открытым приёмом (нет questions.json): комплект создать/скачать нельзя,
-    но ответ — понятный, а не 500 (баг с «Internal Server Error» на хостинге)."""
+    """Мероприятие с открытым приёмом (нет questions.json): комплект собирается черновиком
+    из готовых вопросов; без единого валидного вопроса — понятный отказ, а не 500/409-страница."""
     client, db, settings = world
-    assert not (settings.events_dir / "acct" / "questions.json").is_file()
     path = "/admin/events/acct?tab=fallback"
-    # админ: вкладка без кнопки, с подсказкой
-    page = client.get(path)
-    assert "Вопросы ещё собираются" in page.text and "Создать комплект" not in page.text
+    # вопросов нет вообще: создание — flash с причиной, скачивание — 409 HTML с текстом
     r = client.post(
         "/admin/events/acct/fallback",
         data={"_csrf": _csrf_of(client, path)},
         follow_redirects=False,
     )
     assert r.status_code == 303
-    assert "Комплект не создан" in client.get(path).text
-    r = client.get("/admin/events/acct/fallback/game.html", headers=HTML)
-    assert r.status_code == 409 and "Вопросы ещё собираются" in r.text
-    # пульт: обычный POST — редирект с flash, htmx — фрагмент с ошибкой
-    token = _csrf_of(
-        client, "/admin"
-    )  # пульт без вопросов показывает «собираются» — токен из админки
-    r = client.post("/e/acct/host/fallback", headers={"X-CSRF-Token": token}, follow_redirects=True)
-    assert r.status_code == 200 and "Комплект не создан" in r.text
-    r = client.post("/e/acct/host/fallback", headers={"X-CSRF-Token": token, "HX-Request": "true"})
-    assert r.status_code == 200 and "Комплект не создан" in r.text and 'role="alert"' in r.text
-    r = client.get("/e/acct/host/fallback/game.html", headers=HTML)
-    assert r.status_code == 409 and "Вопросы ещё собираются" in r.text
-    # после закрытия приёма (есть вопросы) комплект создаётся и скачивается
-    db.upsert_question("acct", "admin", 1, question_md="В", answer_md="О", time_sec=60)
-    client.post("/admin/events/acct/intake/close", data={"_csrf": _csrf_of(client, path)})
     page = client.get(path)
-    assert "Создать" in page.text or "Скачать HTML" in page.text
+    assert "Комплект не создан" in page.text and "нечего собирать" in page.text
+    r = client.get("/admin/events/acct/fallback/game.html", headers=HTML)
+    assert r.status_code == 409 and "нечего собирать" in r.text
+    assert not (settings.events_dir / "acct" / "questions.json").is_file()
+    # добавили вопросы (один — с пустым ответом): черновик собирается, невалидный пропущен
+    db.upsert_question("acct", "admin", 1, question_md="В", answer_md="О", time_sec=60)
+    db.upsert_question("acct", "admin", 2, question_md="Пусто", answer_md="", time_sec=60)
+    r = client.post(
+        "/admin/events/acct/fallback",
+        data={"_csrf": _csrf_of(client, path)},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303
+    page = client.get(path)
+    assert "Резервный комплект пересоздан" in page.text
+    assert "(черновик)" in page.text and "Черновик: 1 вопросов от 1 авторов" in page.text
+    assert "пропущено вопросов: 1" in page.text
     r = client.get("/admin/events/acct/fallback/game.html")
     assert r.status_code == 200 and r.content.startswith(b"<!doctype html")
+    assert b'"draft":{"questions":1' in r.content
+    assert not (settings.events_dir / "acct" / "questions.json").is_file()  # игра не затронута
+    assert not (settings.events_dir / "acct" / "assets").exists()
+    # пульт: страница «Вопросы ещё собираются» (questions.json нет) — создание черновика обычным
+    # POST даёт flash, htmx-запрос — фрагмент пульта собрать нельзя, но ошибок нет
+    token = _csrf_of(client, "/admin")
+    r = client.post("/e/acct/host/fallback", headers={"X-CSRF-Token": token}, follow_redirects=True)
+    assert r.status_code == 200 and "Вопросы ещё собираются" in r.text
+    # после закрытия приёма — чистовой режим: плашки нет, _draft.json удалён
+    db.delete_question("acct", "admin", 2)
+    client.post("/admin/events/acct/intake/close", data={"_csrf": _csrf_of(client, path)})
+    page = client.get(path)
+    assert "(черновик)" not in page.text and "Скачать HTML" in page.text
+    r = client.get("/admin/events/acct/fallback/game.html")
+    assert r.status_code == 200 and b'"draft":null' in r.content
+    assert not (settings.events_dir / "acct" / "fallback" / "acct_draft.json").exists()

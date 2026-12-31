@@ -8,6 +8,7 @@ from typing import Any
 from fastapi.templating import Jinja2Templates
 
 from . import scoring
+from .fallback import read_draft_info
 from .game import ANSWER_WINDOW, Game
 from .sanitize import text_of
 from .service import html_with_images
@@ -400,6 +401,12 @@ def build_view(
             "fallback_ready": (
                 settings.events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file(),
+            "fallback_draft": (
+                read_draft_info(settings.events_dir, event_id)
+                if g.event.get("intake_open")
+                else None
+            ),
+            "intake_open": bool(g.event.get("intake_open")),
             "state_ready": (
                 settings.events_dir / event_id / "fallback" / f"{event_id}_state.json"
             ).is_file(),

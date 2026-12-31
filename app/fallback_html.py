@@ -74,7 +74,14 @@ def _question(q, urls: dict[str, str]) -> dict:
     }
 
 
-def public_data(event: dict, data: EventData, rules: str, events_dir: Path, roster: Roster) -> dict:
+def public_data(
+    event: dict,
+    data: EventData,
+    rules: str,
+    events_dir: Path,
+    roster: Roster,
+    draft: dict | None = None,
+) -> dict:
     image_dir = Path(events_dir) / event["id"]
     urls: dict[str, str] = {}
     for q in data.questions:
@@ -89,6 +96,7 @@ def public_data(event: dict, data: EventData, rules: str, events_dir: Path, rost
         "generated_at": datetime.now().strftime("%d.%m.%Y %H:%M"),  # когда собран комплект
         "rules_html": md_to_html(rules),
         "team_names": roster.names(),
+        "draft": draft,  # None — чистовой комплект; иначе метаданные черновика для плашки
         "roster": roster.rows(),
         "rounds": rounds,
     }
@@ -110,6 +118,7 @@ def build(
     rules: str,
     events_dir: Path,
     roster: Roster,
+    draft: dict | None = None,
 ) -> Path:
     tpl = (TPL_DIR / "fallback.html").read_text(encoding="utf-8")
     css = (TPL_DIR / "fallback.css").read_text(encoding="utf-8")
@@ -123,7 +132,7 @@ def build(
     scripts = "\n".join(
         f"<script>\n{path.read_text(encoding='utf-8')}\n</script>" for path in script_paths
     )
-    pub = public_data(event, data, rules, events_dir, roster)
+    pub = public_data(event, data, rules, events_dir, roster, draft)
     sec = base64.b64encode(
         json.dumps(secret_data(data), ensure_ascii=False).encode("utf-8")
     ).decode("ascii")

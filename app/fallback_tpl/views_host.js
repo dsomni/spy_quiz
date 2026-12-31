@@ -277,9 +277,17 @@
     return '';
   }
 
+  function draftBadge() {
+    const d = PUB.draft;
+    if (!d) return '';
+    const skipped = d.skipped && d.skipped.length ? ', пропущено вопросов: ' + d.skipped.length : '';
+    return '<p class="draft-badge" role="status">ЧЕРНОВИК: ' + d.questions + ' вопросов от ' + d.authors +
+      ' авторов, собрано ' + esc(d.generated_at) + skipped + '. После закрытия приёма пересоберите комплект</p>';
+  }
+
   function header(state, view) {
     const prog = progress(state, view);
-    return '<header class="hhead"><div class="hhead-main"><h1>' + esc(view.eventName) + '</h1>' +
+    return draftBadge() + '<header class="hhead"><div class="hhead-main"><h1>' + esc(view.eventName) + '</h1>' +
       '<div class="hhead-meta"><span class="phase-badge phase-' + String(state.phase).toLowerCase() + '">' + (PHASE_LABEL[state.phase] || state.phase) + '</span>' +
       '<span class="offline-badge">Офлайн-режим</span></div>' +
       '<div class="progress-line">' + prog.text + '</div><div class="progress-track"><div class="progress-fill" style="width:' + prog.pct + '%"></div></div></div>' +

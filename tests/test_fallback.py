@@ -346,3 +346,103 @@ def test_kit_uses_sub_class_for_login_team_pairs(mock):
     html = kit_file(tmp_path, ev, data, rules).read_text(encoding="utf-8")
     assert ".sub { display:block" in html and "<small>" not in html
     assert '<span class="sub">' in html
+
+
+def test_draft_kit_during_intake_without_questions_json(tmp_path):
+    """Черновик комплекта во время сбора: из БД, без questions.json/assets/data/public."""
+    from types import SimpleNamespace
+
+    from app.fallback import draft_path, ensure_fallback, is_draft_mode, read_draft_info
+    from app.service import RuleError
+
+    settings = SimpleNamespace(
+        events_dir=tmp_path / "events", data_dir=tmp_path / "data", admin_username=None
+    )
+    settings.events_dir.mkdir(parents=True)
+    (settings.events_dir / "ev").mkdir()
+    (settings.events_dir / "ev" / "rules.md").write_text("# Правила", encoding="utf-8")
+    db = Database(tmp_path / "g.db")
+    db.create_event("ev", "Черновик", seed=3, min_round_size=2, managed=True, intake_open=True)
+    for i in range(1, 4):
+        db.create_user(f"u{i}", "x")
+        db.add_membership("ev", f"u{i}", 0, 5)
+        for j in (1, 2):
+            db.upsert_question(
+                "ev", f"u{i}", j, question_md=f"В{i}{j}", answer_md=f"О{i}{j}", time_sec=60
+            )
+    public_dir = settings.data_dir / "public" / "ev"
+    public_dir.mkdir(parents=True)
+    (public_dir / "keep.png").write_bytes(b"png")
+    ev = db.get_event("ev")
+    assert ev is not None and is_draft_mode(settings, ev)
+
+    path = ensure_fallback(settings, ev, db)
+    html = path.read_text(encoding="utf-8")
+    assert '"draft":{"questions":6,"authors":3,' in html  # данные плашки в #pub
+    assert "draft-badge" in html and "ЧЕРНОВИК: " in html  # плашка в views_tv/views_host
+    assert not (settings.events_dir / "ev" / "questions.json").exists()
+    assert not (settings.events_dir / "ev" / "assets").exists()
+    assert (public_dir / "keep.png").read_bytes() == b"png"  # data/public не тронут
+    assert sorted(p.name for p in (settings.events_dir / "ev" / "fallback").iterdir()) == [
+        "ev_draft.json",
+        "ev_game.html",
+    ]
+    info = read_draft_info(settings.events_dir, "ev")
+    assert info is not None
+    assert info["questions"] == 6 and info["authors"] == 3 and info["generated_at"]
+    # невалидный вопрос пропускается с предупреждением, остальные — в комплекте
+    db.upsert_question("ev", "u1", 3, question_md="Без ответа", answer_md="", time_sec=60)
+    path = ensure_fallback(settings, ev, db)
+    html = path.read_text(encoding="utf-8")
+    assert '"draft":{"questions":6,"authors":3,"skipped":[{"id":"u1-3"' in html
+    info = read_draft_info(settings.events_dir, "ev")
+    assert info is not None and info["skipped"] == 1
+    # все вопросы невалидны — RuleError
+    for i in range(1, 4):
+        db.delete_questions("ev", f"u{i}")
+    db.upsert_question("ev", "u1", 1, question_md="Пусто", answer_md="", time_sec=60)
+    with pytest.raises(RuleError, match="нет ни одного готового вопроса"):
+        ensure_fallback(settings, ev, db)
+    assert draft_path(settings.events_dir, "ev").is_file()  # прежний черновик остался
+
+
+def test_draft_is_replaced_by_clean_kit_after_intake_close(tmp_path):
+    """После закрытия приёма — чистовой комплект без плашки, _draft.json удалён; после
+    возобновления приёма комплект снова черновик из новых вопросов, а не из старого среза."""
+    from app import service
+    from app.config import Settings
+    from app.fallback import draft_path, ensure_fallback, read_draft_info
+
+    settings = Settings(
+        port=8000,
+        data_dir=tmp_path / "data",
+        events_dir=tmp_path / "events",
+        public_url="http://t",
+    )
+    settings.events_dir.mkdir(parents=True)
+    db = Database(tmp_path / "g.db")
+    db.create_event("ev", "Срез", seed=3, min_round_size=2, managed=True, intake_open=True)
+    db.create_user("u1", "x")
+    db.add_membership("ev", "u1", 0, 5)
+    db.upsert_question("ev", "u1", 1, question_md="Старый вопрос", answer_md="О", time_sec=60)
+    ev = db.get_event("ev")
+    assert ev is not None
+    ensure_fallback(settings, ev, db)
+    assert draft_path(settings.events_dir, "ev").is_file()
+    report = service.build_questions_from_db(settings, db, "ev")
+    assert report["ok"], report
+    assert not draft_path(settings.events_dir, "ev").exists()
+    html = (settings.events_dir / "ev" / "fallback" / "ev_game.html").read_text(encoding="utf-8")
+    assert '"draft":null' in html and "Старый вопрос" in html
+    # возобновили приём и добавили вопрос: комплект — черновик с новым вопросом
+    db.update_event("ev", intake_open=1)
+    db.upsert_question("ev", "u1", 2, question_md="Новый вопрос", answer_md="О2", time_sec=60)
+    ev = db.get_event("ev")
+    assert ev is not None
+    ensure_fallback(settings, ev, db)
+    html = (settings.events_dir / "ev" / "fallback" / "ev_game.html").read_text(encoding="utf-8")
+    assert '"draft":{"questions":2,' in html and "Новый вопрос" in html
+    qjson = (settings.events_dir / "ev" / "questions.json").read_text(encoding="utf-8")
+    assert qjson.count("Старый вопрос") == 1  # старый срез не тронут
+    info = read_draft_info(settings.events_dir, "ev")
+    assert info is not None and info["questions"] == 2

@@ -97,12 +97,15 @@
 {% endif %}
 </section>
 <div class="host-footer">
+  {% if v.host.fallback_draft %}
+  <p class="warn-inline draft-status" role="status">Черновик комплекта: {{ v.host.fallback_draft.questions }} вопросов от {{ v.host.fallback_draft.authors }} авторов, собрано {{ v.host.fallback_draft.generated_at }} — после закрытия приёма пересоберите его.</p>
+  {% endif %}
   {% if v.host.fallback_ready %}
-  <a class="btn" href="{{ v.base }}/fallback/game.html" download>Резервный комплект (HTML)</a>
+  <a class="btn" href="{{ v.base }}/fallback/game.html" download>Резервный комплект (HTML){% if v.host.intake_open %} — черновик{% endif %}</a>
   {% if v.host.state_ready %}
   <a class="btn" href="{{ v.base }}/fallback/state.json" download>Файл состояния (JSON)</a>
   {% endif %}
   {% endif %}
-  <form class="cmd" hx-post="{{ v.base }}/fallback" hx-confirm="Пересоздать резервный HTML-файл? Скачанную ранее копию придётся заменить." hx-target="#app" hx-swap="morph:outerHTML"><button class="btn">{{ 'Пересоздать комплект' if v.host.fallback_ready else 'Создать резервный комплект' }}</button></form>
+  <form class="cmd" hx-post="{{ v.base }}/fallback" hx-confirm="Пересоздать резервный HTML-файл? Скачанную ранее копию придётся заменить." hx-target="#app" hx-swap="morph:outerHTML"><button class="btn">{% if v.host.intake_open %}{{ 'Пересоздать' if v.host.fallback_ready else 'Создать' }} комплект (черновик){% else %}{{ 'Пересоздать комплект' if v.host.fallback_ready else 'Создать резервный комплект' }}{% endif %}</button></form>
   {% if v.phase != 'SETUP' %}<form class="cmd" hx-post="{{ v.cmd_url }}/reset" hx-confirm="Сбросить игру? Ответы, отметки и обвинения будут удалены." hx-target="#app" hx-swap="morph:outerHTML"><button class="danger">Сбросить игру</button></form>{% endif %}
 </div>

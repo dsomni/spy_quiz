@@ -473,41 +473,67 @@ def _question_from_row(row: dict) -> dict:
     }
 
 
-def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
-    """Собирает questions.json и assets/ из таблицы questions (ТЗ 9).
+@dataclass
+class CompiledQuestions:
+    """Результат компиляции вопросов из БД — без записи в events/<id>/."""
 
-    Валидирует результат через loader.load_event во временной папке; при ошибке текущие
-    файлы не меняются. При успехе атомарно подменяет questions.json и assets/, очищает
-    data/public/<id>, сбрасывает кэш и пересоздаёт резервный HTML.
+    ok: bool
+    payload: dict | None  # содержимое questions.json
+    assets: dict[str, bytes]  # assets/<author>-<idx>-<kind>.<ext> -> байты
+    errors: list[dict]
+    warnings: list[dict]
+    skipped: list[dict]  # пропущенные невалидные вопросы (только в режиме skip_invalid)
+    questions: int = 0
+    authors: int = 0
+
+    def report(self) -> dict:
+        return {
+            "ok": self.ok,
+            "errors": self.errors,
+            "warnings": self.warnings,
+            "questions": self.questions,
+            "authors": self.authors,
+        }
+
+
+def compile_questions(
+    settings, db: Database, event_id: str, skip_invalid: bool = False
+) -> CompiledQuestions:
+    """Собирает содержимое questions.json и assets/ из таблицы questions — чистая функция.
+
+    Строгий режим (skip_invalid=False) — для закрытия приёма: любая ошибка вопроса даёт ok=False.
+    Режим skip_invalid=True — для черновика резервного комплекта: невалидные вопросы
+    пропускаются и перечисляются в skipped (id и причина, без текстов).
     """
     ev = db.get_event(event_id)
     if ev is None:
-        return {
-            "ok": False,
-            "errors": [{"id": event_id, "problem": "мероприятие не найдено"}],
-            "warnings": [],
-        }
+        return CompiledQuestions(
+            False, None, {}, [{"id": event_id, "problem": "мероприятие не найдено"}], [], []
+        )
     rows = db.list_questions(event_id)
     if not rows:
-        return {
-            "ok": False,
-            "errors": [{"id": event_id, "problem": "нечего собирать: нет ни одного вопроса"}],
-            "warnings": [],
-        }
+        return CompiledQuestions(
+            False,
+            None,
+            {},
+            [{"id": event_id, "problem": "нечего собирать: нет ни одного вопроса"}],
+            [],
+            [],
+        )
     questions: list[dict] = []
     authors: list[str] = []
     assets: dict[str, bytes] = {}
     errors: list[dict] = []
     warnings: list[dict] = []
+    skipped: list[dict] = []
     for row in rows:
         qid = f"{row['author']}-{int(row['idx'])}"
         q = _question_from_row(row)
+        problems: list[str] = []
         if not text_of(q["question_html"]) and not row.get("question_image"):
-            errors.append({"id": qid, "problem": "пустой вопрос"})
-            continue
+            problems.append("пустой вопрос")
         if not text_of(q["answer_html"]):
-            errors.append({"id": qid, "problem": "пустой ответ"})
-            continue
+            problems.append("пустой ответ")
         for field_name, kind in (("question_image", "q"), ("answer_image", "a")):
             rel = row.get(field_name)
             if not rel:
@@ -517,23 +543,25 @@ def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
             try:
                 src.relative_to(uploads_root)
             except ValueError:
-                errors.append(
-                    {"id": qid, "problem": f"картинка {field_name} вне каталога загрузок"}
-                )
+                problems.append(f"картинка {field_name} вне каталога загрузок")
                 continue
             if not src.is_file():
-                errors.append({"id": qid, "problem": f"картинка {field_name} не найдена"})
+                problems.append(f"картинка {field_name} не найдена")
                 continue
             target = f"assets/{row['author']}-{int(row['idx'])}-{kind}{src.suffix.lower()}"
             assets[target] = src.read_bytes()
             q[field_name] = target
-        if errors and errors[-1]["id"] == qid:
+        if problems:
+            entry = {"id": qid, "problem": "; ".join(problems)}
+            (skipped if skip_invalid else errors).append(entry)
             continue
         questions.append(q)
         if row["author"] not in authors:
             authors.append(row["author"])
-    if errors:
-        return {"ok": False, "errors": errors, "warnings": warnings}
+    if errors or not questions:
+        if skip_invalid and not questions:
+            errors = [{"id": event_id, "problem": "нет ни одного готового вопроса"}]
+        return CompiledQuestions(False, None, {}, errors, warnings, skipped)
     for m in db.list_memberships(event_id):
         count = db.count_questions(event_id, m["login"])
         if count < int(m["min_questions"]):
@@ -549,21 +577,60 @@ def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
         "questions": questions,
         "warnings": [{"source": "intake", **w} for w in warnings],
     }
+    return CompiledQuestions(
+        True, payload, assets, [], warnings, skipped, len(questions), len(authors)
+    )
+
+
+def write_compiled(root: Path, compiled: CompiledQuestions) -> None:
+    """Кладёт questions.json и assets/ в каталог root (без валидации)."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "assets").mkdir(exist_ok=True)
+    for rel, data in compiled.assets.items():
+        (root / rel).write_bytes(data)
+    (root / "questions.json").write_text(
+        json.dumps(compiled.payload, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+
+
+def validate_compiled(compiled: CompiledQuestions) -> list[dict]:
+    """Валидирует скомпилированный набор через loader во временной папке; ошибки — списком."""
+    if not compiled.ok:
+        return list(compiled.errors)
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="spyquiz-validate-") as tmp:
+        root = Path(tmp) / "event"
+        write_compiled(root, compiled)
+        loaded = loader.load_event(root)
+        if not loaded.ok:
+            return [dict(e) for e in loaded.errors]
+    return []
+
+
+def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
+    """Собирает questions.json и assets/ из таблицы вопросов (ТЗ 9), строгий режим.
+
+    Валидирует результат через loader.load_event во временной папке; при ошибке текущие
+    файлы не меняются. При успехе атомарно подменяет questions.json и assets/, очищает
+    data/public/<id>, сбрасывает кэш и пересоздаёт резервный HTML (чистовой режим).
+    """
+    compiled = compile_questions(settings, db, event_id, skip_invalid=False)
+    errors = validate_compiled(compiled)
+    if errors or not compiled.ok:
+        return {
+            "ok": False,
+            "errors": errors or compiled.errors,
+            "warnings": compiled.warnings,
+        }
+    assert compiled.payload is not None
+    warnings = compiled.warnings
     root = event_dir(Path(settings.events_dir), event_id)
     root.mkdir(parents=True, exist_ok=True)
     token = secrets.token_hex(8)
     build_dir = root / f".build-{token}"
-    build_dir.mkdir()
     try:
-        (build_dir / "assets").mkdir()
-        for rel, data in assets.items():
-            (build_dir / rel).write_bytes(data)
-        (build_dir / "questions.json").write_text(
-            json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8"
-        )
-        loaded = loader.load_event(build_dir)
-        if not loaded.ok:
-            return {"ok": False, "errors": [dict(e) for e in loaded.errors], "warnings": warnings}
+        write_compiled(build_dir, compiled)
         assets_dir = root / "assets"
         backup_assets = root / f".assets-bak-{token}"
         backup_questions = root / f".questions-bak-{token}"
@@ -599,8 +666,10 @@ def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
     _clear_caches()
     from .fallback import ensure_fallback
 
+    ev = db.get_event(event_id)
+    assert ev is not None  # мероприятие существовало при компиляции
     try:
-        ensure_fallback(settings, ev, db)
+        ensure_fallback(settings, ev, db, draft=False)  # questions.json только что собран
     except Exception as e:  # noqa: BLE001 — файлы собраны, комплект можно пересоздать вручную
         log.warning("fallback не пересоздан для %s: %s", event_id, e)
         warnings.append(
@@ -610,8 +679,8 @@ def build_questions_from_db(settings, db: Database, event_id: str) -> dict:
         "ok": True,
         "errors": [],
         "warnings": warnings,
-        "questions": len(questions),
-        "authors": len(authors),
+        "questions": compiled.questions,
+        "authors": compiled.authors,
     }
 
 

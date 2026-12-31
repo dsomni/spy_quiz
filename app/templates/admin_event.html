@@ -292,15 +292,19 @@ existingList?.addEventListener('change', updateExistingCount);
 {% elif v.tab == 'fallback' %}
 <section class="panel">
   <h2>Резервный комплект</h2>
-  <p>Статус: {{ 'готов' if v.fallback else 'не создан' }}. Скачивание всегда пересобирает комплект по текущим вопросам и составу.</p>
-  {% if not v.questions_ready %}
-  <div class="notice">Вопросы ещё собираются: комплект создаётся после закрытия приёма вопросов (вкладка «Вопросы» → «Остановить приём»).</div>
-  {% else %}
-  <div class="admin-actions">
-    <form method="post" action="/admin/events/{{ v.event.id }}/fallback" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-primary">{{ 'Пересоздать' if v.fallback else 'Создать' }} комплект</button></form>
-    {% if v.fallback %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/fallback/game.html">Скачать HTML</a>{% endif %}
-  </div>
+  {% set draft = v.draft_info %}
+  {% set drafting = v.intake_open or not v.questions_ready %}
+  <p>Статус: {% if drafting %}черновик{% else %}{{ 'готов' if v.fallback else 'не создан' }}{% endif %}. Скачивание всегда пересобирает комплект по текущим вопросам и составу{% if drafting %} — из уже готовых вопросов, невалидные пропускаются{% endif %}.</p>
+  {% if drafting %}
+  <div class="notice">Приём вопросов идёт: комплект собирается как <b>черновик</b>. После закрытия приёма пересоберите его — плашка «ЧЕРНОВИК» исчезнет.</div>
   {% endif %}
+  {% if drafting and draft %}
+  <p class="muted" data-draft-status>Черновик: {{ draft.questions }} вопросов от {{ draft.authors }} авторов{% if draft.skipped %}, пропущено вопросов: {{ draft.skipped }}{% endif %}, собрано {{ draft.generated_at }}.</p>
+  {% endif %}
+  <div class="admin-actions">
+    <form method="post" action="/admin/events/{{ v.event.id }}/fallback" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><button class="btn btn-primary">{% if drafting %}{{ 'Пересоздать' if draft else 'Создать' }} комплект (черновик){% else %}{{ 'Пересоздать' if v.fallback else 'Создать' }} комплект{% endif %}</button></form>
+    {% if v.fallback %}<a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/fallback/game.html">Скачать HTML{% if drafting %} (черновик){% endif %}</a>{% endif %}
+  </div>
 </section>
 {% endif %}
 <script>

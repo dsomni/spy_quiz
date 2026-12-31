@@ -3,6 +3,7 @@
   'use strict';
   const esc = window.CommonUI.esc;
   const textOf = window.CommonUI.textOf;
+  const PUB = window.SpyQuiz.PUB;
   const RECAP_SHOWN = 1; // ТВ показывает текущий шаг разбора (последний) — без скролла
   const MAX_RULES_BLOCKS = 10; // абзацев/списков на страницу правил
   const MAX_RULES_CHARS = 1200; // ориентир по высоте: длинные страницы режем раньше
@@ -57,6 +58,14 @@
   function qhead(v, label) {
     return '<div class="qhead"><span class="qnum">' + esc(label) + '</span><span class="muted">раунд ' + v.round + ' из ' + v.roundsTotal + '</span></div>';
   }
+  // черновик комплекта: заметная плашка на титульном экране и в лобби
+  function draftBadge(v) {
+    const d = PUB.draft;
+    if (!d) return '';
+    const skipped = d.skipped && d.skipped.length ? ', пропущено вопросов: ' + d.skipped.length : '';
+    return '<p class="draft-badge" role="status">ЧЕРНОВИК: ' + d.questions + ' вопросов от ' + d.authors +
+      ' авторов, собрано ' + esc(d.generated_at) + skipped + '. После закрытия приёма пересоберите комплект</p>';
+  }
   function teamsBlock(v) {
     return '<div class="teams-grid">' + [1, 2].map((t) => {
       const members = v.players.filter((p) => p.team === t);
@@ -74,9 +83,9 @@
   function render(v) {
     switch (v.phase) {
       case 'SETUP':
-        return '<section class="stage center lobby"><h1 class="event">' + esc(v.eventName) + '</h1><p class="muted">ЧГК с кротами · ожидаем начала</p>' + teamsBlock(v) + '</section>';
+        return '<section class="stage center lobby"><h1 class="event">' + esc(v.eventName) + '</h1><p class="muted">ЧГК с кротами · ожидаем начала</p>' + draftBadge(v) + teamsBlock(v) + '</section>';
       case 'TITLE':
-        return '<section class="stage center title"><h1 class="event">' + esc(v.eventName) + '</h1><p class="muted big">ЧГК с кротами</p>' + teamsBlock(v) + '</section>';
+        return '<section class="stage center title"><h1 class="event">' + esc(v.eventName) + '</h1><p class="muted big">ЧГК с кротами</p>' + draftBadge(v) + teamsBlock(v) + '</section>';
       case 'RULES': {
         const pages = rulesPages(v.rulesHtml);
         const page = Math.min(Math.max(0, v.rulesPage || 0), pages.length - 1);
