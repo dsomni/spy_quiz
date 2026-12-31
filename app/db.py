@@ -395,6 +395,44 @@ class Database:
             (event_id, author, int(idx)),
         )
 
+    def question_stats(self, event_id: str) -> dict:
+        """Картинки в вопросах мероприятия по текущим данным БД (одним запросом).
+
+        Считается по БД, а не по questions.json — работает и во время сбора вопросов.
+
+        total / with_question_image / with_answer_image — по всем вопросам;
+        by_author — [{author, total, with_question_image}] по алфавиту логинов. Пустая строка
+        в поле картинки не считается.
+        """
+        rows = self._rows(
+            """
+            SELECT author,
+                   COUNT(*) AS total,
+                   SUM(CASE WHEN question_image IS NOT NULL AND question_image != ''
+                            THEN 1 ELSE 0 END) AS with_question_image,
+                   SUM(CASE WHEN answer_image IS NOT NULL AND answer_image != ''
+                            THEN 1 ELSE 0 END) AS with_answer_image
+            FROM questions
+            WHERE event_id=?
+            GROUP BY author
+            ORDER BY author
+            """,
+            (event_id,),
+        )
+        return {
+            "total": sum(int(r["total"]) for r in rows),
+            "with_question_image": sum(int(r["with_question_image"]) for r in rows),
+            "with_answer_image": sum(int(r["with_answer_image"]) for r in rows),
+            "by_author": [
+                {
+                    "author": r["author"],
+                    "total": int(r["total"]),
+                    "with_question_image": int(r["with_question_image"]),
+                }
+                for r in rows
+            ],
+        }
+
     def count_questions(self, event_id: str, author: str | None = None) -> int:
         if author is None:
             row = self._one("SELECT COUNT(*) AS n FROM questions WHERE event_id=?", (event_id,))

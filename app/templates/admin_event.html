@@ -32,6 +32,8 @@
   <h2>Обзор</h2>
   <p>Статус: <b>{{ v.status }}</b> · фаза: <b>{{ v.phase|phase_label }}</b> · вопросов: <b>{{ v.questions }}</b></p>
   <p>Участников: <b>{{ v.members|length }}</b> · авторов: {{ v.authors }} · предупреждений: {{ v.warnings|length }}</p>
+  {% set qs = v.q_stats %}
+  <p class="stats-images">Вопросов с картинкой в вопросе: {% if qs.total %}<b>{{ qs.with_question_image }}</b> из {{ qs.total }} ({{ (100 * qs.with_question_image / qs.total)|round|int }}%){% else %}—{% endif %}{% if qs.with_answer_image %} <span class="muted">в ответах: {{ qs.with_answer_image }}</span>{% endif %}</p>
   <p>Раундов: {{ v.rounds_count }}{% if v.round_sizes %} (размеры: {{ v.round_sizes|join(', ') }}){% endif %}</p>
   <div class="link-grid">
     <div><b>Ссылка для игроков</b><br><a href="/e/{{ v.event.id }}/join">открыть</a><br><img class="qr" src="/e/{{ v.event.id }}/qr/join.svg" alt="QR игроков"></div>
@@ -68,7 +70,7 @@
   <table class="data-table">
     <thead><tr>
       <th><input type="checkbox" id="select-all" aria-label="Выбрать всех"></th>
-      <th>Логин</th><th>Прогресс</th><th>Лимиты</th><th>Роль</th><th>Действия</th>
+      <th>Логин</th><th>Прогресс</th><th>С картинкой</th><th>Лимиты</th><th>Роль</th><th>Действия</th>
     </tr></thead>
     <tbody>
       {% for m in v.members %}
@@ -79,6 +81,7 @@
           <div class="progress"><span style="width:{{ (100 * m.count / m.max) if m.max else 0 }}%"></span></div>
           <small>{{ m.count }} из {{ m.min }}–{{ m.max }}{% if m.below_min %} <span class="badge badge-warn">ниже минимума</span>{% endif %}</small>
         </td>
+        <td class="num" data-label="С картинкой">{{ m.with_question_image }}</td>
         <td>
           <form method="post" action="/admin/events/{{ v.event.id }}/members/{{ m.login }}/limits" class="inline-form">
             <input type="hidden" name="_csrf" value="{{ v.csrf }}">

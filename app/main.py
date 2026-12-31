@@ -644,6 +644,10 @@ def create_app() -> FastAPI:
 
     def _accounts_members(event_id: str) -> list[dict]:
         rows = []
+        with_images = {
+            a["author"]: a["with_question_image"]
+            for a in db().question_stats(event_id)["by_author"]
+        }
         for m in db().list_memberships(event_id):
             count = db().count_questions(event_id, m["login"])
             rows.append(
@@ -652,6 +656,7 @@ def create_app() -> FastAPI:
                     "min": int(m["min_questions"]),
                     "max": int(m["max_questions"]),
                     "count": count,
+                    "with_question_image": with_images.get(m["login"], 0),
                     "below_min": count < int(m["min_questions"]),
                     "is_host": False,
                 }
@@ -988,6 +993,7 @@ def create_app() -> FastAPI:
             ).is_file()
             status = event_status(ev, phase, len(members), questions)
             below_min = sum(1 for m in members if m["below_min"])
+            q_stats = db().question_stats(event_id)
             if not members:
                 next_step = "Добавьте участников"
             elif ev.get("intake_open"):
@@ -1022,6 +1028,7 @@ def create_app() -> FastAPI:
                 member_logins={m["login"] for m in members},
                 intake_open=bool(ev.get("intake_open")),
                 below_min=below_min,
+                q_stats=q_stats,
                 next_step=next_step,
                 host_login=ev.get("host_login") or "",
                 round_mode=ev.get("round_mode") or "by_order",
