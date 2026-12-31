@@ -34,7 +34,16 @@ ALLOWED_FILES = {
     "questions.json",
 }
 ALLOWED_DIRS = {"uploads", "assets"}
-EVENT_FIELDS = ("id", "name", "seed", "min_round_size", "host_login", "intake_open", "is_mock")
+EVENT_FIELDS = (
+    "id",
+    "name",
+    "seed",
+    "min_round_size",
+    "host_login",
+    "intake_open",
+    "is_mock",
+    "round_mode",
+)
 
 
 class TransferError(ValueError):
@@ -379,6 +388,12 @@ def import_event(settings, db, data: bytes, event_id: str) -> dict:
                         managed=True,
                         host_login=event.get("host_login") or None,
                         intake_open=False,
+                        # старые архивы без поля — by_order
+                        round_mode=(
+                            event.get("round_mode")
+                            if event.get("round_mode") in service.ROUND_MODES
+                            else "by_order"
+                        ),
                         commit=False,
                     )
                     for user in users:

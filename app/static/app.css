@@ -367,7 +367,14 @@ dialog article h2 { margin-top: 0.8em; }
 .questions-table th:nth-child(1) { width: 3.5em; }
 .questions-table th:nth-child(2) { width: 38%; }
 .questions-table th:nth-child(3) { width: 24%; }
-.questions-table th:nth-child(5) { width: 17em; }
+.questions-table th:nth-child(5) { width: 7em; }
+.questions-table th:nth-child(6) { width: 15em; }
+.order-actions { flex-wrap: nowrap; }
+.order-actions .btn-icon { min-width: 48px; font-size: 1.3rem; }
+@media (max-width: 700px) {
+  .questions-table .order-actions .btn { flex: 0 0 auto; }
+  .questions-table th:nth-child(5) { width: auto; }
+}
 .questions-table .actions { flex-wrap: nowrap; }
 .questions-table .actions .btn { min-height: 44px; }
 .confirm-dialog { max-width: 440px; }

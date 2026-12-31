@@ -222,20 +222,33 @@ def publish_images(
     return mapping, warnings
 
 
+ROUND_MODES = ("by_order", "shuffle")
+
+
 def build_rounds(
-    questions: list[Question], seed: int, min_round_size: int = 4
+    questions: list[Question],
+    seed: int,
+    min_round_size: int = 4,
+    round_mode: str = "by_order",
 ) -> list[list[Question]]:
     """Раунды по естественным группам: k-й вопрос каждого автора, кто его написал.
 
     Естественные раунды идут по порядку; группа закрывается, когда в ней не меньше
     эффективного минимума (min(min_round_size, число авторов)). Остаток присоединяется
     к последней группе. Внутри группы порядок детерминированно перемешивается по seed.
+
+    round_mode: 'by_order' — вопросы автора идут по index (порядок, заданный автором);
+    'shuffle' — вопросы каждого автора перемешиваются своим генератором
+    random.Random(f"{seed}:{author}") (стабельно для seed, меняется «Перемешать раунды»).
+    Размеры раундов в обоих режимах одинаковы, различается только состав.
     """
     by_author: dict[str, list[Question]] = {}
     for q in questions:
         by_author.setdefault(q.author, []).append(q)
-    for lst in by_author.values():
+    for author, lst in by_author.items():
         lst.sort(key=lambda q: q.index)
+        if round_mode == "shuffle":
+            random.Random(f"{seed}:{author}").shuffle(lst)
     if not by_author:
         return []
     max_len = max(len(lst) for lst in by_author.values())
@@ -308,13 +321,17 @@ def event_data(events_dir: Path, event: dict) -> EventData:
     authors, questions, warnings = read_questions(events_dir, event["id"])
     path = event_dir(events_dir, event["id"]) / "questions.json"
     mtime = path.stat().st_mtime_ns if path.is_file() else 0
-    key = (event["id"], mtime, int(event["seed"]), int(event["min_round_size"]))
+    round_mode = event.get("round_mode") or "by_order"
+    key = (event["id"], mtime, int(event["seed"]), int(event["min_round_size"]), round_mode)
     cached = _ROUNDS_CACHE.get(event["id"])
     if cached is not None and cached[0] == key:
         rounds = [[replace(q) for q in rnd] for rnd in cached[1]]
     else:
         built = build_rounds(
-            [replace(q) for q in questions], int(event["seed"]), int(event["min_round_size"])
+            [replace(q) for q in questions],
+            int(event["seed"]),
+            int(event["min_round_size"]),
+            round_mode,
         )
         _ROUNDS_CACHE[event["id"]] = (key, built)
         rounds = [[replace(q) for q in rnd] for rnd in built]
@@ -377,6 +394,7 @@ def create_mock_event(
             is_mock=True,
             managed=True,
             intake_open=False,
+            round_mode="by_order",
         )
     else:
         db.clear_game(event_id)

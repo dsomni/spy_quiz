@@ -1000,6 +1000,7 @@ def create_app() -> FastAPI:
                 below_min=below_min,
                 next_step=next_step,
                 host_login=ev.get("host_login") or "",
+                round_mode=ev.get("round_mode") or "by_order",
                 title=ev["name"],
             ),
         )
@@ -1681,6 +1682,7 @@ def create_app() -> FastAPI:
         event_id: str,
         name: str = Form(""),
         min_round_size: int = Form(4),
+        round_mode: str = Form("by_order"),
         shuffle: str = Form(""),
         csrf: str = Form("", alias="_csrf"),
     ):
@@ -1695,9 +1697,16 @@ def create_app() -> FastAPI:
             if not 1 <= int(min_round_size) <= 20:
                 flash(request, "Минимум вопросов в раунде должен быть от 1 до 20", "bad")
                 return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+            if round_mode not in service.ROUND_MODES:
+                flash(request, "Неизвестный режим раундов", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
+            if round_mode != (ev.get("round_mode") or "by_order") and db().game_activity(event_id):
+                flash(request, "Игра уже началась — режим раундов не меняется", "bad")
+                return RedirectResponse(f"/admin/events/{event_id}?tab=settings", status_code=303)
             fields: dict = {
                 "name": name.strip() or ev["name"],
                 "min_round_size": int(min_round_size),
+                "round_mode": round_mode,
             }
             fields["seed"] = secrets.randbits(31) if shuffle else ev["seed"]
             db().update_event(event_id, **fields)
@@ -2020,10 +2029,11 @@ def create_app() -> FastAPI:
             rows = [
                 {
                     **r,
+                    "position": n,
                     "q_image_url": I.upload_url(event_id, r.get("question_image")),
                     "a_image_url": I.upload_url(event_id, r.get("answer_image")),
                 }
-                for r in db().list_questions(event_id, user)
+                for n, r in enumerate(db().list_questions(event_id, user), start=1)
             ]
             return page(
                 "questions.html",
@@ -2032,6 +2042,7 @@ def create_app() -> FastAPI:
                     event=ev,
                     membership=m,
                     questions=rows,
+                    round_mode=ev.get("round_mode") or "by_order",
                     count=len(rows),
                     min_questions=int(m["min_questions"]),
                     max_questions=int(m["max_questions"]),
@@ -2384,6 +2395,39 @@ def create_app() -> FastAPI:
                 I.delete_upload(settings(), rel)
             flash(request, "Вопрос удалён", "ok")
         return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+
+    def _ensure_questions_editable(event_id: str, ev: dict) -> None:
+        """Перестановка вопросов: только при открытом приёме, в SETUP и без начатой игры."""
+        if not ev.get("intake_open"):
+            raise HTTPException(403, "приём вопросов закрыт")
+        row = db().load_game(event_id) or {}
+        if (row.get("phase") or "SETUP") != "SETUP" or db().game_activity(event_id):
+            raise HTTPException(409, "игра уже началась — порядок вопросов не меняется")
+
+    @app.post("/e/{event_id}/questions/{idx}/move")
+    def question_move(
+        event_id: str,
+        request: Request,
+        idx: int,
+        dir: str = Form(""),
+        csrf: str = Form("", alias="_csrf"),
+    ):
+        check_csrf(request, csrf)
+        ev, user = require_member(request, event_id)
+        with G.LOCK:
+            ev = db().get_event(event_id) or ev
+            try:
+                _ensure_questions_editable(event_id, ev)
+            except HTTPException as e:
+                flash(request, f"Порядок не изменён: {e.detail}", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+            if db().get_question(event_id, user, idx) is None:
+                flash(request, "Вопрос не найден", "bad")
+                return RedirectResponse(f"/e/{event_id}/questions", status_code=303)
+            new_idx = db().move_question(event_id, user, idx, dir if dir in ("up", "down") else "")
+            flash(request, "Порядок изменён" if new_idx is not None else "Порядок не изменён", "ok")
+            target = new_idx if new_idx is not None else idx
+        return RedirectResponse(f"/e/{event_id}/questions#q{target}", status_code=303)
 
     def _preview_data_uri(data: bytes | None, name: str, rel: str | None) -> str:
         if data is not None:

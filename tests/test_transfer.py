@@ -249,3 +249,26 @@ def test_export_zip_and_import_routes(world):
     assert r.status_code == 303 and r.headers["location"] == "/admin/events/acct2"
     page = client.get("/admin/events/acct2")
     assert "восстановлено" in page.text and db.get_event("acct2") is not None
+
+
+def test_round_mode_export_import(world):
+    """ZIP переносит round_mode; старый архив без поля → by_order."""
+    client, db, settings = world
+    db.update_event("acct", round_mode="shuffle")
+    data = transfer.export_event(settings, db, "acct")
+    report = transfer.import_event(settings, db, data, "mode1")
+    assert report["ok"] and db.get_event("mode1")["round_mode"] == "shuffle"
+    # архив без round_mode
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(buf, "w") as dst:
+        for info in src.infolist():
+            content = src.read(info)
+            if info.filename == "event.json":
+                event = json.loads(content)
+                event.pop("round_mode", None)
+                content = json.dumps(event).encode()
+            dst.writestr(info, content)
+    report = transfer.import_event(settings, db, buf.getvalue(), "mode2")
+    assert report["ok"] and db.get_event("mode2")["round_mode"] == "by_order"

@@ -577,3 +577,143 @@ def test_shift_questions_repeated(world):
     db.delete_question("acct", "alice", 1)
     db.shift_questions("acct", "alice", 1)
     assert [q["idx"] for q in db.list_questions("acct", "alice")] == [1, 2]
+
+
+def test_move_question_up_down_edges_and_guards(world):
+    """Порядок вопросов автора: ↑/↓ через /move, крайние, пропуски idx, чужой, приём, игра."""
+    client, db, settings = world
+    add_member(db, "alice")
+    add_member(db, "bob")
+    for idx in (1, 2, 3):
+        db.upsert_question("acct", "alice", idx, question_md=f"В{idx}", answer_md="О", time_sec=60)
+    db.upsert_question("acct", "bob", 1, question_md="Боб", answer_md="О", time_sec=60)
+    user = TestClient(app)
+    login_user(user, "alice")
+    token = user_csrf(user, "/e/acct/questions")
+
+    def move(idx, direction, csrf=None):
+        return user.post(
+            f"/e/acct/questions/{idx}/move",
+            data={"dir": direction, "_csrf": csrf or token},
+            follow_redirects=False,
+        )
+
+    # вниз: 1 ↔ 2 (idx 2 — «В1», idx 1 — «В2»)
+    r = move(1, "down")
+    assert r.status_code == 303 and r.headers["location"].endswith("/questions#q2")
+    assert db.get_question("acct", "alice", 2)["question_md"] == "В1"
+    assert db.get_question("acct", "alice", 1)["question_md"] == "В2"
+    # ещё вниз: 2 ↔ 3
+    r = move(2, "down")
+    assert r.headers["location"].endswith("/questions#q3")
+    assert db.get_question("acct", "alice", 3)["question_md"] == "В1"
+    assert db.get_question("acct", "alice", 2)["question_md"] == "В3"
+    # крайние: последний вниз и первый вверх — без изменений
+    assert move(3, "down").headers["location"].endswith("/questions#q3")
+    assert move(1, "up").headers["location"].endswith("/questions#q1")
+    assert db.get_question("acct", "alice", 3)["question_md"] == "В1"
+    # пропуск в нумерации после удаления: сосед — ближайший по списку
+    db.delete_question("acct", "alice", 1)  # остались idx 2 (В3), 3 (В1)
+    assert move(3, "up").status_code == 303
+    assert db.get_question("acct", "alice", 2)["question_md"] == "В1"
+    assert db.get_question("acct", "alice", 3)["question_md"] == "В3"
+    # список: позиции 1..N, а не сырой idx
+    page = user.get("/e/acct/questions").text
+    assert page.count('data-label="№" class="num">') == 2
+    assert ">1</td>" in page and ">2</td>" in page and ">3</td>" not in page
+    assert 'action="/e/acct/questions/2/move"' in page
+    # чужой вопрос и неизвестный
+    r = user.post(
+        "/e/acct/questions/1/move", data={"dir": "up", "_csrf": token}, follow_redirects=True
+    )
+    assert "Вопрос не найден" in r.text
+    assert db.get_question("acct", "bob", 1)["question_md"] == "Боб"
+    # закрытый приём
+    db.update_event("acct", intake_open=0)
+    r = move(2, "down")
+    assert r.status_code == 303 and "приём вопросов закрыт" in user.get("/e/acct/questions").text
+    # начатая игра (есть ответы) — отказ даже при открытом приёме
+    db.update_event("acct", intake_open=1)
+    db.set_answer("acct", "u1-1", 1, "ответ")
+    r = move(2, "down")
+    assert "игра уже началась" in user.get("/e/acct/questions").text
+    assert db.get_question("acct", "alice", 2)["question_md"] == "В1"
+
+
+def test_questions_list_shuffle_mode_hint(world):
+    client, db, settings = world
+    add_member(db, "alice")
+    db.upsert_question("acct", "alice", 1, question_md="В", answer_md="О", time_sec=60)
+    user = TestClient(app)
+    login_user(user, "alice")
+    page = user.get("/e/acct/questions")
+    assert "Перемешать вопросы каждого автора" not in page.text
+    db.update_event("acct", round_mode="shuffle")
+    page = user.get("/e/acct/questions")
+    assert "Админ включил перемешивание" in page.text and "/move" not in page.text
+
+
+def test_build_questions_from_db_is_byte_identical(world):
+    """Регрессия: после выделения compile_questions questions.json побайтно тот же, assets те же."""
+
+    client, db, settings = world
+    add_member(db, "alice")
+    db.upsert_question(
+        "acct",
+        "alice",
+        1,
+        question_md="В **жирный**",
+        answer_md="О",
+        accepted_md="а\nб",
+        comment_md="К",
+        time_sec=45,
+    )
+    db.upsert_question("acct", "alice", 2, question_md="Второй", answer_md="О2", time_sec=60)
+    assert service.build_questions_from_db(settings, db, "acct")["ok"]
+    qjson = (settings.events_dir / "acct" / "questions.json").read_bytes()
+    report = service.build_questions_from_db(settings, db, "acct")
+    assert report["ok"]
+    assert (settings.events_dir / "acct" / "questions.json").read_bytes() == qjson
+    payload = json.loads(qjson)
+    assert payload["questions"][0]["accepted_html"] == "<ul>\n<li>а</li>\n<li>б</li>\n</ul>"
+    assert payload["questions"][0]["time_sec"] == 45 and "round_mode" not in payload
+
+
+def test_admin_settings_round_mode_and_fallback_rounds(world):
+    """Селект в настройках сохраняет режим (только в SETUP); fallback получает раунды по режиму."""
+    client, db, settings = world
+    add_member(db, "alice")
+    add_member(db, "bob")
+    for a in ("alice", "bob"):
+        for i in (1, 2):
+            db.upsert_question("acct", a, i, question_md=f"{a}{i}", answer_md="О", time_sec=60)
+    page = client.get("/admin/events/acct?tab=settings")
+    assert "Порядок вопросов по раундам" in page.text
+    token = re.findall(r'name="_csrf" value="([^"]+)"', page.text)[0]
+    r = client.post(
+        "/admin/events/acct/settings",
+        data={"name": "Аккаунты", "min_round_size": "2", "round_mode": "shuffle", "_csrf": token},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and db.get_event("acct")["round_mode"] == "shuffle"
+    assert "Неизвестный режим" not in client.get("/admin/events/acct?tab=settings").text
+    client.post(
+        "/admin/events/acct/intake/close",
+        data={"_csrf": re.findall(r'name="_csrf" value="([^"]+)"', client.get("/admin").text)[0]},
+    )
+    from app.fallback import ensure_fallback
+
+    ev = db.get_event("acct")
+    kit = ensure_fallback(settings, ev, db).read_text(encoding="utf-8")
+    assert kit.count('"round":1,') == 2  # два вопроса первого раунда
+    # начатая игра: режим не меняется
+    db.save_game("acct", phase="Q_DISCUSS", round=1, pos=1, step=0, version=3)
+    db.set_answer("acct", "alice-1", 1, "x")
+    token = re.findall(r'name="_csrf" value="([^"]+)"', client.get("/admin").text)[0]
+    r = client.post(
+        "/admin/events/acct/settings",
+        data={"name": "Аккаунты", "min_round_size": "2", "round_mode": "by_order", "_csrf": token},
+        follow_redirects=True,
+    )
+    assert "Игра уже началась" in r.text or "только в фазе подготовки" in r.text
+    assert db.get_event("acct")["round_mode"] == "shuffle"

@@ -85,6 +85,10 @@ class Database:
         for name, ddl in (
             ("host_login", "ALTER TABLE events ADD COLUMN host_login TEXT"),
             ("intake_open", "ALTER TABLE events ADD COLUMN intake_open INTEGER NOT NULL DEFAULT 0"),
+            (
+                "round_mode",
+                "ALTER TABLE events ADD COLUMN round_mode TEXT NOT NULL DEFAULT 'by_order'",
+            ),
         ):
             if name not in cols:
                 self.conn.execute(ddl)
@@ -117,6 +121,7 @@ class Database:
         managed: bool = False,
         host_login: str | None = None,
         intake_open: bool = False,
+        round_mode: str = "by_order",
         commit: bool = True,
     ) -> dict:
         cols = {row["name"] for row in self.conn.execute("PRAGMA table_info(events)")}
@@ -143,8 +148,8 @@ class Database:
         else:
             self.conn.execute(
                 "INSERT INTO events(id, name, seed, min_round_size, is_mock, managed,"
-                " host_login, intake_open)"
-                " VALUES(?,?,?,?,?,?,?,?)",
+                " host_login, intake_open, round_mode)"
+                " VALUES(?,?,?,?,?,?,?,?,?)",
                 (
                     event_id,
                     name,
@@ -154,6 +159,7 @@ class Database:
                     int(managed),
                     host_login,
                     int(bool(intake_open)),
+                    round_mode,
                 ),
             )
         if commit:
@@ -171,6 +177,7 @@ class Database:
             "managed",
             "host_login",
             "intake_open",
+            "round_mode",
         }
         if not fields or set(fields) - allowed:
             raise ValueError("bad event fields")
@@ -431,6 +438,50 @@ class Database:
             (event_id, author, int(idx)),
         )
         self.conn.commit()
+
+    def move_question(self, event_id: str, author: str, idx: int, direction: str) -> int | None:
+        """Меняет вопрос idx с соседним того же автора (direction up/down по списку idx).
+
+        Соседний — ближайший по отсортированному idx (пропуски в нумерации допустимы).
+        Обмен через временные отрицательные значения в одной транзакции, чтобы не нарушить
+        PRIMARY KEY(event_id, author, idx). Возвращает новый idx или None, если соседа нет.
+        """
+        if direction not in ("up", "down"):
+            raise ValueError("bad direction")
+        idxs = sorted(
+            int(r["idx"])
+            for r in self._rows(
+                "SELECT idx FROM questions WHERE event_id=? AND author=?", (event_id, author)
+            )
+        )
+        if idx not in idxs:
+            return None
+        pos = idxs.index(idx)
+        npos = pos - 1 if direction == "up" else pos + 1
+        if not 0 <= npos < len(idxs):
+            return None
+        other = idxs[npos]
+        with self.conn:
+            self.conn.execute(
+                "UPDATE questions SET idx=-? WHERE event_id=? AND author=? AND idx=?",
+                (idx, event_id, author, idx),
+            )
+            self.conn.execute(
+                "UPDATE questions SET idx=? WHERE event_id=? AND author=? AND idx=?",
+                (idx, event_id, author, other),
+            )
+            self.conn.execute(
+                "UPDATE questions SET idx=? WHERE event_id=? AND author=? AND idx=-?",
+                (other, event_id, author, idx),
+            )
+        return other
+
+    def game_activity(self, event_id: str) -> bool:
+        """Начатая игра (ответы, отметки, обвинения, пропуски): вопрос перестраивать нельзя."""
+        for table in ("answers", "marks", "accusations", "skips"):
+            if self._one(f"SELECT 1 AS x FROM {table} WHERE event_id=? LIMIT 1", (event_id,)):
+                return True
+        return False
 
     def shift_questions(self, event_id: str, author: str, from_idx: int) -> None:
         """Сдвигает idx > from_idx на единицу; два шага исключают конфликты PK."""

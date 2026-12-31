@@ -273,6 +273,10 @@ existingList?.addEventListener('change', updateExistingCount);
     <input type="hidden" name="_csrf" value="{{ v.csrf }}">
     <label>Название<input name="name" value="{{ v.event.name }}"></label>
     <label>Минимум вопросов в раунде<input name="min_round_size" type="number" min="1" max="20" value="{{ v.event.min_round_size }}"></label>
+    <label>Порядок вопросов по раундам<select name="round_mode">
+      <option value="by_order" {{ 'selected' if v.round_mode == 'by_order' }}>По порядку, заданному авторами</option>
+      <option value="shuffle" {{ 'selected' if v.round_mode == 'shuffle' }}>Перемешать вопросы каждого автора</option>
+    </select></label>
     <button class="btn btn-primary" type="submit" {{ 'disabled' if v.phase != 'SETUP' }}>Сохранить</button>
     <button class="btn btn-secondary" type="submit" name="shuffle" value="1" {{ 'disabled' if v.phase != 'SETUP' }}>Перемешать раунды</button>
   </form>
