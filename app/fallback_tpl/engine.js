@@ -16,7 +16,8 @@
     }
     return h.toString(16).padStart(8, '0');
   }
-  const KEY = 'spyquiz:' + PUB.event.id + ':' + fnv1a(PUB_TEXT);
+  // тестовый комплект хранит состояние под отдельным префиксом, чтобы не путать с реальным
+  const KEY = (PUB.preview ? 'spyquiz-preview:' : 'spyquiz:') + PUB.event.id + ':' + fnv1a(PUB_TEXT);
   const TV = /[?&]tv(?:&|$|=)/.test(location.search);
   const ALL = [].concat.apply([], PUB.rounds);
   const ANSWER_WINDOW = 10;
@@ -38,6 +39,7 @@
   function freshState() {
     return {
       v: 1,
+      preview: !!PUB.preview, // тестовый комплект хранит состояние отдельно и не принимает чужое
       phase: 'SETUP',
       round: 0,
       pos: 0,
@@ -62,6 +64,7 @@
       if (raw) {
         const s = JSON.parse(raw);
         if (s && s.v === 1 && s.phase) {
+          if (!!s.preview !== !!PUB.preview) return freshState(); // чужое (реальное/тестовое) состояние игнорируем
           const merged = Object.assign(freshState(), s);
           merged.players = (Array.isArray(s.players) ? s.players : []).map((p) => ({ ...p, login: normalizeLogin(p.login) }));
           return merged;
@@ -403,6 +406,11 @@
       throw new Error('файл не является JSON');
     }
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('это не снимок состояния');
+    if (!!data.preview !== !!PUB.preview) {
+      throw new Error(PUB.preview
+        ? 'это снимок реальной игры — в тестовый комплект его загружать нельзя'
+        : 'это снимок тестового комплекта — для реальной игры он не подходит');
+    }
     if (String(data.event_id) !== String(PUB.event.id)) {
       throw new Error('снимок для мероприятия «' + data.event_id + '», а этот файл — «' + PUB.event.id + '»');
     }

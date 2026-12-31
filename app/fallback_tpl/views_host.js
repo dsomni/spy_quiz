@@ -245,7 +245,9 @@
     const csv = [['Игрок', 'Команда', 'Командные', 'Личные', 'Обвинения', 'Сумма']]
       .concat(t.rows.map((r) => [r.login, r.teamName, r.teamPoints, r.personal, r.accusation, r.total]))
       .map((row) => row.map((c) => '"' + String(c).replace(/"/g, '""') + '"').join(';')).join('\r\n');
-    const json = JSON.stringify({ event: PUB.event, teams: state.teams, players: state.players, marks: state.marks, slips: state.slips, totals: t }, null, 1);
+    const statePayload = { event: PUB.event, teams: state.teams, players: state.players, marks: state.marks, slips: state.slips, totals: t };
+    if (PUB.preview) statePayload.preview = true;  // тестовый комплект помечает экспорт
+    const json = JSON.stringify(statePayload, null, 1);
     return '<div class="winner-banner">' + icon('check') + ' Победитель: <b>' + t.winners.map(esc).join(', ') + '</b></div>' +
       '<div class="downloads">' +
       '<button id="csv" class="btn btn-secondary">' + icon('download') + ' Скачать итоги (CSV)</button>' +
@@ -278,6 +280,7 @@
   }
 
   function draftBadge() {
+    if (PUB.preview) return '<p class="draft-badge preview-badge" role="status">ТЕСТОВЫЙ КОМПЛЕКТ: тексты искажены, не для игры</p>';
     const d = PUB.draft;
     if (!d) return '';
     const skipped = d.skipped && d.skipped.length ? ', пропущено вопросов: ' + d.skipped.length : '';

@@ -335,3 +335,4 @@ body.mode-tv .recap-question:has(> .qimg), body.mode-tv .recap-side .answer-box:
 .draft-badge { margin: 0; padding: .6em 1em; background: #3a2e12; color: #ffd479; border: 2px solid #f0b429; border-radius: 12px; font-weight: 800; font-size: clamp(16px, 1.6cqw, 28px); text-align: center; }
 body.mode-host .draft-badge { margin: 10px clamp(14px, 2.4vw, 28px) 0; font-size: 1rem; }
 body.mode-tv .stage.center .draft-badge { margin: .5em auto 1em; max-width: 80%; }
+.preview-badge { background: #3b1518; color: #ffb3b6; border-color: #ef5a5f; }

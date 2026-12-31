@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{ v.title }}</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/htmx.min.js" defer></script>
+<script src="/static/idiomorph-ext.min.js" defer></script>
+<script src="/static/common.js" defer></script>
+<script src="/static/app.js" defer></script>
+<script src="/static/preview.js" defer></script>
+</head>
+<body class="{{ 'tv' if v.role == 'tv' else 'player' }} preview-page"
+      data-event="{{ v.event_id }}" data-role="{{ v.role }}"
+      data-steps='{{ v.steps|tojson }}' data-rounds="{{ v.rounds }}">
+<div id="preview-badge" class="preview-badge">Превью: тексты искажены, картинки — плейсхолдеры</div>
+<div id="app" class="app" data-server-time="0" data-version="0" data-phase="SETUP" data-captain="0" data-question="" data-draft="">
+  <div id="stage">{% include '_stage.html' %}</div>
+</div>
+{% if v.role == 'player' %}
+<form id="answer-form" class="answer-form" hidden autocomplete="off">
+  <textarea name="text" maxlength="300" placeholder="Ответ команды" rows="2" aria-label="Ответ команды"></textarea>
+  <div class="row"><button type="submit">Отправить</button><span id="answer-status" class="muted" role="status"></span></div>
+</form>
+{% endif %}
+<div id="preview-panel" class="preview-panel">
+  <div class="preview-panel-row">
+    <button type="button" class="btn btn-secondary" data-step-prev aria-label="Предыдущий шаг">‹</button>
+    <span id="preview-counter" class="preview-counter">шаг 1 из {{ v.steps|length }}</span>
+    <button type="button" class="btn btn-secondary" data-step-next aria-label="Следующий шаг">›</button>
+    <select id="preview-jump" class="preview-jump" aria-label="Переход к шагу">
+      {% set ns = namespace(last='') %}
+      {%- for st in v.steps %}{% set head = st.group if st.group != ns.last else '' %}{% set ns.last = st.group %}
+      <option value="{{ st.n }}" data-group="{{ st.group }}"{% if head %} label="{{ head }} · {{ st.label }}"{% endif %}>{{ st.label }}</option>
+      {%- endfor %}
+    </select>
+    <button type="button" class="btn btn-secondary" data-panel-toggle title="Скрыть/показать панель (H)">H</button>
+  </div>
+  <div id="preview-label" class="preview-label muted">{{ v.steps[0].label if v.steps else '' }}</div>
+  {% if v.role == 'player' %}
+  <div class="preview-panel-row preview-switches">
+    <label><input type="radio" name="preview-role" value="player" checked> игрок</label>
+    <label><input type="radio" name="preview-role" value="captain"> капитан</label>
+    <label>команда <select id="preview-team"><option value="1">1</option><option value="2">2</option></select></label>
+  </div>
+  {% endif %}
+</div>
+<div id="preview-error" class="error preview-error" role="alert" hidden></div>
+</body>
+</html>

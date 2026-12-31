@@ -59,6 +59,15 @@ class Roster:
         ]
 
 
+def _image_url(rel: str | None, urls: dict[str, str]) -> str:
+    """Картинка вопроса: готовый адрес (data:/http) — как есть, иначе публичный адрес из map."""
+    if not rel:
+        return ""
+    if rel.startswith(("data:", "http://", "https://", "/")):
+        return rel
+    return urls.get(rel, "")
+
+
 def _question(q, urls: dict[str, str]) -> dict:
     return {
         "key": f"q{q.num}",
@@ -66,11 +75,11 @@ def _question(q, urls: dict[str, str]) -> dict:
         "round": q.round,
         "time_sec": q.time_sec,
         "question_html": html_with_images(q.question_html, urls),
-        "question_image": urls.get(q.question_image or "", ""),
+        "question_image": _image_url(q.question_image, urls),
         "answer_html": html_with_images(q.answer_html, urls),
         "accepted_html": html_with_images(q.accepted_html, urls),
         "comment_html": html_with_images(q.comment_html, urls),
-        "answer_image": urls.get(q.answer_image or "", ""),
+        "answer_image": _image_url(q.answer_image, urls),
     }
 
 
@@ -81,6 +90,7 @@ def public_data(
     events_dir: Path,
     roster: Roster,
     draft: dict | None = None,
+    preview: bool = False,
 ) -> dict:
     image_dir = Path(events_dir) / event["id"]
     urls: dict[str, str] = {}
@@ -97,6 +107,7 @@ def public_data(
         "rules_html": md_to_html(rules),
         "team_names": roster.names(),
         "draft": draft,  # None — чистовой комплект; иначе метаданные черновика для плашки
+        "preview": preview,  # тестовый комплект: скремблированные тексты, отдельный ключ хранилища
         "roster": roster.rows(),
         "rounds": rounds,
     }
@@ -119,6 +130,7 @@ def build(
     events_dir: Path,
     roster: Roster,
     draft: dict | None = None,
+    preview: bool = False,
 ) -> Path:
     tpl = (TPL_DIR / "fallback.html").read_text(encoding="utf-8")
     css = (TPL_DIR / "fallback.css").read_text(encoding="utf-8")
@@ -132,7 +144,7 @@ def build(
     scripts = "\n".join(
         f"<script>\n{path.read_text(encoding='utf-8')}\n</script>" for path in script_paths
     )
-    pub = public_data(event, data, rules, events_dir, roster, draft)
+    pub = public_data(event, data, rules, events_dir, roster, draft, preview)
     sec = base64.b64encode(
         json.dumps(secret_data(data), ensure_ascii=False).encode("utf-8")
     ).decode("ascii")

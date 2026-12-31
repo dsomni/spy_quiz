@@ -121,6 +121,16 @@ class Game:
             g.version = row["version"] or 0
         return g
 
+    @classmethod
+    def dry(cls, event: dict, data: EventData, rules: str = "", clock=None) -> "Game":
+        """Игра без БД: тот же автомат и подсчёт, состояние задаётся вручную (превью).
+
+        Без load/save: build_view, scores и recap читают только поля объекта.
+        """
+        g = cls(event=event, data=data, rules=rules, clock=clock or (lambda: 0.0))
+        g.version = 0
+        return g
+
     def save(self, db: Database, bump: bool = True) -> None:
         """Записывает состояние автомата; version растёт только на видимых другим изменениях.
 

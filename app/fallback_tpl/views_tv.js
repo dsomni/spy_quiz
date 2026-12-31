@@ -59,7 +59,12 @@
     return '<div class="qhead"><span class="qnum">' + esc(label) + '</span><span class="muted">раунд ' + v.round + ' из ' + v.roundsTotal + '</span></div>';
   }
   // черновик комплекта: заметная плашка на титульном экране и в лобби
+  function previewBadge() {
+    if (!PUB.preview) return '';
+    return '<p class="draft-badge preview-badge" role="status">ТЕСТОВЫЙ КОМПЛЕКТ: тексты искажены, не для игры</p>';
+  }
   function draftBadge(v) {
+    if (PUB.preview) return previewBadge();
     const d = PUB.draft;
     if (!d) return '';
     const skipped = d.skipped && d.skipped.length ? ', пропущено вопросов: ' + d.skipped.length : '';

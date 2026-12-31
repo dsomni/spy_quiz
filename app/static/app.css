@@ -446,3 +446,20 @@ body.preview-doc { container-type: size; container-name: stage-root; }
   }
   .player .qbody:has(> .qimg) > .qimg, .player .review-question:has(> .qimg) > .qimg, .player .answer-box:has(> .qimg) > .qimg, .player .recap-question:has(> .qimg) > .qimg { grid-column: 2; grid-row: 1; }
 }
+
+/* ---------- безопасное превью (админ): плашка, панель шагов ---------- */
+.preview-page { padding-bottom: 96px; }
+.preview-page.tv { padding-bottom: 0; }
+.preview-badge { position: fixed; top: 8px; left: 50%; transform: translateX(-50%); z-index: 60; background: #3a2e12; color: #ffd479; border: 1px solid #f0b429; border-radius: 999px; padding: 4px 14px; font-size: .85rem; font-weight: 700; white-space: nowrap; }
+.preview-page.tv .preview-badge { top: auto; bottom: 84px; }
+.preview-panel { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 61; display: flex; flex-direction: column; gap: 6px; align-items: center; background: #0f1726ee; border: 1px solid var(--line); border-radius: 14px; padding: 8px 12px; box-shadow: 0 12px 32px #000a; max-width: 96vw; }
+.preview-panel.hidden { display: none; }
+.preview-panel-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+.preview-counter { font-weight: 700; min-width: 9em; text-align: center; }
+.preview-jump { max-width: min(70vw, 420px); font-size: .9rem; min-height: 40px; }
+.preview-label { font-size: .9rem; text-align: center; }
+.preview-switches { font-size: .9rem; }
+.preview-switches label { display: inline-flex; gap: 4px; align-items: center; }
+.preview-switches select { min-height: 38px; padding: 4px 8px; width: auto; }
+.preview-error { position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 62; max-width: 92vw; }
+.preview-page.player #app { padding-bottom: 16px; }

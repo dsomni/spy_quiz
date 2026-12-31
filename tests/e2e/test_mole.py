@@ -98,6 +98,7 @@ def test_host_who_plays_accuses_from_panel(server, browser_type):
     команду ведущий-игрок видел «Вы не играете» до следующего опроса.
     """
     base = server["base"]
+    assert admin_post(server, "/admin/mock", {"id": EVENT}).status_code == 200  # свой воркер
     ctx = browser_type.new_context(viewport={"width": 1366, "height": 900})
     page = ctx.new_page()
     page.set_default_timeout(15000)

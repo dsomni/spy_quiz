@@ -11,7 +11,7 @@
   </div>
 </div>
 <nav class="tabs">
-  {% set tabs = [('overview','Обзор'),('members','Участники'),('questions','Вопросы'),('settings','Настройки'),('fallback','Резервный комплект')] %}
+  {% set tabs = [('overview','Обзор'),('members','Участники'),('questions','Вопросы'),('preview','Превью'),('settings','Настройки'),('fallback','Резервный комплект')] %}
   {% for key, label in tabs %}
     <a class="{{ 'active' if v.tab == key }}" {{ 'aria-current="page"' if v.tab == key }} href="/admin/events/{{ v.event.id }}?tab={{ key }}">{{ label }}</a>
   {% endfor %}
@@ -264,6 +264,26 @@ existingList?.addEventListener('change', updateExistingCount);
     <p><b>Внимание:</b> на экране просмотра видны вопросы и ответы всех участников. Если вы играете, это раскроет их.</p>
     <a class="btn btn-primary" href="/admin/events/{{ v.event.id }}/questions-preview">Просмотр вопросов</a>
   </div>
+</section>
+{% elif v.tab == 'preview' %}
+<section class="panel">
+  <h2>Превью игры</h2>
+  <p class="muted">Так будут выглядеть экраны ТВ и игрока и резервный комплект. Тексты вопросов искажены, картинки — плейсхолдеры тех же пропорций: проверить вёрстку можно, не спойлеряя вопросы. Игра не запускается, ничего не меняется в базе и в файлах мероприятия. Данные — текущие вопросы из формы (работает во время сбора).</p>
+  {% set p = v.preview_info %}
+  {% if not p.ok %}
+  <div class="notice">Нет вопросов для превью: {{ p.error }}.</div>
+  {% else %}
+  <p>Вопросов: <b>{{ p.questions }}</b> · раундов: <b>{{ p.rounds }}</b> · авторов: {{ p.authors }} · шагов превью: {{ p.steps }}{% if p.fake_players %} · состав: условные игроки (p1…p6){% endif %}</p>
+  {% if p.skipped %}
+  <div class="notice">Пропущены невалидные вопросы: {% for s in p.skipped %}<code>{{ s.id }}</code> ({{ s.problem }}){{ ", " if not loop.last }}{% endfor %}</div>
+  {% endif %}
+  <div class="admin-actions">
+    <a class="btn btn-primary" href="/admin/events/{{ v.event.id }}/preview/tv" target="_blank" rel="noopener">Превью ТВ</a>
+    <a class="btn btn-primary" href="/admin/events/{{ v.event.id }}/preview/player" target="_blank" rel="noopener">Превью игрока</a>
+    <a class="btn btn-secondary" href="/admin/events/{{ v.event.id }}/preview/fallback.html" download>Скачать тестовый резервный комплект</a>
+  </div>
+  <p class="muted">В превью: ←/→, PageUp/PageDown, пробел — шаги, H — панель, <code>?step=N</code> — ссылка на шаг. У игрока — переключатели «игрок/капитан» и команды.</p>
+  {% endif %}
 </section>
 {% elif v.tab == 'settings' %}
 <section class="panel">

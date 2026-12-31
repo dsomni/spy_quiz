@@ -503,6 +503,7 @@ class CompiledQuestions:
     skipped: list[dict]  # пропущенные невалидные вопросы (только в режиме skip_invalid)
     questions: int = 0
     authors: int = 0
+    image_sizes: dict = field(default_factory=dict)  # uploads/… -> (w, h) — для превью
 
     def report(self) -> dict:
         return {
@@ -514,14 +515,28 @@ class CompiledQuestions:
         }
 
 
+def image_size(path: Path) -> tuple[int, int]:
+    """Размеры картинки из заголовка файла (Pillow без загрузки пикселей)."""
+    from PIL import Image
+
+    with Image.open(path) as im:
+        return im.size
+
+
 def compile_questions(
-    settings, db: Database, event_id: str, skip_invalid: bool = False
+    settings,
+    db: Database,
+    event_id: str,
+    skip_invalid: bool = False,
+    load_assets: bool = True,
 ) -> CompiledQuestions:
     """Собирает содержимое questions.json и assets/ из таблицы questions — чистая функция.
 
     Строгий режим (skip_invalid=False) — для закрытия приёма: любая ошибка вопроса даёт ok=False.
-    Режим skip_invalid=True — для черновика резервного комплекта: невалидные вопросы
-    пропускаются и перечисляются в skipped (id и причина, без текстов).
+    Режим skip_invalid=True — для черновика комплекта и безопасного превью: невалидные
+    вопросы пропускаются и перечисляются в skipped (id и причина, без текстов).
+    load_assets=False — картинки не читаются (только размеры из заголовка → image_sizes),
+    в payload остаются пути uploads/…: для превью, которое не показывает файлы.
     """
     ev = db.get_event(event_id)
     if ev is None:
@@ -544,6 +559,7 @@ def compile_questions(
     errors: list[dict] = []
     warnings: list[dict] = []
     skipped: list[dict] = []
+    image_sizes: dict[str, tuple[int, int]] = {}
     for row in rows:
         qid = f"{row['author']}-{int(row['idx'])}"
         q = _question_from_row(row)
@@ -565,6 +581,14 @@ def compile_questions(
                 continue
             if not src.is_file():
                 problems.append(f"картинка {field_name} не найдена")
+                continue
+            try:
+                image_sizes[rel] = image_size(src)
+            except Exception:  # noqa: BLE001 — битый файл невалиден
+                problems.append(f"картинка {field_name} не открывается")
+                continue
+            if not load_assets:
+                q[field_name] = rel  # превью: путь и размеры, без байтов
                 continue
             target = f"assets/{row['author']}-{int(row['idx'])}-{kind}{src.suffix.lower()}"
             assets[target] = src.read_bytes()
@@ -596,7 +620,15 @@ def compile_questions(
         "warnings": [{"source": "intake", **w} for w in warnings],
     }
     return CompiledQuestions(
-        True, payload, assets, [], warnings, skipped, len(questions), len(authors)
+        True,
+        payload,
+        assets,
+        [],
+        warnings,
+        skipped,
+        len(questions),
+        len(authors),
+        image_sizes,
     )
 
 

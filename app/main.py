@@ -28,6 +28,14 @@ from . import intake as I
 from .config import Settings, get_settings
 from .db import Database
 from .fallback import ensure_fallback, read_draft_info
+from .preview import (
+    PreviewError,
+    build_preview_data,
+    build_test_kit,
+    placeholder_response,
+    render_step,
+)
+from .preview import steps as preview_steps
 from .render import build_view, render_fragment, templates
 from .sanitize import sanitize_html
 from .snapshot import write_snapshot
@@ -935,7 +943,7 @@ def create_app() -> FastAPI:
             ev = event(event_id)
             row = db().load_game(event_id) or {}
             phase = row.get("phase") or "SETUP"
-            if tab in ("preview", "presentations"):
+            if tab == "presentations":
                 tab = "questions"
             data = None
             authors = questions = 0
@@ -954,6 +962,21 @@ def create_app() -> FastAPI:
                 settings().events_dir / event_id / "fallback" / f"{event_id}_game.html"
             ).is_file()
             questions_ready = (settings().events_dir / event_id / "questions.json").is_file()
+            preview_info: dict = {}
+            if tab == "preview":
+                try:
+                    pd = build_preview_data(settings(), db(), ev)
+                    preview_info = {
+                        "ok": True,
+                        "questions": len(pd.data.questions),
+                        "rounds": pd.rounds,
+                        "authors": len(pd.data.authors),
+                        "skipped": pd.skipped,
+                        "fake_players": pd.fake_players,
+                        "steps": len(preview_steps(pd)),
+                    }
+                except PreviewError as e:
+                    preview_info = {"ok": False, "error": str(e)}
             draft_info = (
                 read_draft_info(settings().events_dir, event_id)
                 if ev.get("intake_open") or not questions_ready
@@ -990,6 +1013,7 @@ def create_app() -> FastAPI:
                 fallback=fallback,
                 questions_ready=questions_ready,
                 draft_info=draft_info,
+                preview_info=preview_info,
                 rules=rules,
                 rules_html=md_to_html(rules),
                 snapshot=snapshot,
@@ -2516,6 +2540,102 @@ def create_app() -> FastAPI:
                 ok, message = _close_intake(event_id)
                 flash(request, "Пересобрано: " + message, "ok" if ok else "bad")
         return RedirectResponse(f"/admin/events/{event_id}?tab=questions", status_code=303)
+
+    # ---------- безопасное превью (админ): ТВ, игрок, тестовый комплект (часть 2) ----------
+    def _preview_data(event_id: str):
+        with G.LOCK:
+            ev = event(event_id)
+            try:
+                return build_preview_data(settings(), db(), ev)
+            except PreviewError as e:
+                raise HTTPException(409, str(e)) from e
+
+    def _preview_no_store(html: str | bytes, status: int = 200) -> HTMLResponse:
+        return HTMLResponse(html, status_code=status, headers={"Cache-Control": "no-store"})
+
+    @app.get(
+        "/admin/events/{event_id}/preview/placeholder.svg", dependencies=[Depends(require_admin)]
+    )
+    def admin_preview_placeholder(event_id: str, w: int = 800, h: int = 600):
+        with G.LOCK:
+            event(event_id)
+        return placeholder_response(w, h)
+
+    @app.get("/admin/events/{event_id}/preview/{role}/frag", dependencies=[Depends(require_admin)])
+    def admin_preview_frag(
+        event_id: str,
+        role: str,
+        step: int = 0,
+        captain: int = 0,
+        team: int = 0,
+    ):
+        if role not in ("tv", "player"):
+            raise HTTPException(404, "неизвестная роль превью")
+        pd = _preview_data(event_id)
+        all_steps = preview_steps(pd)
+        if not 0 <= step < len(all_steps):
+            raise HTTPException(404, "нет такого шага превью")
+        html = render_step(
+            pd,
+            all_steps[step],
+            role,
+            login="preview-player" if role == "player" else None,
+            captain=bool(captain),
+            team=team or None,
+            settings=settings(),
+        )
+        return _preview_no_store(html)
+
+    def _preview_page(request: Request, event_id: str, role: str) -> HTMLResponse:
+        pd = _preview_data(event_id)
+        all_steps = preview_steps(pd)
+        v = {
+            "title": f"Превью — {pd.event['name']}",
+            "event_id": event_id,
+            "event_name": pd.event["name"],
+            "role": role,
+            "steps": [
+                {"n": st["n"], "label": st["label"], "group": st["group"], "phase": st["phase"]}
+                for st in all_steps
+            ],
+            "questions": len(pd.data.questions),
+            "rounds": pd.rounds,
+            "skipped": pd.skipped,
+            "fake_players": pd.fake_players,
+            "players": pd.players,
+            "teams": pd.teams,
+            "csrf": csrf_token(request),
+        }
+        return _preview_no_store(bytes(page("preview.html", v).body))
+
+    @app.get("/admin/events/{event_id}/preview/tv", response_class=HTMLResponse)
+    def admin_preview_tv(event_id: str, request: Request):
+        require_admin(request)
+        return _preview_page(request, event_id, "tv")
+
+    @app.get("/admin/events/{event_id}/preview/player", response_class=HTMLResponse)
+    def admin_preview_player(event_id: str, request: Request):
+        require_admin(request)
+        return _preview_page(request, event_id, "player")
+
+    @app.get(
+        "/admin/events/{event_id}/preview/fallback.html", dependencies=[Depends(require_admin)]
+    )
+    def admin_preview_fallback(event_id: str):
+        with G.LOCK:
+            ev = event(event_id)
+            try:
+                html = build_test_kit(settings(), db(), ev)
+            except PreviewError as e:
+                raise HTTPException(409, str(e)) from e
+        return Response(
+            content=html,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{event_id}_preview_game.html"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     # ---------- QR и картинки ----------
     @app.get("/e/{event_id}/qr/join.svg")
