@@ -6,7 +6,7 @@
 <header class="phead">{{ nav(v) }}</header>
 <main class="app questions-page">
   <h1>{{ v.event.name }}</h1>
-  <p class="muted questions-progress">Вопросов: <b>{{ v.count }}</b> из {{ v.min_questions }}–{{ v.max_questions }} · № — позиция в вашем списке (порядок вопросов по раундам)</p>
+  <p class="muted questions-progress">Вопросов: <b>{{ v.count }}</b> из {{ v.min_questions }}–{{ v.max_questions }} · № — позиция в вашем списке (порядок вопросов по раундам){% if v.intake_open and v.round_mode != 'shuffle' %}; меняется стрелками ↑/↓{% endif %}</p>
   {% for f in v.flash %}<div class="flash flash-{{ f.kind }}">{{ f.text }}</div>{% endfor %}
   {% if not v.intake_open %}<div class="notice">Приём вопросов закрыт — список доступен только для чтения.</div>{% endif %}
   {% if v.intake_open and v.count < v.min_questions %}
@@ -23,25 +23,28 @@
   <div class="notice">Админ включил перемешивание: порядок по раундам определяется случайно — стрелки перестановки скрыты.</div>
   {% endif %}
   <table class="data-table responsive questions-table">
-    <thead><tr><th>№</th><th>Вопрос</th><th>Ответ</th><th>Картинки</th><th>Порядок</th><th>Действия</th></tr></thead>
+    <thead><tr><th class="col-num">№</th><th class="col-question">Вопрос</th><th class="col-answer">Ответ</th><th class="col-thumbs">Картинки</th><th class="col-actions">Действия</th></tr></thead>
     <tbody>
       {% for q in v.questions %}
       <tr id="q{{ q.idx }}">
-        <td data-label="№" class="num">{{ q.position }}</td>
+        <td data-label="№" class="num">
+          {% set can_order = v.intake_open and v.round_mode != 'shuffle' %}
+          <div class="qnum-cell">
+            {% if can_order %}
+            <form method="post" action="/e/{{ v.event.id }}/questions/{{ q.idx }}/move" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><input type="hidden" name="dir" value="up"><button class="btn btn-secondary btn-icon qmove" type="submit" aria-label="Выше" title="Выше" {% if loop.first %}disabled{% endif %}>↑</button></form>
+            {% endif %}
+            <span class="qnum-n">{{ q.position }}</span>
+            {% if can_order %}
+            <form method="post" action="/e/{{ v.event.id }}/questions/{{ q.idx }}/move" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><input type="hidden" name="dir" value="down"><button class="btn btn-secondary btn-icon qmove" type="submit" aria-label="Ниже" title="Ниже" {% if loop.last %}disabled{% endif %}>↓</button></form>
+            {% endif %}
+          </div>
+        </td>
         <td data-label="Вопрос" class="question-text">{{ q.question_md|truncate(140, true) }}</td>
         <td data-label="Ответ" class="question-text">{{ q.answer_md|truncate(100, true) }}</td>
         <td data-label="Картинки" class="thumbs">
           {% if q.q_image_url %}<a class="thumb-link" href="{{ q.q_image_url }}" target="_blank" rel="noopener" title="Открыть картинку вопроса"><img class="thumb" src="{{ q.q_image_url }}" alt="Картинка вопроса"></a>{% endif %}
           {% if q.a_image_url %}<a class="thumb-link" href="{{ q.a_image_url }}" target="_blank" rel="noopener" title="Открыть картинку ответа"><img class="thumb" src="{{ q.a_image_url }}" alt="Картинка ответа"></a>{% endif %}
           {% if not q.q_image_url and not q.a_image_url %}<span class="muted-none">—</span>{% endif %}
-        </td>
-        <td data-label="Порядок" class="order-cell">
-          {% if v.intake_open and v.round_mode != 'shuffle' %}
-          <div class="actions order-actions">
-            <form method="post" action="/e/{{ v.event.id }}/questions/{{ q.idx }}/move" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><input type="hidden" name="dir" value="up"><button class="btn btn-secondary btn-icon" type="submit" aria-label="Выше" title="Выше" {% if loop.first %}disabled{% endif %}>↑</button></form>
-            <form method="post" action="/e/{{ v.event.id }}/questions/{{ q.idx }}/move" class="inline-form"><input type="hidden" name="_csrf" value="{{ v.csrf }}"><input type="hidden" name="dir" value="down"><button class="btn btn-secondary btn-icon" type="submit" aria-label="Ниже" title="Ниже" {% if loop.last %}disabled{% endif %}>↓</button></form>
-          </div>
-          {% elif v.round_mode == 'shuffle' %}<span class="muted">—</span>{% else %}<span class="muted">—</span>{% endif %}
         </td>
         <td data-label="Действия" class="actions-cell">
           {% if v.intake_open %}

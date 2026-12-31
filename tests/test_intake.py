@@ -620,8 +620,11 @@ def test_move_question_up_down_edges_and_guards(world):
     # список: позиции 1..N, а не сырой idx
     page = user.get("/e/acct/questions").text
     assert page.count('data-label="№" class="num">') == 2
-    assert ">1</td>" in page and ">2</td>" in page and ">3</td>" not in page
+    assert '<span class="qnum-n">1</span>' in page and '<span class="qnum-n">2</span>' in page
+    assert '<span class="qnum-n">3</span>' not in page
     assert 'action="/e/acct/questions/2/move"' in page
+    assert page.count('aria-label="Выше"') == 2 and page.count('aria-label="Ниже"') == 2
+    assert "Порядок</th>" not in page  # отдельной колонки больше нет
     # чужой вопрос и неизвестный
     r = user.post(
         "/e/acct/questions/1/move", data={"dir": "up", "_csrf": token}, follow_redirects=True
@@ -631,7 +634,15 @@ def test_move_question_up_down_edges_and_guards(world):
     # закрытый приём
     db.update_event("acct", intake_open=0)
     r = move(2, "down")
-    assert r.status_code == 303 and "приём вопросов закрыт" in user.get("/e/acct/questions").text
+    closed = user.get("/e/acct/questions").text
+    assert r.status_code == 303 and "приём вопросов закрыт" in closed
+    assert 'aria-label="Выше"' not in closed and '<span class="qnum-n">1</span>' in closed
+    # shuffle: номера без стрелок
+    db.update_event("acct", intake_open=1)
+    db.update_event("acct", round_mode="shuffle")
+    shuffled = user.get("/e/acct/questions").text
+    assert 'aria-label="Ниже"' not in shuffled and "меняется стрелками" not in shuffled
+    db.update_event("acct", round_mode="by_order")
     # начатая игра (есть ответы) — отказ даже при открытом приёме
     db.update_event("acct", intake_open=1)
     db.set_answer("acct", "u1-1", 1, "ответ")

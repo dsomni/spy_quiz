@@ -1,6 +1,9 @@
 """E2E (этап 7): общие стили пользовательских страниц, таблица /questions, удаление через dialog."""
 
+import os
 import re
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -29,14 +32,14 @@ def _style(page, selector, prop, pseudo=None):
     )
 
 
-def _setup(server):
-    admin_post(server, f"/admin/events/{EVENT}/delete", {"confirm_id": EVENT})  # идемпотентно
-    r = admin_post(server, "/admin/new", {"name": "UI вопрос", "id": EVENT, "min_round_size": "1"})
+def _setup(server, event=EVENT, login="uiu"):
+    admin_post(server, f"/admin/events/{event}/delete", {"confirm_id": event})  # идемпотентно
+    r = admin_post(server, "/admin/new", {"name": "UI вопрос", "id": event, "min_round_size": "1"})
     assert r.status_code in (303, 200)
     r = admin_post(
         server,
-        f"/admin/events/{EVENT}/members/bulk",
-        {"logins": "uiu", "min_questions": "0", "max_questions": "5"},
+        f"/admin/events/{event}/members/bulk",
+        {"logins": login, "min_questions": "0", "max_questions": "5"},
     )
     match = re.search(r'data-password="([^"]+)"', r.text)
     assert match is not None, r.text[:300]
@@ -120,3 +123,101 @@ def test_admin_pages_use_shared_ui_css(server, browser_type):
     assert _style(page, "table.data-table th", "textTransform") == "uppercase"
     assert _style(page, ".data-table td", "borderBottomWidth") != "0px"
     ctx.close()
+
+
+SHOTS = Path(__file__).resolve().parents[2] / "docs" / "screenshots"
+SHOTS_ENABLED = os.environ.get("SHOTS") == "1" or "--screenshots" in sys.argv
+
+LAYOUT_JS = """
+() => {
+  const table = document.querySelector('table.questions-table');
+  const rows = [...table.querySelectorAll('tbody tr')];
+  const mobile = getComputedStyle(rows[0]).display !== 'table-row';
+  const box = (el) => {
+    const r = el.getBoundingClientRect();
+    return {l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width, h: r.height};
+  };
+  const inside = (a, b, tol = 1) =>
+    a.l >= b.l - tol && a.r <= b.r + tol && a.t >= b.t - tol && a.b <= b.b + tol;
+  const ths = [...table.querySelectorAll('thead th')].map(box);
+  const thOverlap = [];
+  for (let i = 1; i < ths.length; i++) {
+    if (ths[i].l < ths[i - 1].r - 0.5) thOverlap.push([i - 1, i, ths[i - 1].r, ths[i].l]);
+  }
+  const outside = [];
+  for (const tr of rows) {
+    tr.querySelectorAll('button, a.btn').forEach((el) => {
+      const cell = mobile ? tr : el.closest('td');
+      if (!inside(box(el), box(cell))) outside.push([el.textContent.trim(), box(el), box(cell)]);
+    });
+  }
+  const arrowSize = [...table.querySelectorAll('.qmove')].map(
+    (b) => Math.round(box(b).w) + 'x' + Math.round(box(b).h)
+  );
+  const doc = document.documentElement;
+  return {mobile, thOverlap, outside, arrowSize, scroll: doc.scrollWidth - doc.clientWidth};
+}
+"""
+
+
+def _png(path):
+    from PIL import Image
+
+    Image.new("RGB", (640, 480), (30, 120, 200)).save(path, "PNG")
+    return path
+
+
+def test_questions_table_layout_viewports(server, browser_type, tmp_path):
+    """Колонки не наезжают, кнопки в своих ячейках, стрелки у краёв disabled, ↓ меняет порядок."""
+    base = server["base"]
+    event, login = "uiql", "uiql"  # своё мероприятие и пользователь: тест не зависит от соседнего
+    password = _setup(server, event, login)
+    png = _png(tmp_path / "q.png")
+    ctx = browser_type.new_context(viewport={"width": 1280, "height": 800})
+    page = ctx.new_page()
+    page.set_default_timeout(12000)
+    _login_user(page, base, login, password)
+    page.goto(f"{base}/e/{event}/questions")
+    texts = []
+    for i in (1, 2, 3):
+        page.get_by_role("link", name="+ Добавить вопрос").click()
+        page.fill("textarea[name=question_md]", f"Вопрос с картинкой {i}")
+        page.fill("textarea[name=answer_md]", f"Ответ {i}")
+        page.set_input_files("input[name=question_image]", str(png))
+        page.get_by_role("button", name="Сохранить").click()
+        page.wait_for_url(f"{base}/e/{event}/questions")
+        texts.append(f"Вопрос с картинкой {i}")
+    ctx.close()
+    for width, height in ((1280, 800), (1000, 900), (768, 1024), (390, 844)):
+        ctx = browser_type.new_context(viewport={"width": width, "height": height})
+        page = ctx.new_page()
+        page.set_default_timeout(12000)
+        _login_user(page, base, login, password)
+        page.goto(f"{base}/e/{event}/questions")
+        page.wait_for_selector("table.questions-table tbody tr:nth-child(3)")
+        page.wait_for_function(
+            "() => [...document.querySelectorAll('table.questions-table img.thumb')]"
+            ".every((i) => i.complete)"
+        )
+        info = page.evaluate(LAYOUT_JS)
+        assert info["scroll"] <= 1, (width, info["scroll"])
+        assert not info["thOverlap"], (width, info["thOverlap"])
+        assert not info["outside"], (width, info["outside"])
+        assert info["mobile"] == (width <= 700), (width, info["mobile"])
+        size = 44 if width <= 700 else 36
+        assert set(info["arrowSize"]) == {f"{size}x{size}"}, (width, info["arrowSize"])
+        rows = page.locator("table.questions-table tbody tr")
+        assert rows.first.get_by_role("button", name="Выше").is_disabled()
+        assert rows.last.get_by_role("button", name="Ниже").is_disabled()
+        assert rows.nth(1).get_by_role("button", name="Выше").is_enabled()
+        if SHOTS_ENABLED and width in (1000, 390):
+            SHOTS.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(SHOTS / f"questions-{width}.png"), full_page=True)
+        if width == 390:  # клик ↓ меняет порядок (проверяем на последнем вьюпорте)
+            rows.first.get_by_role("button", name="Ниже").click()
+            page.wait_for_function(
+                "(t) => document.querySelector('table.questions-table tbody tr td.question-text')"
+                ".textContent.startsWith(t)",
+                arg=texts[1],
+            )
+        ctx.close()
