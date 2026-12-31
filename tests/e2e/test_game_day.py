@@ -1,10 +1,14 @@
 """E2E (этап 15): полный день игры — от создания мероприятия до итогов, со скриншотами."""
 
+import os
+import sys
 import uuid
 from pathlib import Path
 
 import pytest
 from PIL import Image
+
+from tests.conftest import settle
 
 pytest.importorskip("playwright", reason="Playwright не установлен")
 
@@ -12,12 +16,18 @@ EVENT = "day"
 SUFFIX = uuid.uuid4().hex[:5]  # сервер один на сессию: логины не должны повторяться
 P1, P2, P3 = f"p1{SUFFIX}", f"p2{SUFFIX}", f"p3{SUFFIX}"
 SHOTS = Path(__file__).resolve().parents[2] / "docs" / "screenshots"
-SHOTS.mkdir(parents=True, exist_ok=True)
 PHONE = {"width": 390, "height": 844}
 DESK = {"width": 1366, "height": 900}
 
 
+SHOTS_ENABLED = os.environ.get("SHOTS") == "1" or "--screenshots" in sys.argv
+
+
 def _shot(page, name, full=False):
+    """Скриншоты — только по флагу (SHOTS=1 или --screenshots), в обычном прогоне не снимаются."""
+    if not SHOTS_ENABLED:
+        return
+    SHOTS.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=full)
 
 
@@ -42,9 +52,21 @@ def _check_player_chrome(page):
     assert page.locator("#app nav.nav").get_by_role("link", name="В админку").count() == 0
 
 
+def _version(page):
+    return page.evaluate("() => document.querySelector('#app')?.dataset.version")
+
+
+def _wait_version(page, before):
+    """Команда ведущего повышает версию игры — ждём её вместо фиксированной паузы."""
+    page.wait_for_function(
+        "(v) => document.querySelector('#app')?.dataset.version !== v", arg=before
+    )
+
+
 def _click(page, name, exact=False):
+    before = _version(page)
     page.get_by_role("button", name=name, exact=exact).first.click()
-    page.wait_for_timeout(350)
+    _wait_version(page, before)
 
 
 def APP_HAS(text):
@@ -176,19 +198,20 @@ def test_full_game_day(server, browser_type, tmp_path):
     page.wait_for_url(f"{base}/e/{EVENT}/host")
     _wait_phase(page, "SETUP")
     assert "День игры" in page.locator(".hhead-app").inner_text()
-    page.get_by_label("Название команды 1").fill("Синие")
-    page.locator("form.teams-form").nth(0).get_by_role("button").click()
-    page.wait_for_timeout(300)
-    page.get_by_label("Название команды 2").fill("Красные")
-    page.locator("form.teams-form").nth(1).get_by_role("button").click()
-    page.wait_for_timeout(300)
+    for n, name in ((0, "Синие"), (1, "Красные")):
+        page.get_by_label(f"Название команды {n + 1}").fill(name)
+        before = _version(page)
+        page.locator("form.teams-form").nth(n).get_by_role("button").click()
+        _wait_version(page, before)
     for login, team in ((P1, "1"), (P2, "1"), (P3, "2"), ("admin", "2")):
+        before = _version(page)
         page.locator("tr", has_text=login).first.locator("select[name=team]").select_option(team)
-        page.wait_for_timeout(300)
+        _wait_version(page, before)
     for login in (P1, P3):
+        before = _version(page)
         row = page.locator("tr", has_text=login).first
         row.get_by_role("button", name="Сделать капитаном").click()
-        page.wait_for_timeout(300)
+        _wait_version(page, before)
     _shot(page, "10-host-lobby", full=True)
     tv_ctx = browser_type.new_context(viewport={"width": 1920, "height": 1080})
     tv = tv_ctx.new_page()
@@ -282,7 +305,7 @@ def test_full_game_day(server, browser_type, tmp_path):
     tv.wait_for_function(
         "() => [...document.querySelectorAll('.stage.review img.qimg')].every((i) => i.complete)"
     )
-    tv.wait_for_timeout(300)
+    settle(tv)
     tv_imgs = tv.locator(".stage.review img.qimg")
     assert tv_imgs.count() == 2  # картинка вопроса и картинка ответа — на ТВ
     for i in range(tv_imgs.count()):
@@ -291,8 +314,9 @@ def test_full_game_day(server, browser_type, tmp_path):
     _shot(tv, "21-tv-review")
     for _ in range(4):
         for btn in page.locator(".team-mark").get_by_role("button", name="Верно", exact=True).all():
+            before = _version(page)
             btn.click()
-            page.wait_for_timeout(200)
+            _wait_version(page, before)
         _click(page, "Дальше")
     _wait_phase(page, "SCORES")
     tv.wait_for_selector(".stage.scores")

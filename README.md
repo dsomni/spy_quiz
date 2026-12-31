@@ -233,6 +233,22 @@ uv run python scripts/make_fallback.py <id>   # комплект всегда п
 
 ## Тесты
 
+Три режима (маркеры `e2e`, `browser`, `firefox` описаны в `pyproject.toml`):
+
+```bash
+uv run pytest -n auto -m "not e2e and not browser"   # быстрый: без браузера, секунды
+uv run pytest -n auto                                 # полный: e2e и Chromium, Firefox исключён (addopts)
+uv run pytest -n auto -m ""                           # полный с Firefox (один дымовой тест)
+SHOTS=1 uv run pytest -n auto tests/e2e/test_game_day.py   # со скриншотами в docs/screenshots
+```
+
+`pytest-xdist` запускает тесты параллельно: e2e-сервер (session-фикстура uvicorn) поднимается на
+каждый воркер со своим портом и каталогом, логи — в `artifacts/e2e/<worker>/server.log`, браузеры
+Playwright — по одному Chromium на воркер (Firefox — лениво для тестов с маркером `firefox`), на тест
+создаётся только контекст. В тестах scrypt работает с пониженной стоимостью (N=16; e2e-серверу
+передаётся `SCRYPT_N_TEST`), в продакшене — 2**14, существующие пароли продолжают работать.
+Без установленных браузеров браузерные тесты пропускаются.
+
 `uv run pytest` (без браузеров Playwright e2e-тесты пропускаются):
 
 - `test_scoring`, `test_loader`, `test_game`, `test_rounds` (переходы, tick с подменой времени, пауза,

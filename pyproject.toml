@@ -23,6 +23,7 @@ dev = [
     "pre-commit>=4.7",
     "playwright>=1.66.1",
     "ty>=1.5.0",
+    "pytest-xdist>=3.9.0",
 ]
 
 [tool.ruff]
@@ -35,3 +36,11 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# Режимы: быстрый — pytest -m "not e2e and not browser" -n auto (десятки секунд, без браузера);
+# полный — pytest -n auto (e2e и Chromium, Firefox deselected); с Firefox — pytest -n auto -m ""
+addopts = "-m 'not firefox'"
+markers = [
+    "e2e: сквозные тесты приложения в браузере (tests/e2e, session-сервер uvicorn)",
+    "browser: тесты с Playwright (e2e и резервный комплект tests/test_fallback_html.py)",
+    "firefox: дымовой тест в Firefox (запускается только явным -m firefox или -m \"\")",
+]

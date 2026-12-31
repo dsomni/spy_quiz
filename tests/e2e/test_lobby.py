@@ -67,8 +67,11 @@ def test_lobby_assign_team_by_select_and_captains_visible(server, browser_type):
     host.goto(f"{base}/e/mock/host")
     row = host.locator("tr", has_text="late").first
     assert row.get_by_role("button", name="В команду").count() == 0
+    before = host.evaluate("() => document.querySelector('#app').dataset.version")
     row.locator("select[name=team]").select_option("1")
-    host.wait_for_timeout(400)
+    host.wait_for_function(
+        "(v) => document.querySelector('#app').dataset.version !== v", arg=before
+    )
     assert host.locator(".host-error").count() == 0
     # шапка игрока обновилась опросом: команда появилась, плашка ушла
     _wait_text(late, HEADER, "Команда 1")
@@ -76,15 +79,21 @@ def test_lobby_assign_team_by_select_and_captains_visible(server, browser_type):
     assert "Команда 1" in late.locator("#app .phead").inner_text()
     # капитан через кнопку с понятной подписью
     row = host.locator("tr", has_text="late").first
+    before = host.evaluate("() => document.querySelector('#app').dataset.version")
     row.get_by_role("button", name="Сделать капитаном").click()
-    host.wait_for_timeout(400)
+    host.wait_for_function(
+        "(v) => document.querySelector('#app').dataset.version !== v", arg=before
+    )
     late_row = host.locator("tr", has_text="late").first
     assert late_row.get_by_role("button", name="Капитан ✓").count() == 1
     _wait_text(late, HEADER, "капитан")
     _wait_text(tv, LOBBY, "late · капитан")
     assert "late · капитан" in tv.locator(".stage.lobby").inner_text()
     # сервер один на сессию: возвращаем капитана u1, чтобы не влиять на другие тесты
+    before = host.evaluate("() => document.querySelector('#app').dataset.version")
     host.locator("tr", has_text="u1").first.get_by_role("button", name="Сделать капитаном").click()
-    host.wait_for_timeout(400)
+    host.wait_for_function(
+        "(v) => document.querySelector('#app').dataset.version !== v", arg=before
+    )
     for c in (tv_ctx, late_ctx, host_ctx):
         c.close()

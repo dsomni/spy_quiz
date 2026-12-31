@@ -56,9 +56,21 @@ def test_player_suspect_options_are_visible_and_selectable(server, browser_type)
     assert all(len(label.split(" · ", 1)[1]) <= 31 for label in labels)
     # выбор переживает опрос (кто-то другой действует), затем обвинение принимается
     select.select_option("u3")
-    admin_post(server, f"/e/{EVENT}/host/cmd/adjust", {"delta": 0})
-    page.wait_for_timeout(2600)
+    before = page.evaluate("() => document.querySelector('#app').dataset.version")
+    # другой игрок действует (пропускает) — версия растёт, страница u1 морфится опросом:
+    # выбор в селекторе должен пережить morph
+    u2_ctx = browser_type.new_context(viewport={"width": 390, "height": 844})
+    u2 = u2_ctx.new_page()
+    u2.set_default_timeout(12000)
+    _login_user(u2, base, "u2", "1234")
+    u2.goto(f"{base}/e/{EVENT}/play")
+    u2.wait_for_selector("button:has-text('Пропустить, никого не обвиняю')")
+    u2.get_by_role("button", name="Пропустить, никого не обвиняю").click()
+    page.wait_for_function(
+        "(v) => document.querySelector('#app').dataset.version !== v", arg=before
+    )
     assert select.input_value() == "u3"
+    u2_ctx.close()
     page.get_by_role("button", name="Обвинить").click()
     page.wait_for_function("document.querySelector('#app').textContent.includes('Принято')")
     assert "Жетон раунда: 0/1" in page.locator("#app").inner_text()
@@ -66,8 +78,11 @@ def test_player_suspect_options_are_visible_and_selectable(server, browser_type)
 
 
 def _click(page, name, exact=False):
+    before = page.evaluate("() => document.querySelector('#app').dataset.version")
     page.get_by_role("button", name=name, exact=exact).first.click()
-    page.wait_for_timeout(350)
+    page.wait_for_function(
+        "(v) => document.querySelector('#app').dataset.version !== v", arg=before
+    )
 
 
 def _wait_phase(page, phase, timeout=20000):

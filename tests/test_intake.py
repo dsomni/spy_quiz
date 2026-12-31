@@ -4,6 +4,7 @@ import html
 import io
 import json
 import re
+import threading
 
 import pytest
 from fastapi.testclient import TestClient
@@ -496,9 +497,20 @@ def test_read_limited_stops_at_limit():
             return chunk
 
     fake = Fake(b"x" * (I.MAX_IMAGE_BYTES + 2))
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(read_limited(fake, I.MAX_IMAGE_BYTES + 1, "big"))
-    assert exc.value.status_code == 413
+    # в отдельном потоке: в воркере xdist после Playwright в главном потоке уже крутится loop
+    caught: dict = {}
+
+    def runner():
+        try:
+            asyncio.run(read_limited(fake, I.MAX_IMAGE_BYTES + 1, "big"))
+        except BaseException as e:  # noqa: BLE001 — проверяем именно HTTPException
+            caught["exc"] = e
+
+    thread = threading.Thread(target=runner)
+    thread.start()
+    thread.join()
+    assert isinstance(caught.get("exc"), HTTPException)
+    assert caught["exc"].status_code == 413
     assert fake.pos <= I.MAX_IMAGE_BYTES + 1 + 64 * 1024
 
 

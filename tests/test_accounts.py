@@ -103,7 +103,9 @@ def world(tmp_path, monkeypatch):
         yield client, app.state.db, settings
 
 
-def test_password_hash_and_generate():
+def test_password_hash_and_generate(monkeypatch):
+    monkeypatch.setattr(A, "SCRYPT_N", A.DEFAULT_SCRYPT_N)  # продакшен-параметры по умолчанию
+    assert A.DEFAULT_SCRYPT_N == 2**14
     password = "0042"
     stored = A.hash_password(password)
     assert stored.startswith("scrypt$16384$8$1$")
@@ -775,3 +777,52 @@ def test_nav_admin_link_is_icon_with_aria_label(world):
     )
     assert m, page[:300]
     assert "<svg" in m.group(1) and "В админку" not in m.group(1)  # текста внутри ссылки нет
+
+
+def test_admin_pages_smoke(world):
+    """Бывший e2e test_admin_ui: вход, вкладка участников, восстановление ZIP на главной админки."""
+    client, db, settings = world
+    page = client.get("/admin")
+    assert page.status_code == 200 and "Восстановить из ZIP" in page.text
+    page = client.get("/admin/events/acct?tab=members")
+    assert "Участники" in page.text and "Добавить меня участником" in page.text
+
+
+def test_player_header_and_nav_are_live(world):
+    """Бывший e2e test_navigation: шапка игрока внутри #app, домик, логин, «Выйти»."""
+    client, db, settings = world
+    write_questions(settings)
+    add_member(db, "alice", "1234")
+    db.update_event("acct", intake_open=0)
+    db.upsert_player("acct", "alice", team=1, is_captain=True)
+    alice = TestClient(app)
+    login_user(alice, "alice", "1234")
+    page = alice.get("/e/acct/play")
+    assert page.status_code == 200
+    app_html = page.text.split('<div id="app"', 1)[1]
+    header = app_html.split("</header>", 1)[0]
+    assert "alice" in header and "Команда 1" in header and "капитан" in header
+    assert "Ожидайте распределения" not in header
+    assert 'aria-label="На главную"' in header and 'action="/logout"' in header
+    assert 'href="/admin"' not in header and 'href="/e/acct/host"' not in header  # не ведущий
+    assert 'data-captain="1"' in page.text and 'id="answer-form"' in page.text
+    assert re.search(r'<form id="answer-form"[^>]*\bhidden', page.text)
+
+
+def test_host_header_and_home_cards_without_switch(world):
+    """Бывший e2e test_navigation: шапка пульта (мероприятие, фаза, навигация), карточки главной."""
+    client, db, settings = world
+    write_questions(settings)
+    page = client.get("/e/acct/host")
+    assert page.status_code == 200
+    header = page.text.split('<header class="hhead-app">', 1)[1].split("</header>", 1)[0]
+    assert "Аккаунты" in header and "Подготовка" in header
+    assert 'aria-label="На главную"' in header
+    assert re.search(r'href="/admin"[^>]*aria-label="В админку"', header)
+    assert 'href="/e/acct/play"' not in header and ">Пульт<" not in header
+    page = client.get("/")
+    assert "Аккаунты" in page.text
+    card = page.text.split('<article class="event-card">', 1)[1].split("</article>", 1)[0]
+    assert 'href="/e/acct/host">Ведущий' in card and 'href="/e/acct/tv"' in card
+    assert 'href="/e/acct/play"' not in card  # ведущему экран игрока не нужен
+    assert 'href="/admin/events/acct">В админку' in card

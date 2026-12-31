@@ -1,5 +1,7 @@
 """E2E: превью вопроса с GIF показывается; картинка больше 5 МБ — понятная причина."""
 
+import re
+
 import pytest
 from PIL import Image
 
@@ -75,3 +77,83 @@ def test_preview_with_gif_and_oversized_image(server, browser_type, tmp_path):
     )
     assert "big.gif" in page.inner_text("#preview-status")
     ctx.close()
+
+
+def _admin_client(base):
+    import httpx
+
+    client = httpx.Client(base_url=base, follow_redirects=False, timeout=20)
+    html = client.get("/").text
+    match = re.search(r'name="_csrf" value="([^"]+)"', html)
+    assert match is not None, html[:200]
+    token = match.group(1)
+    r = client.post(
+        "/login",
+        data={
+            "login": "admin",
+            "password": "secret",
+            "_csrf": token,
+            "next": "/admin",
+        },
+    )
+    assert r.status_code in (200, 303)
+    return client
+
+
+def _csrf(client, path):
+    html = client.get(path).text
+    match = re.search(r'name="_csrf" value="([^"]+)"', html)
+    assert match is not None, html[:200]
+    return match.group(1)
+
+
+def test_preview_long_text_fits(server, browser_type):
+    base = server["base"]
+    event = "longtext"
+    admin = _admin_client(base)
+    token = _csrf(admin, "/admin/new")
+    r = admin.post(
+        "/admin/new",
+        data={
+            "name": "Длинный текст",
+            "id": event,
+            "min_round_size": "2",
+            "_csrf": token,
+        },
+    )
+    assert r.status_code == 303, r.text
+    token = _csrf(admin, f"/admin/events/{event}?tab=members")
+    r = admin.post(
+        f"/admin/events/{event}/members/bulk",
+        data={"logins": "long", "min_questions": "0", "max_questions": "1", "_csrf": token},
+    )
+    assert r.status_code == 200
+    match = re.search(r'data-password="([^"]+)"', r.text)
+    assert match is not None, r.text[:200]
+    password = match.group(1)
+    long_question = ("Очень длинный вопрос для проверки переполнения экрана. " * 90)[:3900]
+    long_answer = ("Длинный ответ. " * 60)[:950]
+    for width, height in ((1280, 720), (1920, 1080)):
+        ctx = browser_type.new_context(viewport={"width": width, "height": height})
+        page = ctx.new_page()
+        page.set_default_timeout(12000)
+        _login_user(page, base, "long", password)
+        page.get_by_role("link", name="Вопросы").click()
+        page.get_by_role("link", name="+ Добавить вопрос").click()
+        page.fill("textarea[name=question_md]", long_question)
+        page.fill("textarea[name=answer_md]", long_answer)
+        page.click("#preview-btn")
+        page.wait_for_selector("#preview-frame[srcdoc]")
+        frame = page.frame_locator("#preview-frame")
+        frame.locator(".stage.question").wait_for()
+        for view in ("question", "review"):
+            if view == "review":
+                page.click('[data-preview-view="review"]')
+            frame.locator(f".preview-view[data-view='{view}']").wait_for()
+            metrics = frame.locator("body").evaluate(
+                "el => ({sw: el.scrollWidth, sh: el.scrollHeight,"
+                " cw: el.clientWidth, ch: el.clientHeight})"
+            )
+            assert metrics["sw"] <= 1921, metrics
+            assert metrics["sh"] <= 1081, metrics
+        ctx.close()

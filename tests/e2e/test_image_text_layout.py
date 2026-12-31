@@ -9,6 +9,8 @@ import httpx
 import pytest
 from PIL import Image
 
+from tests.conftest import settle
+
 from .conftest import admin_post
 
 pytest.importorskip("playwright", reason="Playwright не установлен")
@@ -55,10 +57,11 @@ MEASURE = """
 }
 """
 IMAGES_LOADED = "() => [...document.querySelectorAll('.stage img.qimg')].every((i) => i.complete)"
+# три размера окна × две худшие картинки (4000×3000 и 600×4000) в вопросах; одна загрузка
+# страницы на размер, четыре варианта (длинный/короткий × с картинкой/без) проверяются внутри.
+# 1366×768 и 1280×720 для проверки/разбора — в test_images.py.
 VIEWPORTS = [
     (1920, 1080, "tv-wide"),
-    (1366, 768, "tv-1366"),
-    (1280, 720, "tv-720"),
     (1080, 1920, "tv-portrait"),
     (390, 844, "phone"),
 ]
@@ -213,7 +216,7 @@ def test_question_text_and_image_reserve(server, browser_type, w, h, tag):
                 arg=prev,
             )
         page.wait_for_function(IMAGES_LOADED)
-        page.wait_for_timeout(700)
+        settle(page)
         text = page.inner_text(".stage.question .qtext")
         long_text = len(text) > 2000
         has_image = page.locator(".stage.question img.qimg").count() > 0
@@ -255,7 +258,7 @@ def test_review_and_recap_with_both_images(server, browser_type):
         page.wait_for_selector(".stage.review")
         for i in range(4):
             page.wait_for_function(IMAGES_LOADED)
-            page.wait_for_timeout(700)
+            settle(page)
             has_image = page.locator(".stage.review img.qimg").count() > 0
             long_text = len(page.inner_text(".stage.review .review-question .qtext")) > 2000
             _check(page, ".stage.review", long_text=long_text, has_image=has_image, phone=phone)
@@ -277,7 +280,7 @@ def test_review_and_recap_with_both_images(server, browser_type):
         # идём по шагам разбора до вопроса с картинкой (у вопросов по два шага)
         for _ in range(8):
             page.wait_for_function(IMAGES_LOADED)
-            page.wait_for_timeout(700)
+            settle(page)
             if page.locator(".stage.recap .recap-item img.qimg").count():
                 break
             prev = page.inner_text(".recap-head .muted")
@@ -312,7 +315,7 @@ def test_image_click_opens_dialog_and_esc_closes(server, browser_type):
             " || document.querySelector('.stage.question') === null",
             arg=prev,
         )
-        page.wait_for_timeout(600)
+        settle(page)
     page.wait_for_selector(".stage.question img.qimg")
     page.locator(".stage.question img.qimg").click()
     page.locator("dialog.img-dialog[open]").wait_for()

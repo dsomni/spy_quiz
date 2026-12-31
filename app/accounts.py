@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import os
 import secrets
 import threading
 import time
@@ -11,7 +12,24 @@ from .loader import LOGIN_RE
 
 # Параметры scrypt (ТЗ 4.1): вынесены в константы, формат строки хэша
 # scrypt$<n>$<r>$<p>$<salt_b64>$<hash_b64>.
-SCRYPT_N = 2**14
+DEFAULT_SCRYPT_N = 2**14
+
+
+def _scrypt_n() -> int:
+    """Стоимость scrypt: по умолчанию 2**14; SCRYPT_N_TEST понижает её только в тестах
+    (e2e-сервер — отдельный процесс), значение — степень двойки не ниже 2**4."""
+    raw = os.environ.get("SCRYPT_N_TEST", "").strip()
+    if raw:
+        try:
+            n = int(raw)
+        except ValueError:
+            n = 0
+        if n >= 2**4 and n & (n - 1) == 0:
+            return n
+    return DEFAULT_SCRYPT_N
+
+
+SCRYPT_N = _scrypt_n()
 SCRYPT_R = 8
 SCRYPT_P = 1
 SCRYPT_DKLEN = 32

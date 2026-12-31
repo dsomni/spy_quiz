@@ -21,6 +21,8 @@ colorama==0.4.6 ; sys_platform == 'win32'
     # via pytest
 distlib==0.4.5
     # via virtualenv
+execnet==2.1.2
+    # via pytest-xdist
 fastapi==0.168.5
     # via chgk-moles
 filelock==4.7.0
@@ -64,7 +66,9 @@ platformdirs==4.16.0
     # via virtualenv
 playwright==1.66.1
 pluggy==1.7.0
-    # via pytest
+    # via
+    #   pytest
+    #   pytest-xdist
 pre-commit==4.7.0
 pydantic==2.14.4
     # via fastapi
@@ -73,6 +77,8 @@ pydantic-core==2.50.5
 pygments==2.21.1
     # via pytest
 pytest==9.2.0
+    # via pytest-xdist
+pytest-xdist==3.9.0
 python-discovery==1.9.16
     # via virtualenv
 python-dotenv==1.2.5

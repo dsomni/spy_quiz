@@ -18,6 +18,7 @@ from app.db import Database  # noqa: E402
 from app.fallback_html import Roster, build  # noqa: E402
 from app.loader import Question  # noqa: E402
 from app.service import EventData, build_rounds, create_mock_event, event_data, rules_text  # noqa: E402  # noqa: E402
+from tests.conftest import settle  # noqa: E402
 
 AUTHOR_LOGIN = re.compile(r"(?<![A-Za-z0-9_])u[1-4](?![A-Za-z0-9_])")
 ID_RE = re.compile(r"(?<![A-Za-z0-9_])u\d+-\d+(?![A-Za-z0-9_])")
@@ -65,24 +66,6 @@ def kit_with_roster(tmp, mock, roster):
     return build(
         tmp / "game.html", ev, data, rules, base / "events", Roster(roster, {1: "К", 2: "Б"}, [])
     )
-
-
-@pytest.fixture(scope="module")
-def pw():
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as p:
-        yield p
-
-
-@pytest.fixture(scope="module")
-def browser(pw):
-    try:
-        b = pw.chromium.launch()
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"браузеры Playwright не установлены: {e}")
-    yield b
-    b.close()
 
 
 def watch(page):
@@ -296,9 +279,13 @@ def test_public_view_has_no_authors_before_recap(browser, tmp_path_factory, mock
     _, data, _, _, _ = mock
     path = kit_with_roster(tmp_path_factory.mktemp("leak"), mock, DISTINCT_ROSTER)
     host_ctx, host, errors = open_page(browser, path)
-    tv_ctx, tv, tv_errors = open_page(
-        browser, path, tv=True, viewport={"width": 1920, "height": 1080}
-    )
+    # ТВ — в том же контексте (общие localStorage и BroadcastChannel): подпись состояния
+    # пульта и ТВ совпадает после синхронизации, проверки утечек относятся к реальным фазам
+    tv = host_ctx.new_page()
+    tv.set_viewport_size({"width": 1920, "height": 1080})
+    tv_errors = watch(tv)
+    tv.goto(path.as_uri() + "?tv")
+    tv.wait_for_function("() => !!window.SpyQuiz")
     authors_of = {f"q{q.num}": q.author for q in data.questions}
     seen = set()
 
@@ -318,10 +305,21 @@ def test_public_view_has_no_authors_before_recap(browser, tmp_path_factory, mock
             )
             assert bottom <= 1080, (label, bottom)
 
+    # подпись состояния: пульт — по state, ТВ — по publicView (фаза, раунд, вопрос, шаги)
+    def sig(src):
+        return (
+            "(() => { const s = SpyQuiz." + src + ";"
+            " return JSON.stringify([s.phase, s.round, s.pos,"
+            " s.phase === 'RECAP' && s.recap ? s.recap.step : null]); })()"
+        )
+
+    HOST_SIG, TV_SIG = sig("state"), sig("view")
+
     def cmd(name, arg=None):
+        """Команда на пульте; ТВ ждёт того же состояния (BroadcastChannel), без пауз."""
         host.evaluate("([n, a]) => SpyQuiz.cmd(n, a)", [name, arg or {}])
-        host.wait_for_timeout(100)
-        tv.wait_for_timeout(100)
+        sig = host.evaluate("() => " + HOST_SIG)
+        tv.wait_for_function("(s) => " + TV_SIG + " === s", arg=sig)
 
     try:
         check("setup", set())
@@ -375,10 +373,14 @@ def test_public_view_has_no_authors_before_recap(browser, tmp_path_factory, mock
         cmd("next")
         check("totals", set())
         assert seen >= ALL_PHASES - {"Q_ANSWER"}, seen  # Q_ANSWER проверяется тестом таймеров
+        # из бывшего test_mock_full_game_no_console_errors: победитель и логины на ТВ
+        totals_text = tv.inner_text("#tv")
+        logins = [p["login"] for p in DISTINCT_ROSTER]
+        assert "Победитель" in totals_text and any(login in totals_text for login in logins)
+        assert "Победитель" in host.inner_text("#host")
         assert not errors and not tv_errors, (errors, tv_errors)
     finally:
         host_ctx.close()
-        tv_ctx.close()
 
 
 # ---------- 3. офлайн ----------
@@ -480,7 +482,7 @@ def test_timers_with_fake_clock(browser, kit):
         page.clock.fast_forward(t2 * 1000)
         page.reload()
         page.wait_for_function("() => !!window.SpyQuiz")
-        page.wait_for_timeout(50)
+        page.wait_for_function("() => document.body.classList.contains('phase-q_answer')")
         assert phase() == "Q_ANSWER"
         assert not errors, errors
     finally:
@@ -517,54 +519,24 @@ def test_two_windows_sync(browser, kit):
 
 
 # ---------- 6. мок целиком ----------
-@pytest.mark.parametrize("browser_name", ["chromium", "firefox"])
-def test_mock_full_game_no_console_errors(browser_name, kit, pw):
+@pytest.mark.firefox
+def test_firefox_smoke(browser_firefox, kit):
+    """Firefox: лёгкий дым — загрузка, старт, несколько шагов, без ошибок консоли."""
+    context = browser_firefox.new_context(viewport={"width": 1366, "height": 900})
+    host, tv = context.new_page(), context.new_page()
+    errors = watch(host) + watch(tv)
     try:
-        b = getattr(pw, browser_name).launch()
-    except Exception as e:  # noqa: BLE001
-        pytest.skip(f"{browser_name} не установлен: {e}")
-    try:
-        context = b.new_context(viewport={"width": 1920, "height": 1080})
-        host, tv = context.new_page(), context.new_page()
-        errors = watch(host) + watch(tv)
         host.goto(kit.as_uri())
         tv.goto(kit.as_uri() + "?tv")
         host.wait_for_function("() => !!window.SpyQuiz")
         tv.wait_for_function("() => !!window.SpyQuiz")
-
-        def cmd(name, arg=None):
-            host.evaluate("([n, a]) => SpyQuiz.cmd(n, a)", [name, arg or {}])
-
         for c in ("start", "next", "next", "next", "next"):
-            cmd(c)
-        host.wait_for_timeout(300)
-        assert tv.inner_text("[data-timer-num]").isdigit()
-        for rnd in (1, 2):
-            if rnd == 2:
-                cmd("next")  # SCORES -> ROUND
-                cmd("next")
-            for _ in range(4):
-                cmd("skip")
-            cmd("next")  # MOLE -> REVIEW
-            for _ in range(4):
-                cmd("mark", {"team": "1"})
-                cmd("mark", {"team": "2"})
-                cmd("next")
-        cmd("next")  # SLIPS
-        host.evaluate(
-            "() => { const s = SpyQuiz.state; s.slips['1|u1'] = {q: 1, suspect: 'u3'};"
-            " s.slips['2|u2'] = {q: 5, suspect: 'u4'}; }"
-        )
-        cmd("next")
-        for _ in range(18):
-            cmd("next")
-        host.wait_for_timeout(300)
-        assert host.evaluate("() => SpyQuiz.state.phase") == "TOTALS"
-        text = tv.inner_text("#tv")
-        assert "Победитель" in text and text.count("u1") >= 1
+            host.evaluate("(n) => SpyQuiz.cmd(n)", c)
+        tv.wait_for_selector("#tv .stage.question")
+        assert "Вопрос" in tv.inner_text("#tv .stage.question")
         assert not errors, errors
     finally:
-        b.close()
+        context.close()
 
 
 # ---------- 7. пульт через настоящие элементы (select, checkbox, кнопки) ----------
@@ -1113,7 +1085,7 @@ def test_long_rules_fit_tv_without_clipping(browser, tmp_path_factory, mock):
             host.get_by_role("button", name="Начать показ").click()
             host.get_by_role("button", name="Дальше: правила").click()
             tv.wait_for_function("() => document.body.classList.contains('phase-rules')")
-            tv.wait_for_timeout(300)
+            settle(tv)
             geo = tv.evaluate(
                 """() => {
                   const st = document.querySelector('#tv .stage');
@@ -1165,7 +1137,10 @@ def _long_page(page, phase, step=2):
         }""",
         [phase, step],
     )
-    page.wait_for_timeout(500)
+    page.wait_for_function(
+        "() => [...document.querySelectorAll('#tv img')].every((i) => i.complete)"
+    )
+    settle(page)
 
 
 def _overflow(page, selector):

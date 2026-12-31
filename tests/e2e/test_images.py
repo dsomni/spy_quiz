@@ -8,6 +8,8 @@ import httpx
 import pytest
 from PIL import Image
 
+from tests.conftest import settle
+
 from .conftest import admin_post
 
 pytest.importorskip("playwright", reason="Playwright не установлен")
@@ -146,7 +148,7 @@ def test_tv_review_and_recap_fit_with_huge_images(server, browser_type, viewport
         page.wait_for_function(
             "() => [...document.querySelectorAll('.stage img.qimg')].every((i) => i.complete)"
         )
-        page.wait_for_timeout(600)
+        settle(page)
         m = page.evaluate(MEASURE)
         assert not m["bad"], (phase, viewport, m["bad"])
         assert m["doc"] <= 1, (phase, m["doc"])
@@ -174,7 +176,7 @@ def test_phone_review_images_fit_and_open_in_dialog(server, browser_type):
     page.goto(f"{base}/e/{EVENT}/play")
     page.wait_for_selector(".stage.review")
     page.wait_for_function(IMAGES_LOADED)
-    page.wait_for_timeout(300)
+    settle(page)
     m = page.evaluate(MEASURE)
     assert m["doc"] <= 1, m["doc"]
     heights = page.evaluate(

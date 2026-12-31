@@ -231,3 +231,21 @@ def test_import_strips_captaincy_from_effective_host(world):
     players = {p["login"]: p for p in db.list_players("hostcap")}
     assert players["alice"]["team"] == 1 and players["alice"]["is_captain"] == 0
     assert players["bob"]["is_captain"] == 1  # остальные капитаны не тронуты
+
+
+def test_export_zip_and_import_routes(world):
+    """Бывший e2e test_accounts_intake (ZIP): скачивание архива и восстановление формой."""
+    client, db, settings = world
+    r = client.get("/admin/events/acct/export.zip")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    assert 'filename="acct.zip"' in r.headers["content-disposition"]
+    token = re.findall(r'name="_csrf" value="([^"]+)"', client.get("/admin").text)[0]
+    r = client.post(
+        "/admin/import",
+        data={"id": "acct2", "_csrf": token},
+        files={"file": ("acct.zip", r.content, "application/zip")},
+        follow_redirects=False,
+    )
+    assert r.status_code == 303 and r.headers["location"] == "/admin/events/acct2"
+    page = client.get("/admin/events/acct2")
+    assert "восстановлено" in page.text and db.get_event("acct2") is not None
