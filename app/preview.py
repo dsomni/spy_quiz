@@ -319,6 +319,58 @@ def _me(pd: PreviewData, login: str | None, captain: bool, team: int | None):
     return {"login": login, "captain": captain, "team": team}
 
 
+APP_TEMPLATE = {"tv": "_app_tv.html", "player": "_app_player.html"}
+
+
+def step_view(
+    pd: PreviewData,
+    step: dict,
+    role: str,
+    login: str | None = None,
+    captain: bool = False,
+    team: int | None = None,
+    settings=None,
+    nav: dict | None = None,
+) -> dict:
+    """Данные шага для того же шаблона, что и в реальной игре (_app_player/_app_tv).
+
+    nav — поля шапки (user/csrf/is_admin); в превью is_admin всегда False, чтобы шапка была
+    как у обычного игрока (домик, логин, «Выйти»), а CSRF — настоящий, от сессии админа.
+    """
+    from .render import build_view
+
+    g = dry_game(pd, step)
+    if role == "player" and login:
+        # игрок, от чьего имени смотрят, в текущем раунде ещё не обвинял и не пропускал:
+        # иначе вместо формы крота показывался бы чужой готовый выбор
+        rnd = g.round
+        g.accusations = [a for a in g.accusations if not (a.round == rnd and a.accuser == login)]
+        g.skips = {sk for sk in g.skips if sk != (rnd, login)}
+    if role == "player":
+        me = g.player(login) if login else None
+        if me is None and login:  # капитан от имени игрока без записи — добавляем
+            me_player = type(g.players[0])(login, team, captain)
+            g.players.append(me_player)
+            me = me_player
+        view = build_view(g, "player", settings, login=login, base="#", frag_url="#", cmd_url="#")
+        if (captain or team) and view.get("me") is not None:
+            view["me"]["team"] = team if team else view["me"]["team"]
+            view["me"]["team_name"] = pd.teams.get(view["me"]["team"] or 0, "")
+            view["me"]["is_captain"] = captain
+    else:
+        view = build_view(g, "tv", settings)
+    view["preview"] = True  # в шаблонах отключает опрос htmx и таймеры
+    view["error"] = None
+    if view.get("deadline_ts") or view.get("paused"):  # таймер стоит на полном времени
+        view["timer_left"] = int(view.get("timer_total") or 10)
+        view["timer_pct"] = 100
+    view.update({"user": login or "", "csrf": "", "is_admin": False})
+    if nav:
+        view.update(nav)
+        view["is_admin"] = False
+    return view
+
+
 def render_step(
     pd: PreviewData,
     step: dict,
@@ -327,35 +379,14 @@ def render_step(
     captain: bool = False,
     team: int | None = None,
     settings=None,
+    nav: dict | None = None,
 ) -> str:
-    """HTML-фрагмент шага (сцена) для роли tv/player; тексты скремблированы, preview=True."""
-    from .render import build_view, render_fragment
+    """Весь #app шага (шапка игрока + сцена или ТВ) — то, что морфится в превью."""
+    from .render import render_fragment
 
-    g = dry_game(pd, step)
-    if role == "player":
-        me = g.player(login) if login else None
-        if me is None and login:  # капитан от имени игрока без записи — добавляем
-            me_player = type(g.players[0])(login, team, captain)
-            g.players.append(me_player)
-            me = me_player
-        view = build_view(
-            g,
-            "player",
-            settings,
-            login=login,
-            base="#",
-            frag_url="#",
-            cmd_url="#",
-        )
-        if (captain or team) and view.get("me") is not None:
-            view["me"]["team"] = team if team else view["me"]["team"]
-            view["me"]["team_name"] = pd.teams.get(view["me"]["team"] or 0, "")
-            view["me"]["is_captain"] = captain
-    else:
-        view = build_view(g, "tv", settings)
-    view["preview"] = True
-    view["error"] = None
-    return render_fragment("_stage.html", view)
+    return render_fragment(
+        APP_TEMPLATE[role], step_view(pd, step, role, login, captain, team, settings, nav)
+    )
 
 
 def placeholder_response(width: int, height: int) -> Response:

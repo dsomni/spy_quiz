@@ -1,4 +1,3 @@
-<div id="app" class="app" data-server-time="{{ v.server_time }}" data-version="{{ v.version }}" data-phase="{{ v.phase }}"
-     hx-ext="morph" hx-get="{{ v.frag_url }}" hx-vals='{"v": "{{ v.version }}"}' hx-trigger="every 2s" hx-target="#app" hx-swap="morph:outerHTML">
+<div id="app" class="app" data-server-time="{{ v.server_time }}" data-version="{{ v.version }}" data-phase="{{ v.phase }}"{% if not v.preview %} hx-ext="morph" hx-get="{{ v.frag_url }}" hx-vals='{"v": "{{ v.version }}"}' hx-trigger="every 2s" hx-target="#app" hx-swap="morph:outerHTML"{% endif %}>
   {% include '_stage.html' %}
 </div>

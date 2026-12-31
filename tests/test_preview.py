@@ -227,7 +227,12 @@ def test_preview_routes_access_and_no_side_effects(world):
     for role in ("tv", "player"):
         r = client.get(f"/admin/events/acct/preview/{role}")
         assert r.status_code == 200 and r.headers["cache-control"] == "no-store"
-        assert "Превью: тексты искажены" in r.text and 'class="preview-panel"' in r.text
+        assert 'class="preview-panel"' in r.text and 'id="preview-overlay"' in r.text
+        # тот же DOM, что у реального экрана: base.html (app.css, ui.css), #app без опроса htmx
+        assert "/static/app.css" in r.text and "/static/ui.css" in r.text
+        assert f'class="{role} preview-page"' in r.text
+        assert 'id="app"' in r.text and "hx-get=" not in r.text and "hx-trigger=" not in r.text
+        assert ('<header class="phead">' in r.text) == (role == "player")
         _no_secrets(r.text, img)
     pd = P.build_preview_data(settings, db, db.get_event("acct"))
     for n in range(len(P.steps(pd))):

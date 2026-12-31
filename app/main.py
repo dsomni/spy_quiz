@@ -34,6 +34,7 @@ from .preview import (
     build_test_kit,
     placeholder_response,
     render_step,
+    step_view,
 )
 from .preview import steps as preview_steps
 from .render import build_view, render_fragment, templates
@@ -2568,51 +2569,65 @@ def create_app() -> FastAPI:
             event(event_id)
         return placeholder_response(w, h)
 
+    def _preview_login(pd) -> str:
+        """Кого «изображает» превью игрока по умолчанию: первый по алфавиту игрок."""
+        return pd.players[0]["login"] if pd.players else "player"
+
+    def _preview_player_args(pd, captain: int, team: int, login: str | None = None):
+        return {
+            "login": login or _preview_login(pd),
+            "captain": bool(captain),
+            "team": team or None,
+        }
+
     @app.get("/admin/events/{event_id}/preview/{role}/frag", dependencies=[Depends(require_admin)])
     def admin_preview_frag(
         event_id: str,
+        request: Request,
         role: str,
         step: int = 0,
-        captain: int = 0,
-        team: int = 0,
+        captain: int = 1,
+        team: int = 1,
+        login: str = "",
     ):
+        """Тот же #app (шапка игрока + сцена / ТВ), что отдаёт реальный /play/frag или /tv/frag."""
         if role not in ("tv", "player"):
             raise HTTPException(404, "неизвестная роль превью")
         pd = _preview_data(event_id)
         all_steps = preview_steps(pd)
         if not 0 <= step < len(all_steps):
             raise HTTPException(404, "нет такого шага превью")
+        nav = nav_context(request)
         html = render_step(
             pd,
             all_steps[step],
             role,
-            login="preview-player" if role == "player" else None,
-            captain=bool(captain),
-            team=team or None,
             settings=settings(),
+            nav=nav,
+            **(_preview_player_args(pd, captain, team, login) if role == "player" else {}),
         )
         return _preview_no_store(html)
 
     def _preview_page(request: Request, event_id: str, role: str) -> HTMLResponse:
         pd = _preview_data(event_id)
         all_steps = preview_steps(pd)
-        v = {
-            "title": f"Превью — {pd.event['name']}",
-            "event_id": event_id,
-            "event_name": pd.event["name"],
-            "role": role,
-            "steps": [
-                {"n": st["n"], "label": st["label"], "group": st["group"], "phase": st["phase"]}
-                for st in all_steps
-            ],
-            "questions": len(pd.data.questions),
-            "rounds": pd.rounds,
-            "skipped": pd.skipped,
-            "fake_players": pd.fake_players,
-            "players": pd.players,
-            "teams": pd.teams,
-            "csrf": csrf_token(request),
-        }
+        nav = nav_context(request)
+        player_args = _preview_player_args(pd, captain=1, team=1) if role == "player" else {}
+        v = step_view(pd, all_steps[0], role, settings=settings(), nav=nav, **player_args)
+        v.update(
+            {
+                "title": f"Превью — {pd.event['name']}",
+                "event_id": event_id,
+                "event_name": pd.event["name"],
+                "role": role,
+                "default_login": player_args.get("login", ""),
+                "steps": [
+                    {"n": st["n"], "label": st["label"], "group": st["group"], "phase": st["phase"]}
+                    for st in all_steps
+                ],
+                "teams": pd.teams,
+            }
+        )
         return _preview_no_store(bytes(page("preview.html", v).body))
 
     @app.get("/admin/events/{event_id}/preview/tv", response_class=HTMLResponse)

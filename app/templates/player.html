@@ -2,12 +2,6 @@
 {% block bodyclass %}player{% endblock %}
 {% block body %}
 {% include '_app_player.html' %}
-{# Форма есть у каждого игрока (капитана назначают позже); видимость — через data-captain/data-phase на #app #}
-<form id="answer-form" class="answer-form" hidden autocomplete="off"
-      hx-post="{{ v.cmd_url }}/answer" hx-target="#answer-status" hx-swap="innerHTML">
-  <textarea name="text" maxlength="300" placeholder="Ответ команды" rows="2" aria-label="Ответ команды">{{ v.me.draft if v.me.is_captain else '' }}</textarea>
-  <div class="row"><button type="submit">Отправить</button><span id="answer-status" class="muted" role="status"></span></div>
-</form>
-<dialog id="rules"><article>{{ v.rules_html|md|safe }}</article>
-  <form method="dialog"><button>Закрыть</button></form></dialog>
+{% include '_answer_form.html' %}
+{% include '_rules_dialog.html' %}
 {% endblock %}
